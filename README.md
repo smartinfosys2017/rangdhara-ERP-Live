@@ -16,7 +16,7 @@ alongside the stable Metronic release, expected within the next week.
 
 ## ReUI Components
 
-Metronic  now leverages [ReUI](https://v1.reui.io), our open-source React component library.
+Metronic now leverages [ReUI](https://v1.reui.io), our open-source React component library.
 
 Star the [ReUI on GitHub](https://github.com/keenthemes/reui) to help us grow the project and stay updated on new features!
 
