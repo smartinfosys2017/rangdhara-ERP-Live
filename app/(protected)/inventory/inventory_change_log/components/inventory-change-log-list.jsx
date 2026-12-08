@@ -1371,10 +1371,10 @@ export default function InventoryChangeLogList() {
               >
                 <span
                   className={`size-2.5 shrink-0 rounded-full ${dbStatus.loading
-                      ? "animate-pulse bg-yellow-500"
-                      : dbStatus.online && isOnline
-                        ? "bg-green-500"
-                        : "bg-red-500"
+                    ? "animate-pulse bg-yellow-500"
+                    : dbStatus.online && isOnline
+                      ? "bg-green-500"
+                      : "bg-red-500"
                     }`}
                 />
 
@@ -1406,7 +1406,14 @@ export default function InventoryChangeLogList() {
                   />
                 </Button>
               </div>
-
+              <DataGridColumnVisibility
+                table={table}
+                trigger={
+                  <Button variant="outline">
+                    <Settings2 />
+                    Columns
+                  </Button>
+                } />
               {/* FILTERS */}
 
               <StoreClientFiltersSheet
@@ -1485,17 +1492,10 @@ export default function InventoryChangeLogList() {
                   resetPageAndSelection();
                 }}
               />
-              <DataGridColumnVisibility
-                table={table}
-                trigger={
-                  <Button variant="outline">
-                    <Settings2 />
-                    Columns
-                  </Button>
-                } />
+
               {/* REFRESH */}
 
-              <Button
+              {/* <Button
                 type="button"
                 variant="outline"
                 size="icon"
@@ -1507,7 +1507,7 @@ export default function InventoryChangeLogList() {
                   className={`size-4 ${isFetching ? "animate-spin" : ""
                     }`}
                 />
-              </Button>
+              </Button> */}
             </div>
           </CardHeader>
 
@@ -1520,12 +1520,10 @@ export default function InventoryChangeLogList() {
             {/* TABLE */}
 
             <div className="w-full min-w-0 overflow-hidden rounded-lg border border-border">
-              <ScrollArea className="w-full max-w-full">
-                <div className="min-w-[900px]">
-                  <DataGridTable />
-                </div>
-
-                <ScrollBar orientation="horizontal" />
+              <ScrollArea className="w-full whitespace-nowrap rounded-md">
+                <DataGridTable />
+                <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+                <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
               </ScrollArea>
             </div>
 

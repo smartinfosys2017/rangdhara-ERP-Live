@@ -197,12 +197,12 @@ export default function UnitEditDialog({ open, closeDialog, onSuccess, Unit }) {
 
   return (
     <Dialog open={open} onOpenChange={closeDialog}>
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
         <DialogHeader>
           <DialogTitle className="text-xl font-bold">Edit Unit</DialogTitle>
           <DialogDescription>Update unit information.</DialogDescription>
         </DialogHeader>
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
+        
           <Form {...form}>
             <form onSubmit={form.handleSubmit(handleSave)}>
 
@@ -329,7 +329,7 @@ export default function UnitEditDialog({ open, closeDialog, onSuccess, Unit }) {
               </DialogFooter>
             </form>
           </Form>
-        </ScrollArea>
+       
       </DialogContent>
     </Dialog>
   );

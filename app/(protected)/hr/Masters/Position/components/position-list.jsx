@@ -12,6 +12,7 @@ import {
     Funnel,
     Mail,
     Pencil,
+    Info,
     Plus,
     Printer,
     RefreshCw,
@@ -50,6 +51,11 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -141,6 +147,8 @@ const PositionList = () => {
     const [createdTo, setCreatedTo] = useState("");
     const [updatedFrom, setUpdatedFrom] = useState("");
     const [updatedTo, setUpdatedTo] = useState("");
+    const [createdByFilter, setCreatedByFilter] = useState("");
+    const [updatedByFilter, setUpdatedByFilter] = useState("");
 
     // Selection and bulk actions
     const [selectedIds, setSelectedIds] = useState([]);
@@ -271,12 +279,18 @@ const PositionList = () => {
         }
     }, []);
 
+    /* -----------------------------------------------------
+        FETCH Position
+    ----------------------------------------------------- */
+
     const fetchPosition = useCallback(async () => {
         const params = new URLSearchParams({
             page: String(pagination.pageIndex + 1),
             limit: String(pagination.pageSize),
             query: searchQuery || "",
             status: statusFilter || "all",
+            createdBy: createdByFilter,
+            updatedBy: updatedByFilter,
             createdFrom: createdFrom || "",
             createdTo: createdTo || "",
             updatedFrom: updatedFrom || "",
@@ -300,6 +314,8 @@ const PositionList = () => {
         pagination.pageSize,
         searchQuery,
         statusFilter,
+        createdByFilter,
+        updatedByFilter,
         createdFrom,
         createdTo,
         updatedFrom,
@@ -1239,7 +1255,7 @@ const PositionList = () => {
                 accessorKey: "id",
                 id: "id",
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="#" column={column} visibility />
+                    <DataGridColumnHeader title="ID" column={column} visibility />
                 ),
                 cell: ({ row }) => (
                     <span>#{String(row.original.id).substring(0, 8)}</span>
@@ -1494,8 +1510,22 @@ const PositionList = () => {
                             )}
                         </form>
                     </div>
-                </div>
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                        <button
+                            type="button"
+                            className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                            <Info className="size-4" />
+                        </button>
+                        </TooltipTrigger>
 
+                        <TooltipContent>
+                        <p>Search by position name, description.</p>
+                        </TooltipContent>
+                    </Tooltip>
+                </div>
+                
                 <div className="flex flex-wrap items-center justify-end gap-2">
                     {selectedIds.length > 0 && (
                         <div className="">
@@ -1619,6 +1649,13 @@ const PositionList = () => {
                         setUpdatedFrom={setUpdatedFrom}
                         updatedTo={updatedTo}
                         setUpdatedTo={setUpdatedTo}
+                        createdByFilter={createdByFilter}
+                        setCreatedByFilter={setCreatedByFilter}
+                        updatedByFilter={updatedByFilter}
+                        setUpdatedByFilter={setUpdatedByFilter}
+                        searchInput={searchInput}
+                        setSearchInput={setSearchInput}
+                        handleSearch={handleSearch}
                     />
 
                     {/* {hasActiveFilters && (

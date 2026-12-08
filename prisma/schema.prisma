@@ -10,6 +10,8 @@ datasource db {
 
 model User {
   id              String       @id @default(uuid())
+  firstName       String?
+  lastName        String?
   email           String       @unique
   password        String?
   country         String?
@@ -19,6 +21,8 @@ model User {
   status          UserStatus   @default(INACTIVE)
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
+  createby        String?
+  updateby        String?
   lastSignInAt    DateTime?
   emailVerifiedAt DateTime?
   isTrashed       Boolean      @default(false)
@@ -30,10 +34,10 @@ model User {
   SystemLog       SystemLog[]
   UserRole        UserRole     @relation(fields: [roleId], references: [id])
   user_details    UserDetails?
-
-  customer  Customer?
-  staffUser StaffUser?
-  employee  Employee?
+  customFields    Json?
+  customer        Customer?
+  staffUser       StaffUser?
+  employee        Employee?
 
   @@index([invitedByUserId])
   @@index([roleId])
@@ -41,10 +45,17 @@ model User {
 }
 
 model UserRole {
-  id              String               @id @default(uuid())
-  slug            String               @unique
-  name            String               @unique
-  description     String?
+  id          String     @id @default(uuid())
+  slug        String     @unique
+  name        String     @unique
+  description String?
+  currencyid  Currency[] @relation("RoleCurrencies")
+  Taxid       Tax[]      @relation("RoleTaxes")
+
+  departments Department[]
+
+  status          Boolean              @default(true)
+  parentId        String?
   isTrashed       Boolean              @default(false)
   createdByUserId String?
   createdAt       DateTime             @default(now())
@@ -52,6 +63,12 @@ model UserRole {
   isDefault       Boolean              @default(false)
   User            User[]
   permissions     UserRolePermission[]
+  customFields    Json?
+  createby        String?
+  updateby        String?
+  updatedAt       DateTime             @updatedAt
+  deletedAt       DateTime?
+  lastSyncAt      DateTime?
 }
 
 model UserPermission {
@@ -332,12 +349,28 @@ model Ticket {
 }
 
 model Department {
-  id        Int      @id @default(autoincrement())
-  name      String?
-  createby  String?
-  updateby  String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                 Int     @id @default(autoincrement())
+  name               String?
+  description        String?
+  departmentEmail    String?
+  departmentMobile   String?
+  departmentWhatsapp String?
+
+  roles    UserRole[]
+  staffIds String[]    @default([])
+  staff    StaffUser[]
+
+  enableNameInTicketSection Boolean  @default(false)
+  ticketManagementManagers  String[] @default([])
+  mapTicketType             String[] @default([])
+
+  isDefault    Boolean   @default(false)
+  createby     String?
+  updateby     String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  lastSyncAt   DateTime?
+  customFields Json?
 
   @@map("Department")
 }
@@ -424,24 +457,29 @@ model EstimateRequest {
 }
 
 model StaffUser {
-  id               String    @id @default(uuid())
-  userId           String?   @unique
-  user             User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
-  email            String    @unique
-  password         String
-  isActive         Boolean   @default(true)
-  isAdministrator  Boolean   @default(false)
-  isNotStaff       Boolean   @default(false)
-  profileImage     String?
-  firstName        String
-  lastName         String
-  phone            String?
-  hourlyRate       Decimal?  @default(0) @db.Decimal(12, 2)
-  facebook         String?
-  linkedin         String?
-  skype            String?
-  defaultLanguage  String?
-  direction        String?
+  id              String   @id @default(uuid())
+  userId          String?  @unique
+  user            User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  email           String   @unique
+  password        String
+  isActive        Boolean  @default(true)
+  isAdministrator Boolean  @default(false)
+  isNotStaff      Boolean  @default(false)
+  profileImage    String?
+  firstName       String
+  lastName        String
+  phone           String?
+  hourlyRate      Decimal? @default(0) @db.Decimal(12, 2)
+  facebook        String?
+  linkedin        String?
+  skype           String?
+  defaultLanguage String?
+  direction       String?
+
+  departments Department[]
+
+  departmentIds    String[]  @default([])
+  positionId       String?
   timezone         String?
   emailSignature   String?
   sendWelcomeEmail Boolean   @default(true)
@@ -515,6 +553,8 @@ model Tax {
   updatedAt  DateTime  @updatedAt
   deletedAt  DateTime?
   lastSyncAt DateTime?
+
+  roles UserRole[] @relation("RoleTaxes")
 }
 
 model Currency {
@@ -528,6 +568,8 @@ model Currency {
   updateby           String?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
+
+  roles UserRole[] @relation("RoleCurrencies")
 }
 
 model PaymentMethod {
@@ -632,6 +674,7 @@ model ItemGroup {
   id           String    @id @default(uuid())
   groupName    String    @db.VarChar(255)
   description  String?
+  isProduction Boolean   @default(false)
   status       Boolean   @default(true)
   isDefault    Boolean   @default(false)
   parentId     String?
@@ -981,18 +1024,19 @@ model RestockAlertState {
 }
 
 model Holiday {
-  id          String    @id @default(uuid())
-  name        String    @db.VarChar(255)
-  fromDate    DateTime  @db.Date
-  toDate      DateTime  @db.Date
-  description String?   @db.VarChar(1000)
-  status      Boolean   @default(true)
-  createby    String?
-  updateby    String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  deletedAt   DateTime?
-  lastSyncAt  DateTime?
+  id           String    @id @default(uuid())
+  name         String    @db.VarChar(255)
+  fromDate     DateTime  @db.Date
+  toDate       DateTime  @db.Date
+  description  String?   @db.VarChar(1000)
+  status       Boolean   @default(true)
+  createby     String?
+  updateby     String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+  lastSyncAt   DateTime?
+  customFields Json?     @default("{}")
 
   @@index([name])
   @@index([fromDate, toDate])
@@ -1044,6 +1088,7 @@ model Shift {
   deletedAt       DateTime?
   lastSyncAt      DateTime?
   Production      Production[]
+  customFields    Json?        @default("{}")
 
   @@index([name])
   @@index([status])
@@ -1549,6 +1594,8 @@ model MachineMaster {
   machineCode   String               @unique @db.VarChar(25)
   ipAddress     String?              @db.VarChar(45)
   GroupName     String               @db.VarChar(255)
+  departmentIds Json                 @default("[]")
+  staffIds      Json                 @default("[]")
   comment       String?
   OperateId     String               @db.VarChar(255)
   Specification String?
@@ -1733,6 +1780,8 @@ model Production {
   id                 String    @id @default(uuid()) @db.VarChar(36)
   productionDate     DateTime  @default(now())
   shiftId            String?   @db.VarChar(36)
+  departmentIds      String[]  @default([])
+  staffIds           String[]  @default([])
   machineId          String?   @db.VarChar(36)
   itemId             String?   @db.VarChar(36)
   productionQuantity Float     @default(0)
@@ -1763,11 +1812,51 @@ model Production {
 }
 
 model CustomFieldModuleSelection {
-  id             String   @id @default(uuid()) @db.VarChar(36)
-  moduleKey      String   @unique @db.VarChar(50)
+  id String @id @default(cuid())
+
+  moduleKey      String
+  recordKey      String   @default("")
+  roleId         String   @default("")
   selectedFields String[] @default([])
+  requiredFields String[] @default([])
+  createdBy      String?
+  updatedBy      String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  @@map("CustomFieldModuleSelection")
+  @@unique([moduleKey, recordKey, roleId])
+  @@index([roleId])
+  @@map("custom_field_module_selection")
+}
+
+model Document {
+  id                  String    @id @default(uuid())
+  isCategory          Boolean   @default(false)
+  parentId            String?
+  categoryId          String?
+  documentTitle       String    @db.VarChar(255)
+  documentNumber      String?   @db.VarChar(100)
+  documentDescription String?   @db.Text
+  issueDate           DateTime?
+  validUntil          DateTime?
+  attachments         Json?     @default("[]")
+  customFields        Json?     @default("{}")
+  tags                String[]  @default([])
+  status              Boolean   @default(true)
+  isDefault           Boolean   @default(false)
+  createby            String?
+  updateby            String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+  lastSyncAt          DateTime?
+
+  @@index([parentId])
+  @@index([categoryId])
+  @@index([documentTitle])
+  @@index([documentNumber])
+  @@index([isCategory])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("documents")
 }

@@ -40,7 +40,7 @@ const VALID_TYPES = [
   "multi_image",
 ];
 
-const VALID_FIELD_TO = ["company", "transaction", "inventory", "users", "customers", "candidate", "employee", "tasks","production"];
+const VALID_FIELD_TO = ["company", "transaction", "inventory", "users", "customers", "candidate", "employee", "tasks","production","human_resource","roles"];
 
 /*
 |--------------------------------------------------------------------------

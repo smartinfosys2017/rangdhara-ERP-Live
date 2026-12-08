@@ -144,11 +144,6 @@ export const MENU_SIDEBAR = [
             title: "Support",
             children: [
               {
-                title: "Department",
-                path: "/setup/settings/support/department",
-                permission: "department.list",
-              },
-              {
                 title: "Service",
                 path: "/setup/settings/support/service",
                 permission: "service.list",
@@ -408,6 +403,11 @@ export const MENU_SIDEBAR = [
             path: "/hr/Masters/EmployeeCandidate",
             permission: "candidate.list",
           },
+          {
+            title: "Department",
+            path: "/hr/department",
+            permission: "department.list",
+          },
         ],
       },
       {
@@ -446,9 +446,20 @@ export const MENU_SIDEBAR = [
   },
   { heading: "diveder" },
   {
-    title: "Production",
-    icon: Users,
-    path: "/production",
+    title: "production",
+    icon: Warehouse,
+    children: [
+      {
+        title: "Production Data",
+        path: "/production",
+        permission: "production_data.list"
+      },
+      {
+        title: "Production Item",
+        path: "/production_item",
+        permission: "production_item.list",
+      },
+    ],
     permission: "production.list",
   },
   { heading: "diveder" },
@@ -549,7 +560,7 @@ export const MENU_SIDEBAR = [
   //   icon: Book,
   //   path: '/task',
   // },
-  // {
+  // { 
   //   title: 'Estimate Request',
   //   icon: DocumentIcon,
   //    children: [
@@ -563,6 +574,13 @@ export const MENU_SIDEBAR = [
     permission: "support.list",
   },
   { heading: "User" },
+  { heading: "diveder" },
+  {
+    title: "Documents",
+    icon: Users,
+    path: "/documents",
+    permission: "documents.list",
+  },
   // {
   //   title: 'Public Profile',
   //   icon: UserCircle,
@@ -811,7 +829,7 @@ export const MENU_SIDEBAR = [
         path: "/user-management/settings",
         permission: "user-management.list",
       },
-    ],    
+    ],
   },
   // {
   //   title: 'Store - Client',
@@ -1036,11 +1054,6 @@ export const MENU_SIDEBAR_COMPACT = [
             title: "Support",
             children: [
               {
-                title: "Department",
-                path: "/setup/settings/support/department",
-                permission: "department.list",
-              },
-              {
                 title: "Service",
                 path: "/setup/settings/support/service",
                 permission: "service.list",
@@ -1256,6 +1269,11 @@ export const MENU_SIDEBAR_COMPACT = [
         path: "/hr/EmployeeCandidate",
         permission: "candidate.list",
       },
+      {
+        title: "Department",
+        path: "/hr/department",
+        permission: "department.list",
+      },
     ],
     permission: "hr.list",
   },
@@ -1281,9 +1299,20 @@ export const MENU_SIDEBAR_COMPACT = [
   },
   { heading: "diveder" },
   {
-    title: "Production",
-    icon: Users,
-    path: "/production",
+    title: "production",
+    icon: Warehouse,
+    children: [
+      {
+        title: "Production Data",
+        path: "/production",
+        permission: "production_data.list"
+      },
+      {
+        title: "Production Item",
+        path: "/production_item",
+        permission: "production_item.list",
+      },
+    ],
     permission: "production.list",
   },
   { heading: "diveder" },
@@ -1396,6 +1425,13 @@ export const MENU_SIDEBAR_COMPACT = [
     icon: HelpCircle,
     path: "/support",
     permission: "support.list",
+  },
+    { heading: "diveder" },
+  {
+    title: "Documents",
+    icon: Users,
+    path: "/documents",
+    permission: "documents.list",
   },
 
   // {
@@ -2480,8 +2516,8 @@ export const MENU_ROOT = [
   {
     title: "My Profile",
     icon: UserCircle,
-    rootPath: "/account/home/user-profile",
-    path: "/account/home/user-profile",
+    rootPath: "/user-management/account",
+    path: "/user-management/account",
     childrenIndex: 2,
   },
   // {

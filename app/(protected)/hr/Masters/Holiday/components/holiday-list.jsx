@@ -13,9 +13,11 @@ import {
   FileSpreadsheet,
   Mail,
   Pencil,
+  Info,
   Plus,
   Printer,
   RefreshCw,
+  Settings2,
   Search,
   Trash2,
   X,
@@ -26,6 +28,7 @@ import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import { can } from "@/lib/permissions";
+import { DataGridColumnVisibility } from '@/components/ui/data-grid-column-visibility';
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,6 +40,11 @@ import {
   CardHeader,
   CardTable,
 } from "@/components/ui/card";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { DataGrid } from "@/components/ui/data-grid";
 import { DataGridColumnHeader } from "@/components/ui/data-grid-column-header";
 import { DataGridPagination } from "@/components/ui/data-grid-pagination";
@@ -54,6 +62,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuCheckboxItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -78,6 +87,14 @@ const formatDate = (value) => {
     ? "-"
     : date.toLocaleDateString();
 };
+const getAuditUserName = (holiday, type) => {
+  const value =
+    type === "created"
+      ? holiday?.createdByName
+      : holiday?.updatedByName;
+
+  return value || "-";
+};
 
 const isHolidayActive = (status) =>
   status === true ||
@@ -85,6 +102,76 @@ const isHolidayActive = (status) =>
   ["true", "1", "active"].includes(
     String(status ?? "").trim().toLowerCase(),
   );
+
+const parseCustomFields = (value) => {
+  if (!value) return {};
+
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  return typeof value === "object" && !Array.isArray(value) ? value : {};
+};
+
+const formatCustomFieldLabel = (key) =>
+  String(key)
+    .replace(/([A-Z])/g, " $1")
+    .replace(/[_-]/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+
+const formatCustomFieldValue = (value) => {
+  if (value === null || value === undefined || value === "") return "-";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.join(", ");
+  if (typeof value === "object") return JSON.stringify(value);
+
+  return String(value);
+};
+
+const getHolidayCustomFieldKeys = (items = []) => {
+  const keys = new Set();
+
+  items.forEach((holiday) =>
+    Object.keys(parseCustomFields(holiday.customFields)).forEach((key) =>
+      keys.add(key),
+    ),
+  );
+
+  return Array.from(keys);
+};
+
+const getShiftReportColumns = (customFieldKeys = []) => [
+  { key: "id", label: "ID" },
+  { key: "name", label: "Shift Name" },
+  { key: "inTime", label: "In Time" },
+  { key: "outTime", label: "Out Time" },
+  { key: "crossesMidnight", label: "Overnight" },
+  { key: "graceTime", label: "Grace Time (min)" },
+  { key: "earlyInMinutes", label: "Early In (min)" },
+  { key: "lateOutMinutes", label: "Late Out (min)" },
+  { key: "halfDayMinutes", label: "Half Day (min)" },
+  { key: "fullDayMinutes", label: "Full Day (min)" },
+  { key: "description", label: "Description" },
+  { key: "status", label: "Status" },
+
+  ...customFieldKeys.map((key) => ({
+    key: `customFields.${key}`,
+    label: formatCustomFieldLabel(key),
+  })),
+
+  { key: "createdAt", label: "Created Date" },
+  { key: "createdByName", label: "Created By" },
+  { key: "updatedAt", label: "Updated Date" },
+  { key: "updatedByName", label: "Updated By" },
+];
 
 const escapeHtml = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -171,6 +258,8 @@ export default function HolidayList() {
   const [createdTo, setCreatedTo] = useState("");
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
+  const [createdByFilter, setCreatedByFilter] = useState("all");
+  const [updatedByFilter, setUpdatedByFilter] = useState("all");
 
   // MULTIPLE SELECTION
   const [selectedIds, setSelectedIds] = useState([]);
@@ -178,6 +267,21 @@ export default function HolidayList() {
   const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
   const [activeDialogOpen, setActiveDialogOpen] = useState(false);
   const [inactiveDialogOpen, setInactiveDialogOpen] = useState(false);
+
+  useEffect(() => {
+    setPagination((previous) => ({
+      ...previous,
+      pageIndex: 0,
+    }));
+  }, [
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+  ]);
 
   // DATABASE STATUS
   const [isOnline, setIsOnline] = useState(
@@ -340,6 +444,8 @@ export default function HolidayList() {
         createdTo,
         updatedFrom,
         updatedTo,
+        createdBy: createdByFilter,
+        updatedBy: updatedByFilter,
         sort: sorting?.[0]?.id || "createdAt",
         dir: sorting?.[0]?.desc ? "desc" : "asc",
       }),
@@ -350,6 +456,8 @@ export default function HolidayList() {
       createdTo,
       updatedFrom,
       updatedTo,
+      createdByFilter,
+      updatedByFilter,
       sorting,
     ],
   );
@@ -389,6 +497,8 @@ export default function HolidayList() {
       createdTo,
       updatedFrom,
       updatedTo,
+      createdByFilter,
+      updatedByFilter,
     ],
     queryFn: fetchHolidays,
     enabled: sessionStatus === "authenticated" && canView,
@@ -398,6 +508,10 @@ export default function HolidayList() {
   });
 
   const holidays = useMemo(() => data?.data || [], [data]);
+  const customFieldKeys = useMemo(
+    () => getHolidayCustomFieldKeys(holidays),
+    [holidays],
+  );
   const totalRecords = Number(data?.pagination?.total || 0);
 
   const refreshHolidays = useCallback(async () => {
@@ -451,6 +565,8 @@ export default function HolidayList() {
       params.set("createdTo", "");
       params.set("updatedFrom", "");
       params.set("updatedTo", "");
+      params.set("createdBy", "");
+      params.set("updatedBy", "");
 
       const response = await apiFetch(
         `/api/hr/Holiday?${params.toString()}`,
@@ -482,29 +598,70 @@ export default function HolidayList() {
     return result.data || [];
   }, [selectedIds, buildListParams]);
 
-  const buildHolidayExcel = useCallback((items) => {
-    const rows = items.map((holiday) => ({
-      ID: holiday.id,
-      "Holiday Name": holiday.name || "",
-      "From Date": holiday.fromDate
-        ? String(holiday.fromDate).slice(0, 10)
-        : "",
-      "To Date": holiday.toDate
-        ? String(holiday.toDate).slice(0, 10)
-        : "",
-      Description: holiday.description || "",
-      Status: isHolidayActive(holiday.status) ? "Active" : "Inactive",
-      "Created Date": holiday.createdAt
+
+
+  const buildHolidayExcel = useCallback((items = []) => {
+    const customKeys = getHolidayCustomFieldKeys(items);
+
+    const rows = items.map((holiday) => {
+      const customFields = parseCustomFields(holiday.customFields);
+
+      const row = {
+        ID: holiday.id,
+        "Holiday Name": holiday.name || "",
+        "From Date": holiday.fromDate
+          ? String(holiday.fromDate).slice(0, 10)
+          : "",
+        "To Date": holiday.toDate
+          ? String(holiday.toDate).slice(0, 10)
+          : "",
+        Description: holiday.description || "",
+      };
+
+      // Dynamic custom fields BEFORE Status
+      customKeys.forEach((key) => {
+        row[formatCustomFieldLabel(key)] = formatCustomFieldValue(
+          customFields[key]
+        );
+      });
+
+      // Status BEFORE audit information
+      row.Status = isHolidayActive(holiday.status)
+        ? "Active"
+        : "Inactive";
+
+      // Created and updated information
+      row["Created Date"] = holiday.createdAt
         ? new Date(holiday.createdAt).toLocaleString()
-        : "",
-      "Updated Date": holiday.updatedAt
+        : "";
+
+      row["Created By"] = getAuditUserName(holiday, "created");
+
+      row["Updated Date"] = holiday.updatedAt
         ? new Date(holiday.updatedAt).toLocaleString()
-        : "",
-    }));
+        : "";
+
+      row["Updated By"] = getAuditUserName(holiday, "updated");
+
+      return row;
+    });
 
     const worksheet = XLSX.utils.json_to_sheet(rows);
-    const workbook = XLSX.utils.book_new();
 
+    if (rows.length > 0) {
+      worksheet["!cols"] = Object.keys(rows[0]).map((header) => ({
+        wch: Math.min(
+          40,
+          Math.max(
+            12,
+            header.length + 2,
+            ...rows.map((row) => String(row[header] ?? "").length + 2)
+          )
+        ),
+      }));
+    }
+
+    const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Holidays");
 
     return workbook;
@@ -535,16 +692,46 @@ export default function HolidayList() {
         return;
       }
 
-      const rows = items.map((holiday) => `
-        <tr>
-          <td>${escapeHtml(holiday.id)}</td>
-          <td>${escapeHtml(holiday.name || "-")}</td>
-          <td>${escapeHtml(formatDate(holiday.fromDate))}</td>
-          <td>${escapeHtml(formatDate(holiday.toDate))}</td>
-          <td>${escapeHtml(holiday.description || "-")}</td>
-          <td>${isHolidayActive(holiday.status) ? "Active" : "Inactive"}</td>
-        </tr>
-      `).join("");
+      const customKeys = getHolidayCustomFieldKeys(items);
+
+      const rows = items
+        .map((holiday) => {
+          const customFields = parseCustomFields(holiday.customFields);
+
+          return `
+            <tr>
+              <td>${escapeHtml(holiday.id)}</td>
+              <td>${escapeHtml(holiday.name || "-")}</td>
+              <td>${escapeHtml(formatDate(holiday.fromDate))}</td>
+              <td>${escapeHtml(formatDate(holiday.toDate))}</td>
+              <td>${escapeHtml(holiday.description || "-")}</td>
+              ${customKeys
+              .map(
+                (key) =>
+                  `<td>${escapeHtml(formatCustomFieldValue(customFields[key]))}</td>`
+              )
+              .join("")}
+              <td>${isHolidayActive(holiday.status) ? "Active" : "Inactive"}</td>
+              <td>${escapeHtml(
+                holiday.createdAt
+                  ? new Date(holiday.createdAt).toLocaleString()
+                  : "-"
+              )}</td>
+              <td>${escapeHtml(getAuditUserName(holiday, "created"))}</td>
+              <td>${escapeHtml(
+                holiday.updatedAt
+                  ? new Date(holiday.updatedAt).toLocaleString()
+                  : "-"
+              )}</td>
+              <td>${escapeHtml(getAuditUserName(holiday, "updated"))}</td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      const customHeaders = customKeys
+        .map((key) => `<th>${escapeHtml(formatCustomFieldLabel(key))}</th>`)
+        .join("");
 
       const printWindow = window.open("", "_blank", "width=1200,height=800");
 
@@ -580,7 +767,12 @@ export default function HolidayList() {
                   <th>From Date</th>
                   <th>To Date</th>
                   <th>Description</th>
+                  ${customHeaders}
                   <th>Status</th>
+                  <th>Created Date</th>
+                  <th>Created By</th>
+                  <th>Updated Date</th>
+                  <th>Updated By</th>
                 </tr>
               </thead>
               <tbody>${rows}</tbody>
@@ -600,6 +792,17 @@ export default function HolidayList() {
       toast.error(error.message || "Unable to print holidays.");
     }
   }, [getHolidayReportRows]);
+  const handleSearch = useCallback((value) => {
+    setSearchInput(value);
+
+    setPagination((prev) => ({
+      ...prev,
+      pageIndex: 0,
+    }));
+
+    setSearchQuery(value.trim());
+  }, []);
+
 
   const handleBulkStatus = useCallback(async (status) => {
     if (!selectedIds.length) {
@@ -610,28 +813,20 @@ export default function HolidayList() {
     try {
       setBulkLoading(true);
 
-      const results = await Promise.all(
-        selectedIds.map(async (id) => {
-          const response = await apiFetch(
-            `/api/hr/Holiday/${encodeURIComponent(id)}`,
-            {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ status }),
-            },
-          );
-
-          const result = await response.json().catch(() => ({}));
-
-          if (!response.ok || result.success === false) {
-            throw new Error(
-              result.message || `Failed to update holiday ${id}.`,
-            );
-          }
-
-          return result;
+      const response = await apiFetch("/api/hr/Holiday", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ids: selectedIds,
+          status,
         }),
-      );
+      });
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.success === false) {
+        throw new Error(result.message || "Failed to update holidays.");
+      }
 
       setSelectedIds([]);
       setActiveDialogOpen(false);
@@ -639,8 +834,10 @@ export default function HolidayList() {
 
       await refreshHolidays();
       await syncHrHoliday();
+
       toast.success(
-        `${results.length} holiday(s) marked ${status ? "Active" : "Inactive"}.`,
+        result.message ||
+        `${result.count || selectedIds.length} holiday(s) marked ${status ? "Active" : "Inactive"}.`
       );
     } catch (error) {
       toast.error(error.message || "Unable to update selected holidays.");
@@ -649,6 +846,8 @@ export default function HolidayList() {
       setBulkLoading(false);
     }
   }, [selectedIds, refreshHolidays, syncHrHoliday]);
+
+
 
   const handleBulkDelete = useCallback(async () => {
     if (!selectedIds.length) {
@@ -659,31 +858,29 @@ export default function HolidayList() {
     try {
       setBulkLoading(true);
 
-      const results = await Promise.all(
-        selectedIds.map(async (id) => {
-          const response = await apiFetch(
-            `/api/hr/Holiday/${encodeURIComponent(id)}`,
-            { method: "DELETE" },
-          );
-
-          const result = await response.json().catch(() => ({}));
-
-          if (!response.ok || result.success === false) {
-            throw new Error(
-              result.message || `Failed to delete holiday ${id}.`,
-            );
-          }
-
-          return result;
+      const response = await apiFetch("/api/hr/Holiday", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ids: selectedIds,
         }),
-      );
+      });
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.success === false) {
+        throw new Error(result.message || "Failed to delete holidays.");
+      }
 
       setSelectedIds([]);
       setBulkDeleteDialogOpen(false);
 
       await refreshHolidays();
       await syncHrHoliday();
-      toast.success(`${results.length} holiday(s) deleted.`);
+
+      toast.success(
+        result.message || `${result.count || selectedIds.length} holiday(s) deleted.`
+      );
     } catch (error) {
       toast.error(error.message || "Unable to delete selected holidays.");
       await refreshHolidays();
@@ -691,6 +888,7 @@ export default function HolidayList() {
       setBulkLoading(false);
     }
   }, [selectedIds, refreshHolidays, syncHrHoliday]);
+
 
   const openCopyDialog = useCallback((holiday) => {
     setCopySourceHoliday(holiday);
@@ -717,6 +915,7 @@ export default function HolidayList() {
           fromDate: copySourceHoliday.fromDate,
           toDate: copySourceHoliday.toDate,
           description: copySourceHoliday.description || "",
+          customFields: parseCustomFields(copySourceHoliday.customFields),
           status: copySourceHoliday.status,
         }),
       });
@@ -803,7 +1002,7 @@ export default function HolidayList() {
     }
   }, []);
 
-  const handleSendEmail = useCallback(async (event) => {
+  const handleSendEmail = useCallback(async () => {
 
     if (!selectedRecipientEmails.length) {
       toast.error("Please select at least one recipient.");
@@ -849,6 +1048,8 @@ export default function HolidayList() {
             createdTo,
             updatedFrom,
             updatedTo,
+            createdBy: createdByFilter,
+            updatedBy: updatedByFilter,
           },
           selectedIds,
         }),
@@ -882,6 +1083,8 @@ export default function HolidayList() {
     updatedFrom,
     updatedTo,
     selectedIds,
+    createdByFilter,
+    updatedByFilter,
   ]);
 
   useEffect(() => {
@@ -999,9 +1202,41 @@ export default function HolidayList() {
           </span>
         );
       },
-      enableSorting: false,
+      enableSorting: true,
       size: 250,
     },
+
+    ...customFieldKeys.map((key) => ({
+      id: `customFields.${key}`,
+
+      accessorFn: (row) => parseCustomFields(row.customFields)[key],
+
+      header: ({ column }) => (
+        <DataGridColumnHeader
+          title={formatCustomFieldLabel(key)}
+          column={column}
+          visibility
+        />
+      ),
+
+      meta: { headerTitle: formatCustomFieldLabel(key) },
+
+      cell: ({ row }) => {
+        const customFields = parseCustomFields(row.original.customFields);
+
+        return (
+          <span
+            className="block max-w-[220px] truncate"
+            title={formatCustomFieldValue(customFields[key])}
+          >
+            {formatCustomFieldValue(customFields[key])}
+          </span>
+        );
+      },
+
+      size: 180,
+      enableSorting: true,
+    })),
     {
       accessorKey: "status",
       id: "status",
@@ -1023,19 +1258,49 @@ export default function HolidayList() {
       accessorKey: "createdAt",
       id: "createdAt",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Created" column={column} visibility />
+        <DataGridColumnHeader title="Created Date" column={column} visibility />
       ),
       cell: ({ row }) => formatDate(row.original.createdAt),
       size: 140,
     },
     {
+      accessorKey: "createdByName",
+      id: "createdByName",
+      header: ({ column }) => (
+        <DataGridColumnHeader
+          title="Created By"
+          column={column}
+          visibility
+        />
+      ),
+      cell: ({ row }) => (
+        <span>{getAuditUserName(row.original, "created")}</span>
+      ),
+      size: 160,
+    },
+    {
       accessorKey: "updatedAt",
       id: "updatedAt",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Updated" column={column} visibility />
+        <DataGridColumnHeader title="Updated Date" column={column} visibility />
       ),
       cell: ({ row }) => formatDate(row.original.updatedAt),
       size: 140,
+    },
+    {
+      accessorKey: "updatedByName",
+      id: "updatedByName",
+      header: ({ column }) => (
+        <DataGridColumnHeader
+          title="Updated By"
+          column={column}
+          visibility
+        />
+      ),
+      cell: ({ row }) => (
+        <span>{getAuditUserName(row.original, "updated")}</span>
+      ),
+      size: 160,
     },
     {
       id: "actions",
@@ -1211,11 +1476,7 @@ export default function HolidayList() {
                 className="relative flex w-full sm:w-64"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  setSearchQuery(searchInput.trim());
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
+                  handleSearch(searchInput);
                 }}
               >
                 <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -1232,19 +1493,26 @@ export default function HolidayList() {
                     type="button"
                     aria-label="Clear search"
                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                    onClick={() => {
-                      setSearchInput("");
-                      setSearchQuery("");
-                      setPagination((previous) => ({
-                        ...previous,
-                        pageIndex: 0,
-                      }));
-                    }}
+                    onClick={() => handleSearch("")}
                   >
                     <X className="size-4" />
                   </button>
                 )}
               </form>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <Info className="size-4" />
+                  </button>
+                </TooltipTrigger>
+
+                <TooltipContent>
+                  <p>Search by holiday name, description or custom fields.</p>
+                </TooltipContent>
+              </Tooltip>
             </div>
 
             {/* ACTIONS */}
@@ -1332,8 +1600,17 @@ export default function HolidayList() {
                   Add Holiday
                 </Button>
               )}
-
+              {/* COLUMN VISIBILITY */}
+              <DataGridColumnVisibility
+                table={table}
+                trigger={
+                  <Button variant="outline">
+                    <Settings2 />
+                    Columns
+                  </Button>
+                } />
               {/* SAME FILTER SHEET STRUCTURE AS Holiday */}
+              {/* FILTERS */}
               <StoreClientFiltersSheet
                 trigger={
                   <Button type="button" variant="outline">
@@ -1342,46 +1619,25 @@ export default function HolidayList() {
                   </Button>
                 }
                 statusFilter={statusFilter}
-                setStatusFilter={(value) => {
-                  setStatusFilter(value);
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setStatusFilter={setStatusFilter}
                 createdFrom={createdFrom}
-                setCreatedFrom={(value) => {
-                  setCreatedFrom(value);
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setCreatedFrom={setCreatedFrom}
                 createdTo={createdTo}
-                setCreatedTo={(value) => {
-                  setCreatedTo(value);
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setCreatedTo={setCreatedTo}
                 updatedFrom={updatedFrom}
-                setUpdatedFrom={(value) => {
-                  setUpdatedFrom(value);
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setUpdatedFrom={setUpdatedFrom}
                 updatedTo={updatedTo}
-                setUpdatedTo={(value) => {
-                  setUpdatedTo(value);
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setUpdatedTo={setUpdatedTo}
+                createdByFilter={createdByFilter}
+                setCreatedByFilter={setCreatedByFilter}
+                updatedByFilter={updatedByFilter}
+                setUpdatedByFilter={setUpdatedByFilter}
+                searchInput={searchInput}
+                setSearchInput={setSearchInput}
+                handleSearch={handleSearch}
               />
+
+
             </div>
           </CardHeader>
 

@@ -2000,45 +2000,6 @@ const LocationList = () => {
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
-                {selectedIds.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                        {(canManage || canEdit) && (
-                            <>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={bulkLoading}
-                                    onClick={() => setActiveDialogOpen(true)}
-                                >
-                                    <CheckCircle className="mr-2 size-4" />
-                                    {selectedIds.length} Mark Active
-                                </Button>
-
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={bulkLoading}
-                                    onClick={() => setInactiveDialogOpen(true)}
-                                >
-                                    <XCircle className="mr-2 size-4" />
-                                    {selectedIds.length} Mark Inactive
-                                </Button>
-                            </>
-                        )}
-
-                        {canDelete && (
-                            <Button
-                                type="button"
-                                variant="destructive"
-                                disabled={bulkLoading}
-                                onClick={handleBulkDelete}
-                            >
-                                <Trash2 className="mr-2 size-4" />
-                                {selectedIds.length} Delete Selected
-                            </Button>
-                        )}
-                    </div>
-                )}
 
                 <div
                     className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
@@ -2086,7 +2047,14 @@ const LocationList = () => {
                         Add Warehouse
                     </Button>
                 )}
-
+                <DataGridColumnVisibility
+                    table={table}
+                    trigger={
+                        <Button variant="outline">
+                            <Settings2 />
+                            Columns
+                        </Button>
+                    } />
                 <StoreClientFiltersSheet
                     trigger={
                         <Button type="button" variant="outline">
@@ -2112,14 +2080,48 @@ const LocationList = () => {
                     setSearchInput={setSearchInput}
                     handleSearch={handleSearch}
                 />
-                <DataGridColumnVisibility
-                    table={table}
-                    trigger={
-                        <Button variant="outline">
-                            <Settings2 />
-                            Columns
-                        </Button>
-                    } />
+
+            </div>
+            <div className="w-full gap-2">
+                {selectedIds.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                        {(canManage || canEdit) && (
+                            <>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={bulkLoading}
+                                    onClick={() => setActiveDialogOpen(true)}
+                                >
+                                    <CheckCircle className="mr-2 size-4" />
+                                    {selectedIds.length} Mark Active
+                                </Button>
+
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={bulkLoading}
+                                    onClick={() => setInactiveDialogOpen(true)}
+                                >
+                                    <XCircle className="mr-2 size-4" />
+                                    {selectedIds.length} Mark Inactive
+                                </Button>
+                            </>
+                        )}
+
+                        {canDelete && (
+                            <Button
+                                type="button"
+                                variant="destructive"
+                                disabled={bulkLoading}
+                                onClick={handleBulkDelete}
+                            >
+                                <Trash2 className="mr-2 size-4" />
+                                {selectedIds.length} Delete Selected
+                            </Button>
+                        )}
+                    </div>
+                )}
             </div>
         </CardHeader>
     );
@@ -2168,9 +2170,10 @@ const LocationList = () => {
                     {renderToolbar()}
 
                     <CardTable>
-                        <ScrollArea>
+                        <ScrollArea className="w-full whitespace-nowrap rounded-md">
                             <DataGridTable />
-                            <ScrollBar orientation="horizontal" />
+                            <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+                            <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
                         </ScrollArea>
                     </CardTable>
 
@@ -2185,7 +2188,7 @@ const LocationList = () => {
                 open={addDialogOpen}
                 closeDialog={() => setAddDialogOpen(false)}
                 onSuccess={async (newLocation) => {
-                    setAddDialogOpen(false);
+                    //setAddDialogOpen(false);
 
                     await createLocationNotification({
                         action: "created",

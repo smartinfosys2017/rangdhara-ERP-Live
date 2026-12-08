@@ -44,7 +44,7 @@ export default function Layout({
   return (
     <>
       <Container>
-        <div className="mt-5 grow">
+        <div className="mt-2 grow">
           {children}
         </div>
       </Container>

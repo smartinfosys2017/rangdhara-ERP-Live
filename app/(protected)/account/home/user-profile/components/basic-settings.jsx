@@ -177,7 +177,7 @@ const BasicSettings = ({ title, onUserDataUpdated }) => {
 
               <TableCell className="py-2 text-end">
                 <Button variant="ghost" mode="icon" asChild>
-                  <Link href="/account/home/user-profile">
+                  <Link href="/user-management/account">
                     <SquarePen size={16} className="text-blue-500" />
                   </Link>
                 </Button>

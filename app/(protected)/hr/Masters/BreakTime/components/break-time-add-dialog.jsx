@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   RiCheckboxCircleFill,
@@ -18,6 +18,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { parseTime } from "@internationalized/date";
 import { Clock3 } from "lucide-react";
 import { DateInput, TimeField } from '@/components/ui/datefield';
+import DepartmentCustomFields, {
+  validateRequiredCustomFields,
+} from "../../../custom-fields/import-custom-fields";
 import {
   Dialog,
   DialogContent,
@@ -74,6 +77,9 @@ export default function BreakTimeAddDialog({
   onSuccess,
   item = null,
 }) {
+  const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
+  const [customFields, setCustomFields] = useState({});
+  const [customFieldsReady, setCustomFieldsReady] = useState(false);
   const queryClient = useQueryClient();
 
   const form = useForm({
@@ -106,6 +112,17 @@ export default function BreakTimeAddDialog({
 
   const mutation = useMutation({
     mutationFn: async (values) => {
+      const missingCustomFields = validateRequiredCustomFields(
+        customFieldDefinitions,
+        customFields,
+      );
+
+      if (missingCustomFields.length > 0) {
+        showErrorToast(
+          `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
+        );
+        return;
+      }
       const breakTimeData = {
         name: values.name.trim(),
         fromTime: values.fromTime,
@@ -118,6 +135,7 @@ export default function BreakTimeAddDialog({
             : Number(values.durationMinutes),
         isFlexible: values.isFlexible,
         status: values.status === "true",
+        customFields: customFields ?? {},
       };
 
       if (
@@ -218,7 +236,7 @@ export default function BreakTimeAddDialog({
       }}
     >
       <DialogContent>
-        <form className="flex flex-col h-full max-h-[90vh] overflow-hidden" onSubmit={form.handleSubmit(handleSave)}>
+        <form className="flex flex-col h-full max-h-[90vh]" onSubmit={form.handleSubmit(handleSave)}>
           <DialogHeader>
             <DialogTitle>
               {item ? "Edit Break Time" : "Add Break Time"}
@@ -233,7 +251,7 @@ export default function BreakTimeAddDialog({
           <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
             <Form {...form}>
 
-              <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
+              <DialogBody className="space-y-6 min-h-0 flex-1 py-0 mb-5 pe-3">
                 {/* NAME */}
                 <FormField
                   control={form.control}
@@ -431,8 +449,33 @@ export default function BreakTimeAddDialog({
                     </FormItem>
                   )}
                 />
+
+                {/* CUSTOM FIELDS */}
+                <div className="space-y-4 border-t pt-5">
+                  <div>
+                    <h3 className="text-base font-semibold">Custom Fields</h3>
+
+                    <p className="text-sm text-muted-foreground">
+                      Additional break time information.
+                    </p>
+                  </div>
+
+                  <DepartmentCustomFields
+                    moduleKey="break-time"
+                    moduleField="human_resource"
+                    values={customFields}
+                    onChange={setCustomFields}
+                    onFieldsLoaded={(loadedFields) => {
+                      setCustomFieldDefinitions(loadedFields);
+                      setCustomFieldsReady(true);
+                    }}
+                  />
+                </div>
               </DialogBody>
 
+
+            </Form>
+          </ScrollArea>
               <DialogFooter className="gap-2">
                 <Button
                   type="button"
@@ -453,9 +496,6 @@ export default function BreakTimeAddDialog({
                   {item ? "Update Break Time" : "Add Break Time"}
                 </Button>
               </DialogFooter>
-
-            </Form>
-          </ScrollArea>
         </form>
       </DialogContent>
     </Dialog>

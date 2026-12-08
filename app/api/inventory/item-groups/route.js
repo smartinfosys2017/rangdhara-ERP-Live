@@ -392,7 +392,7 @@ export async function GET(request) {
       ...item,
       parentName: item.parentId
         ? parentMap.get(String(item.parentId)) || "-"
-        : "-",
+        : "Root (No Parent)",
       createdByName: userMap.get(String(item.createby)) || "-",
       updatedByName: userMap.get(String(item.updateby)) || "-",
     }));
@@ -541,6 +541,7 @@ export async function POST(request) {
           parentId,
           status: body.status ?? true,
           isDefault: body.isDefault ?? false,
+          isProduction: body.isProduction ?? false,
           customFields: submittedCustomFields,
           lastSyncAt: new Date(),
           createby: String(user.id),
@@ -704,6 +705,11 @@ export async function PUT(request) {
       if (body.isDefault !== undefined) {
         updateData.isDefault = body.isDefault;
       }
+
+      if (body.isProduction !== undefined) {
+        updateData.isProduction = body.isProduction;
+      }
+
       const updatedCustomFields =
         body.customFields !== undefined
           ? body.customFields
@@ -891,6 +897,7 @@ export async function PATCH(request) {
 // Supports { id } and { ids: [] }.
 // ======================================================
 
+
 export async function DELETE(request) {
   try {
     const accessError = await checkMenuAccess("item-group");
@@ -903,8 +910,13 @@ export async function DELETE(request) {
     const ids = [
       ...new Set(
         (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : [])
-          .filter((id) => id !== null && id !== undefined && String(id).trim())
-          .map((id) => String(id).trim()),
+          .filter(
+            (id) =>
+              id !== null &&
+              id !== undefined &&
+              String(id).trim()
+          )
+          .map((id) => String(id).trim())
       ),
     ];
 
@@ -914,7 +926,7 @@ export async function DELETE(request) {
           success: false,
           message: "At least one item group ID is required.",
         },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
@@ -926,7 +938,7 @@ export async function DELETE(request) {
           success: false,
           message: "Unauthorized. Please log in again.",
         },
-        { status: 401 },
+        { status: 401 }
       );
     }
 
@@ -939,6 +951,7 @@ export async function DELETE(request) {
       select: {
         id: true,
         groupName: true,
+        isProduction: true,
       },
     });
 
@@ -949,12 +962,36 @@ export async function DELETE(request) {
           message:
             "One or more item groups were not found or have already been deleted.",
         },
-        { status: 404 },
+        { status: 404 }
       );
     }
 
-    const activeIds = existingGroups.map((item) => item.id);
-    const groupNames = existingGroups.map((item) => item.groupName);
+    // Separate production and normal item groups.
+    const productionGroups = existingGroups.filter(
+      (item) => item.isProduction === true
+    );
+
+    const deletableGroups = existingGroups.filter(
+      (item) => item.isProduction !== true
+    );
+
+    // Nothing can be deleted if all selected groups are production groups.
+    if (!deletableGroups.length) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Production item groups cannot be deleted.",
+          skippedIds: productionGroups.map((item) => item.id),
+          skippedGroups: productionGroups.map(
+            (item) => item.groupName
+          ),
+        },
+        { status: 409 }
+      );
+    }
+
+    const activeIds = deletableGroups.map((item) => item.id);
+    const groupNames = deletableGroups.map((item) => item.groupName);
 
     // Check ItemMaster, IssueReceipt and MachineItemDetails usage.
     const usage = await checkMasterUsage([
@@ -993,7 +1030,7 @@ export async function DELETE(request) {
           success: false,
           message: usage.message,
         },
-        { status: 409 },
+        { status: 409 }
       );
     }
 
@@ -1001,6 +1038,27 @@ export async function DELETE(request) {
 
     // Recheck usage and soft-delete inside transaction.
     const deleteResult = await prisma.$transaction(async (tx) => {
+      // Recheck production status inside the transaction.
+      const currentGroups = await tx.itemGroup.findMany({
+        where: {
+          id: { in: activeIds },
+          deletedAt: null,
+        },
+        select: {
+          id: true,
+          isProduction: true,
+        },
+      });
+
+      if (
+        currentGroups.length !== activeIds.length ||
+        currentGroups.some((item) => item.isProduction === true)
+      ) {
+        throw new Error(
+          "One or more item groups cannot be deleted. Please refresh and try again."
+        );
+      }
+
       const transactionUsage = await checkMasterUsage([
         {
           model: tx.itemMaster,
@@ -1039,6 +1097,7 @@ export async function DELETE(request) {
         where: {
           id: { in: activeIds },
           deletedAt: null,
+          isProduction: false,
         },
         data: {
           deletedAt: now,
@@ -1049,15 +1108,15 @@ export async function DELETE(request) {
 
       if (result.count !== activeIds.length) {
         throw new Error(
-          "Some item groups could not be deleted. Please refresh and try again.",
+          "Some item groups could not be deleted. Please refresh and try again."
         );
       }
 
       return result;
     });
 
-    // Create system logs.
-    for (const item of existingGroups) {
+    // Create system logs only for successfully deleted groups.
+    for (const item of deletableGroups) {
       await systemLog({
         event: "delete",
         userId: String(user.id),
@@ -1068,14 +1127,23 @@ export async function DELETE(request) {
       });
     }
 
+    const skippedCount = productionGroups.length;
+
     return NextResponse.json({
       success: true,
       message:
-        deleteResult.count === 1
-          ? "Item group deleted successfully."
-          : `${deleteResult.count} item group(s) deleted successfully.`,
+        skippedCount > 0
+          ? `${deleteResult.count} item group(s) deleted successfully. ${skippedCount} production item group(s) were skipped because they cannot be deleted.`
+          : deleteResult.count === 1
+            ? "Item group deleted successfully."
+            : `${deleteResult.count} item group(s) deleted successfully.`,
       count: deleteResult.count,
       deletedIds: activeIds,
+      skippedCount,
+      skippedIds: productionGroups.map((item) => item.id),
+      skippedGroups: productionGroups.map(
+        (item) => item.groupName
+      ),
       sync: true,
     });
   } catch (error) {
@@ -1088,7 +1156,7 @@ export async function DELETE(request) {
       },
       {
         status: error.message?.includes("already used") ? 409 : 500,
-      },
+      }
     );
   }
 }

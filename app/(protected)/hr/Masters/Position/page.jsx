@@ -62,9 +62,9 @@ export default async function Page() {
         </Toolbar>
       </Container> */}
 
-      
+      <Container>
         <PositionList />
-      
+      </Container>      
     </>
   );
 }

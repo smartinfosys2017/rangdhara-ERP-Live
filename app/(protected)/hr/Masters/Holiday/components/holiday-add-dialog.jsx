@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -53,6 +53,9 @@ import {
 } from "@/components/ui/select";
 
 import { HolidayAddSchema } from "../forms/holiday-add-schema";
+import DepartmentCustomFields, {
+  validateRequiredCustomFields,
+} from "../../../custom-fields/import-custom-fields";
 
 const DEFAULT_FORM = {
   name: "",
@@ -60,6 +63,22 @@ const DEFAULT_FORM = {
   toDate: "",
   description: "",
   status: "true",
+};
+const parseCustomFields = (value) => {
+  if (!value) return {};
+
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  return typeof value === "object" && !Array.isArray(value) ? value : {};
 };
 
 export default function HolidayAddDialog({
@@ -69,6 +88,10 @@ export default function HolidayAddDialog({
   item = null,
 }) {
   const queryClient = useQueryClient();
+  // Custom fields.
+  const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
+  const [customFields, setCustomFields] = useState({});
+  const [customFieldsReady, setCustomFieldsReady] = useState(false);
 
   const form = useForm({
     resolver: zodResolver(HolidayAddSchema),
@@ -93,6 +116,10 @@ export default function HolidayAddDialog({
             ? "false"
             : "true",
       });
+
+      // Load existing custom fields when editing,
+      // or clear them when adding a new holiday.
+      setCustomFields(parseCustomFields(item?.customFields));
     }
   }, [open, item, form]);
 
@@ -103,6 +130,7 @@ export default function HolidayAddDialog({
         fromDate: values.fromDate,
         toDate: values.toDate,
         description: (values.description ?? "").trim(),
+        customFields: customFields ?? {},
         status: values.status === "true",
       };
 
@@ -174,6 +202,23 @@ export default function HolidayAddDialog({
   const isProcessing = mutation.isPending;
 
   const handleSave = (values) => {
+    if (!customFieldsReady) {
+      toast.error("Please wait until custom fields finish loading.");
+      return;
+    }
+
+    const missingCustomFields = validateRequiredCustomFields(
+      customFieldDefinitions,
+      customFields,
+    );
+
+    if (missingCustomFields.length > 0) {
+      toast.error(
+        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
+      );
+      return;
+    }
+
     mutation.mutate(values);
   };
 
@@ -194,7 +239,7 @@ export default function HolidayAddDialog({
       }}
     >
       <DialogContent>
-        <form className="flex flex-col h-full max-h-[90vh] overflow-hidden" onSubmit={form.handleSubmit(handleSave)}>
+        <form className="flex flex-col h-full max-h-[90vh]" onSubmit={form.handleSubmit(handleSave)}>
           <DialogHeader>
             <DialogTitle>
               {item ? "Edit Holiday" : "Add Holiday"}
@@ -209,7 +254,7 @@ export default function HolidayAddDialog({
           <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
             <Form {...form}>
 
-              <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
+              <DialogBody className="space-y-6 min-h-0 flex-1 py-0 mb-5 pe-3">
                 {/* HOLIDAY NAME */}
                 <FormField
                   control={form.control}
@@ -435,31 +480,61 @@ export default function HolidayAddDialog({
                     </FormItem>
                   )}
                 />
+                {/* CUSTOM FIELDS */}
+                <div className="space-y-4 border-t pt-5">
+                  <div>
+                    <h3 className="text-base font-semibold">Custom Fields</h3>
+
+                    <p className="text-sm text-muted-foreground">
+                      Additional holiday information.
+                    </p>
+                  </div>
+
+                  <DepartmentCustomFields
+                    moduleKey="holiday"
+                    moduleField="human_resource"
+                    values={customFields}
+                    onChange={setCustomFields}
+                    onFieldsLoaded={(loadedFields) => {
+                      setCustomFieldDefinitions(loadedFields);
+                      setCustomFieldsReady(true);
+                    }}
+                  />
+                </div>
+
               </DialogBody>
 
-              <DialogFooter className="gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleClose}
-                  disabled={isProcessing}
-                >
-                  Cancel
-                </Button>
-
-                <Button
-                  type="submit"
-                  disabled={!form.formState.isDirty || isProcessing}
-                >
-                  {isProcessing && (
-                    <LoaderCircleIcon className="animate-spin" />
-                  )}
-
-                  {item ? "Update Holiday" : "Add Holiday"}
-                </Button>
-              </DialogFooter>
             </Form>
           </ScrollArea>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleClose}
+              disabled={isProcessing}
+            >
+              Cancel
+            </Button>
+
+            <Button
+              type="submit"
+              disabled={
+                (
+                  !form.formState.isDirty &&
+                  JSON.stringify(customFields) ===
+                  JSON.stringify(parseCustomFields(item?.customFields))
+                ) ||
+                isProcessing ||
+                !customFieldsReady
+              }
+            >
+              {isProcessing && (
+                <LoaderCircleIcon className="animate-spin" />
+              )}
+
+              {item ? "Update Holiday" : "Add Holiday"}
+            </Button>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

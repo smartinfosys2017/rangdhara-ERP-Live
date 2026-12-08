@@ -2010,18 +2010,6 @@ export default function ItemRateList() {
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {selectedIds.length > 0 && canDelete && (
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={bulkLoading}
-              onClick={handleBulkDelete}
-            >
-              <Trash2 className="mr-2 size-4" />
-              {selectedIds.length} Delete Selected
-            </Button>
-          )}
-
           <div
             className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
             role="status"
@@ -2074,7 +2062,14 @@ export default function ItemRateList() {
               Add Item Rate
             </Button>
           )}
-
+          <DataGridColumnVisibility
+            table={table}
+            trigger={
+              <Button variant="outline">
+                <Settings2 />
+                Columns
+              </Button>
+            } />
           <StoreClientFiltersSheet
             trigger={
               <Button type="button" variant="outline">
@@ -2101,14 +2096,20 @@ export default function ItemRateList() {
             handleSearch={handleSearch}
             setPagination={setPagination}
           />
-          <DataGridColumnVisibility
-            table={table}
-            trigger={
-              <Button variant="outline">
-                <Settings2 />
-                Columns
-              </Button>
-            } />
+
+        </div>
+        <div className="w-full">
+          {selectedIds.length > 0 && canDelete && (
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={bulkLoading}
+              onClick={handleBulkDelete}
+            >
+              <Trash2 className="mr-2 size-4" />
+              {selectedIds.length} Delete Selected
+            </Button>
+          )}
         </div>
       </CardHeader>
     );
@@ -2160,9 +2161,10 @@ export default function ItemRateList() {
           {renderToolbar()}
 
           <CardTable>
-            <ScrollArea>
+            <ScrollArea className="w-full whitespace-nowrap rounded-md">
               <DataGridTable />
-              <ScrollBar orientation="horizontal" />
+              <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+              <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
             </ScrollArea>
           </CardTable>
 
@@ -2177,7 +2179,7 @@ export default function ItemRateList() {
         open={addDialogOpen}
         closeDialog={() => setAddDialogOpen(false)}
         onSuccess={async (item) => {
-          setAddDialogOpen(false);
+          //setAddDialogOpen(false);
 
           const itemName = getItemRateName(item);
 

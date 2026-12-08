@@ -135,6 +135,51 @@ const escapeHtml = (value) =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
 
+const parseCustomFields = (value) => {
+  if (!value) return {};
+
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  return typeof value === "object" && !Array.isArray(value)
+    ? value
+    : {};
+};
+
+const formatCustomFieldLabel = (key) =>
+  String(key)
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (character) => character.toUpperCase());
+
+const formatCustomFieldValue = (value) => {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((item) => formatCustomFieldValue(item)).join(", ");
+  }
+
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
+};
+
 const createBreakTimeNotification = async ({
   action,
   title,
@@ -453,6 +498,19 @@ export default function BreakTimeList() {
     () => (Array.isArray(data?.data) ? data.data : []),
     [data]
   );
+  const customFieldKeys = useMemo(() => {
+    const keys = new Set();
+
+    breakTimes.forEach((item) => {
+      const customFields = parseCustomFields(item.customFields);
+
+      Object.keys(customFields).forEach((key) => {
+        keys.add(key);
+      });
+    });
+
+    return Array.from(keys);
+  }, [breakTimes]);
 
   const refreshBreakTimes = useCallback(async () => {
     await queryClient.invalidateQueries({
@@ -537,18 +595,44 @@ export default function BreakTimeList() {
   // ------------------------------------------------------
 
   const buildBreakTimeExcel = useCallback((items) => {
-    const rows = items.map((item) => ({
-      ID: item.id,
-      "Break Time Name": item.name || "",
-      "From Time": formatTime(item.fromTime),
-      "To Time": formatTime(item.toTime),
-      "Break Type": item.breakType || "",
-      "Duration (Minutes)": item.durationMinutes ?? "",
-      Flexible: item.isFlexible ? "Yes" : "No",
-      Status: isActive(item.status) ? "Active" : "Inactive",
-      "Created Date": formatDateTime(item.createdAt),
-      "Updated Date": formatDateTime(item.updatedAt),
-    }));
+    const allCustomFieldKeys = new Set();
+
+    items.forEach((item) => {
+      const customFields = parseCustomFields(item.customFields);
+
+      Object.keys(customFields).forEach((key) => {
+        allCustomFieldKeys.add(key);
+      });
+    });
+
+    const customFieldColumns = Array.from(allCustomFieldKeys);
+
+    const rows = items.map((item) => {
+      const customFields = parseCustomFields(item.customFields);
+
+      const row = {
+        ID: item.id,
+        "Break Time Name": item.name || "",
+        "From Time": formatTime(item.fromTime),
+        "To Time": formatTime(item.toTime),
+        "Break Type": item.breakType || "",
+        "Duration (Minutes)": item.durationMinutes ?? "",
+        Flexible: item.isFlexible ? "Yes" : "No",
+      };
+
+      customFieldColumns.forEach((key) => {
+        row[formatCustomFieldLabel(key)] =
+          formatCustomFieldValue(customFields[key]);
+      });
+
+      row.Status = isActive(item.status) ? "Active" : "Inactive";
+      row["Created Date"] = formatDateTime(item.createdAt);
+      row["Created By"] = item.createby || "-";
+      row["Updated Date"] = formatDateTime(item.updatedAt);
+      row["Updated By"] = item.updateby || "-";
+
+      return row;
+    });
 
     const worksheet = XLSX.utils.json_to_sheet(rows);
 
@@ -560,8 +644,10 @@ export default function BreakTimeList() {
       { wch: 18 },
       { wch: 20 },
       { wch: 14 },
-      { wch: 40 },
+      ...customFieldColumns.map(() => ({ wch: 22 })),
       { wch: 14 },
+      { wch: 24 },
+      { wch: 24 },
       { wch: 24 },
       { wch: 24 },
     ];
@@ -632,21 +718,53 @@ export default function BreakTimeList() {
         return;
       }
 
+      const allCustomFieldKeys = new Set();
+
+      items.forEach((item) => {
+        const customFields = parseCustomFields(item.customFields);
+
+        Object.keys(customFields).forEach((key) => {
+          allCustomFieldKeys.add(key);
+        });
+      });
+
+      const customFieldColumns = Array.from(allCustomFieldKeys);
+
       const rows = items
-        .map(
-          (item) => `
-            <tr>
-              <td>${escapeHtml(item.id)}</td>
-              <td>${escapeHtml(item.name || "-")}</td>
-              <td>${escapeHtml(formatTime(item.fromTime))}</td>
-              <td>${escapeHtml(formatTime(item.toTime))}</td>
-              <td>${escapeHtml(item.breakType || "-")}</td>
-              <td>${escapeHtml(item.durationMinutes ?? "-")}</td>
-              <td>${item.isFlexible ? "Yes" : "No"}</td>
-              <td>${isActive(item.status) ? "Active" : "Inactive"}</td>
-            </tr>
-          `
-        )
+        .map((item) => {
+          const customFields = parseCustomFields(item.customFields);
+
+          const customFieldCells = customFieldColumns
+            .map(
+              (key) => `
+          <td>${escapeHtml(
+                formatCustomFieldValue(customFields[key])
+              )}</td>
+        `
+            )
+            .join("");
+
+          return `
+      <tr>
+        <td>${escapeHtml(item.id)}</td>
+        <td>${escapeHtml(item.name || "-")}</td>
+        <td>${escapeHtml(formatTime(item.fromTime))}</td>
+        <td>${escapeHtml(formatTime(item.toTime))}</td>
+        <td>${escapeHtml(item.breakType || "-")}</td>
+        <td>${escapeHtml(item.durationMinutes ?? "-")}</td>
+        <td>${item.isFlexible ? "Yes" : "No"}</td>
+        ${customFieldCells}
+        <td>${isActive(item.status) ? "Active" : "Inactive"}</td>
+        <td>${escapeHtml(formatDateTime(item.createdAt) || "-")}</td>
+        <td>${escapeHtml(item.createby || "-")}</td>
+        <td>${escapeHtml(formatDateTime(item.updatedAt) || "-")}</td>
+        <td>${escapeHtml(item.updateby || "-")}</td>
+      </tr>
+    `;
+        })
+        .join("");
+      const customHeaders = customKeys
+        .map((key) => `<th>${escapeHtml(formatCustomFieldLabel(key))}</th>`)
         .join("");
 
       printWindow.document.open();
@@ -687,17 +805,22 @@ export default function BreakTimeList() {
             <p>Total records: ${items.length}</p>
             <table>
               <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Name</th>
-                  <th>From Time</th>
-                  <th>To Time</th>
-                  <th>Break Type</th>
-                  <th>Duration</th>
-                  <th>Flexible</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
+              <tr>
+                <th>ID</th>
+                <th>Name</th>
+                <th>From Time</th>
+                <th>To Time</th>
+                <th>Break Type</th>
+                <th>Duration</th>
+                <th>Flexible</th>
+                ${customHeaders}
+                <th>Status</th>
+                <th>Created Date</th>
+                <th>Created By</th>
+                <th>Updated Date</th>
+                <th>Updated By</th>
+              </tr>
+            </thead>
               <tbody>${rows}</tbody>
             </table>
             <script>
@@ -1336,6 +1459,38 @@ export default function BreakTimeList() {
         ),
         size: 110,
       },
+      ...customFieldKeys.map((key) => ({
+        id: `customFields.${key}`,
+        accessorFn: (row) => {
+          const customFields = parseCustomFields(row.customFields);
+          return customFields[key];
+        },
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title={formatCustomFieldLabel(key)}
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) => {
+          const customFields = parseCustomFields(row.original.customFields);
+          const value = formatCustomFieldValue(customFields[key]);
+
+          return (
+            <span
+              className="block max-w-[220px] truncate"
+              title={value}
+            >
+              {value}
+            </span>
+          );
+        },
+        size: 180,
+        enableSorting: true,
+        meta: {
+          headerTitle: formatCustomFieldLabel(key),
+        },
+      })),
       {
         accessorKey: "status",
         id: "status",
@@ -1363,27 +1518,41 @@ export default function BreakTimeList() {
         accessorKey: "createdAt",
         id: "createdAt",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Created" column={column} visibility />
+          <DataGridColumnHeader title="Created Date" column={column} visibility />
         ),
         cell: ({ row }) => formatDate(row.original.createdAt),
         size: 150,
-        meta: {
-          headerTitle: "Created",
-          skeleton: <Skeleton className="h-7 w-24" />,
-        },
+      },
+      {
+        accessorKey: "createby",
+        id: "createby",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Created By" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span>{row.original.createby || "-"}</span>
+        ),
+        size: 160,
       },
       {
         accessorKey: "updatedAt",
         id: "updatedAt",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Updated" column={column} visibility />
+          <DataGridColumnHeader title="Updated Date" column={column} visibility />
         ),
         cell: ({ row }) => formatDate(row.original.updatedAt),
         size: 150,
-        meta: {
-          headerTitle: "Updated",
-          skeleton: <Skeleton className="h-7 w-24" />,
-        },
+      },
+      {
+        accessorKey: "updateby",
+        id: "updateby",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Updated By" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span>{row.original.updateby || "-"}</span>
+        ),
+        size: 160,
       },
       {
         id: "actions",
@@ -1492,6 +1661,7 @@ export default function BreakTimeList() {
       canManage,
       canDelete,
       openCopyDialog,
+      customFieldKeys,
     ]
   );
 

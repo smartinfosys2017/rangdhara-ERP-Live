@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -45,6 +45,9 @@ import { parseTime } from "@internationalized/date";
 import { Clock3 } from "lucide-react";
 import { ShiftAddSchema } from "../forms/shift-add-schema";
 import { DateInput, TimeField } from '@/components/ui/datefield';
+import DepartmentCustomFields, {
+  validateRequiredCustomFields,
+} from "../../../custom-fields/import-custom-fields";
 const DEFAULT_FORM = {
   name: "",
   inTime: "",
@@ -66,7 +69,13 @@ export default function ShiftEditDialog({
   Shift,
 }) {
   const queryClient = useQueryClient();
+  // =======================================================
+  // CUSTOM FIELDS
+  // =======================================================
 
+  const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
+  const [customFields, setCustomFields] = useState({});
+  const [customFieldsReady, setCustomFieldsReady] = useState(false);
   const form = useForm({
     resolver: zodResolver(ShiftAddSchema),
     defaultValues: DEFAULT_FORM,
@@ -93,6 +102,10 @@ export default function ShiftEditDialog({
           ? "false"
           : "true",
     });
+
+    setCustomFields(Shift?.customFields ?? {});
+    setCustomFieldDefinitions([]);
+    setCustomFieldsReady(false);
   }, [open, Shift, form]);
 
   // Update shift
@@ -115,6 +128,7 @@ export default function ShiftEditDialog({
         crossesMidnight: values.crossesMidnight === "true",
         description: (values.description ?? "").trim(),
         status: values.status === "true",
+        customFields: customFields ?? {},
       };
 
       const response = await apiFetch("/api/hr/Shift", {
@@ -141,7 +155,9 @@ export default function ShiftEditDialog({
             <AlertIcon>
               <RiCheckboxCircleFill />
             </AlertIcon>
-            <AlertTitle>Shift updated successfully.</AlertTitle>
+            <AlertTitle>
+              Shift updated successfully.
+            </AlertTitle>
           </Alert>
         ),
         { position: "top-center" }
@@ -178,6 +194,18 @@ export default function ShiftEditDialog({
   const isProcessing = mutation.isPending;
 
   const handleSave = (values) => {
+    const missingCustomFields = validateRequiredCustomFields(
+      customFieldDefinitions,
+      customFields,
+    );
+
+    if (missingCustomFields.length > 0) {
+      toast.error(
+        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
+      );
+      return;
+    }
+
     mutation.mutate(values);
   };
 
@@ -196,7 +224,7 @@ export default function ShiftEditDialog({
       }}
     >
       <DialogContent>
-        <form className="flex flex-col h-full max-h-[90vh] overflow-hidden" onSubmit={form.handleSubmit(handleSave)}>
+        <form className="flex flex-col h-full max-h-[90vh]" onSubmit={form.handleSubmit(handleSave)}>
           <DialogHeader>
             <DialogTitle className="text-xl font-bold">
               Edit Shift
@@ -206,10 +234,10 @@ export default function ShiftEditDialog({
               Update shift timings and attendance settings.
             </DialogDescription>
           </DialogHeader>
-          <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
-            <Form {...form}>
+          <Form {...form}>
+            <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
 
-              <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
+              <DialogBody className="space-y-6 min-h-0 flex-1 py-0 mb-5 pe-3">
                 {/* Shift name */}
                 <FormField
                   control={form.control}
@@ -479,29 +507,49 @@ export default function ShiftEditDialog({
                     </FormItem>
                   )}
                 />
+                {/* CUSTOM FIELDS */}
+                <div className="space-y-4 border-t pt-5">
+                  <div>
+                    <h3 className="text-base font-semibold">Custom Fields</h3>
+
+                    <p className="text-sm text-muted-foreground">
+                      Additional shift information.
+                    </p>
+                  </div>
+
+                  <DepartmentCustomFields
+                    moduleKey="shift"
+                    moduleField="human_resource"
+                    values={customFields}
+                    onChange={setCustomFields}
+                    onFieldsLoaded={(loadedFields) => {
+                      setCustomFieldDefinitions(loadedFields);
+                    }}
+                  />
+                </div>
               </DialogBody>
 
-              <DialogFooter className="gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleClose}
-                  disabled={isProcessing}
-                >
-                  Cancel
-                </Button>
+            </ScrollArea>
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleClose}
+                disabled={isProcessing}
+              >
+                Cancel
+              </Button>
 
-                <Button type="submit" disabled={isProcessing}>
-                  {isProcessing && (
-                    <LoaderCircleIcon className="animate-spin" />
-                  )}
-                  Update Shift
-                </Button>
-              </DialogFooter>
-            </Form>
-          </ScrollArea>
+              <Button type="submit" disabled={isProcessing}>
+                {isProcessing && (
+                  <LoaderCircleIcon className="animate-spin" />
+                )}
+                Update Shift
+              </Button>
+            </DialogFooter>
+          </Form>
         </form>
       </DialogContent>
-    </Dialog>
+    </Dialog >
   );
 }

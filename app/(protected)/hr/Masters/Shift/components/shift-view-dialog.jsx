@@ -90,6 +90,48 @@ function ViewField({ label, value, placeholder = "" }) {
   );
 }
 
+function CustomFieldsView({ customFields }) {
+  if (!customFields || Object.keys(customFields).length === 0) {
+    return null;
+  }
+
+  const formatValue = (value) => {
+    if (value === null || value === undefined || value === "") {
+      return "-";
+    }
+
+    if (typeof value === "boolean") {
+      return value ? "Yes" : "No";
+    }
+
+    if (Array.isArray(value)) {
+      return value.join(", ");
+    }
+
+    if (typeof value === "object") {
+      return JSON.stringify(value);
+    }
+
+    return String(value);
+  };
+
+  return (
+    <div className="space-y-4">
+      <h3 className="text-sm font-semibold">Custom Fields</h3>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {Object.entries(customFields).map(([key, value]) => (
+          <ViewField
+            key={key}
+            label={key}
+            value={formatValue(value)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // =======================================================
 // COMPONENT
 // =======================================================
@@ -122,14 +164,15 @@ export default function ShiftViewDialog({
         if (!value) closeDialog?.();
       }}
     >
-      <DialogContent className="flex flex-col h-full max-h-[90vh] overflow-hidden">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden px-4 sm:px-6 md:px-10"
+        variant="fullscreen">
         <DialogHeader>
           <DialogTitle>View Shift</DialogTitle>
           <DialogDescription>
             View shift timings and attendance settings below.
           </DialogDescription>
         </DialogHeader>
-        <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
+        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
           <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
             <div className="space-y-5">
               {/* SHIFT NAME */}
@@ -234,6 +277,12 @@ export default function ShiftViewDialog({
                 <Input value={formatDate(Shift.createdAt)} readOnly />
               </div>
 
+              {/* CREATED BY */}
+              <ViewField
+                label="Created By"
+                value={Shift.createdByName || "-"}
+              />
+
               {/* UPDATED Date */}
               <div className="space-y-2">
                 <label className="flex items-center gap-2 text-sm font-medium">
@@ -243,8 +292,18 @@ export default function ShiftViewDialog({
                 <Input value={formatDate(Shift.updatedAt)} readOnly />
               </div>
 
+              {/* UPDATED BY */}
+              <ViewField
+                label="Updated By"
+                value={Shift.updatedByName || "-"}
+              />
+
               {/* ID */}
               <ViewField label="ID" value={Shift.id} />
+
+              {/* CUSTOM FIELDS */}
+              <CustomFieldsView customFields={Shift.customFields} />
+
             </div>
 
             <DialogFooter>

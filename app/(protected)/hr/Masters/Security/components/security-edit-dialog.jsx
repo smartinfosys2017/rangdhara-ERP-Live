@@ -202,109 +202,109 @@ export default function SecurityEditDialog({
     >
       <DialogContent>
         <div className="flex flex-col h-full max-h-[90vh] overflow-hidden">
-        <DialogHeader>
-          <DialogTitle>
-            Edit Security
-          </DialogTitle>
-          <DialogDescription>Update security information.</DialogDescription>
-        </DialogHeader>
-        <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
-         <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
-          {/* Security Name */}
+          <DialogHeader>
+            <DialogTitle>
+              Edit Security
+            </DialogTitle>
+            <DialogDescription>Update security information.</DialogDescription>
+          </DialogHeader>
+          <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
+            <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
+              {/* Security Name */}
 
-          <div>
-            <label className="mb-2 block text-sm font-medium">
-              Security Name <span className="text-destructive">*</span>
-            </label>
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Security Name <span className="text-destructive">*</span>
+                </label>
 
-            <Input
-              value={form.securityName}
+                <Input
+                  value={form.securityName}
 
-              placeholder="Enter security name"
+                  placeholder="Enter security name"
 
-              onChange={(e) => handleChange("securityName", e.target.value)}
-            />
+                  onChange={(e) => handleChange("securityName", e.target.value)}
+                />
 
-            {errors.securityName && (
-              <p className="mt-1 text-xs text-destructive">
-                {errors.securityName}
-              </p>
-            )}
-          </div>
+                {errors.securityName && (
+                  <p className="mt-1 text-xs text-destructive">
+                    {errors.securityName}
+                  </p>
+                )}
+              </div>
 
-          {/* DESCRIPTION */}
+              {/* DESCRIPTION */}
 
-          <div>
-            <label className="mb-2 block text-sm font-medium">
-              Description
-            </label>
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Description
+                </label>
 
-            <Textarea
-              rows={4}
+                <Textarea
+                  rows={4}
 
-              value={form.description}
+                  value={form.description}
 
-              placeholder="Enter description"
+                  placeholder="Enter description"
 
-              onChange={(e) => handleChange("description", e.target.value)}
-            />
-          </div>
+                  onChange={(e) => handleChange("description", e.target.value)}
+                />
+              </div>
 
-          {/* STATUS */}
+              {/* STATUS */}
 
-          <div>
-            <label className="mb-2 block text-sm font-medium">Status</label>
+              <div>
+                <label className="mb-2 block text-sm font-medium">Status</label>
 
-            <Select
-              value={form.status}
+                <Select
+                  value={form.status}
 
-              onValueChange={(value) => handleChange("status", value)}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
+                  onValueChange={(value) => handleChange("status", value)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
 
-              <SelectContent>
-                <SelectItem value="true">Active</SelectItem>
+                  <SelectContent>
+                    <SelectItem value="true">Active</SelectItem>
 
-                <SelectItem value="false">Inactive</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+                    <SelectItem value="false">Inactive</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
 
-          {/* DEFAULT */}
+              {/* DEFAULT */}
 
-          <div>
-            <label className="mb-2 block text-sm font-medium">
-              Default Group
-            </label>
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Default
+                </label>
 
-            <Select
-              value={form.isDefault}
+                <Select
+                  value={form.isDefault}
 
-              onValueChange={(value) => handleChange("isDefault", value)}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
+                  onValueChange={(value) => handleChange("isDefault", value)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
 
-              <SelectContent>
-                <SelectItem value="true">Yes</SelectItem>
+                  <SelectContent>
+                    <SelectItem value="true">Yes</SelectItem>
 
-                <SelectItem value="false">No</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </DialogBody>
-          </ScrollArea>  
-        <DialogFooter className="gap-2">
-          <Button type="button" variant="outline" onClick={handleClose} >
-            Close
-          </Button>
-          <Button type="button" onClick={handleSave} >
-            Save
-          </Button>
-        </DialogFooter>
+                    <SelectItem value="false">No</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </DialogBody>
+          </ScrollArea>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={handleClose} >
+              Close
+            </Button>
+            <Button type="button" onClick={handleSave} >
+              Save
+            </Button>
+          </DialogFooter>
         </div>
       </DialogContent>
     </Dialog>

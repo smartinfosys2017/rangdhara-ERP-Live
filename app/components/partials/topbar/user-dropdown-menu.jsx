@@ -54,8 +54,18 @@ export function UserDropdownMenu({ trigger }) {
     setTheme(checked ? 'dark' : 'light');
   };
   const [profilePhoto, setProfilePhoto] = useState(
-    toAbsoluteUrl("/media/avatars/300-2.png"),
+    toAbsoluteUrl(session?.user?.avatar || "/media/avatars/300-2.png")
   );
+
+  useEffect(() => {
+    if (session?.user) {
+      setProfilePhoto(
+        toAbsoluteUrl(
+          session.user.avatar || "/media/avatars/300-2.png"
+        )
+      );
+    }
+  }, [session?.user?.avatar]);
   useEffect(() => {
     let isMounted = true;
 
@@ -115,7 +125,7 @@ export function UserDropdownMenu({ trigger }) {
 
             <div className="flex flex-col">
               <Link
-                href="/account/home/user-profile"
+                href="/user-management/account"
                 className="text-sm text-mono hover:text-primary font-semibold">
 
                 {session?.user.name || ''}
@@ -147,7 +157,7 @@ export function UserDropdownMenu({ trigger }) {
         </DropdownMenuItem> */}
         <DropdownMenuItem asChild>
           <Link
-            href="/account/home/user-profile"
+            href="/user-management/account"
             className="flex items-center gap-2">
 
             <User />

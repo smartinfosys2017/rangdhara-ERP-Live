@@ -116,6 +116,15 @@ const getMachineWhere = (searchParams) => {
   const status = searchParams.get("status") || "all";
   const createdBy = searchParams.get("createdBy") || "";
   const updatedBy = searchParams.get("updatedBy") || "";
+  const departmentIds = (searchParams.get("departmentIds") || "")
+    .split(",")
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0);
+
+  const staffIds = (searchParams.get("staffIds") || "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
 
   const createdRange = getDateRange(
     searchParams.get("createdFrom"),
@@ -133,65 +142,67 @@ const getMachineWhere = (searchParams) => {
     };
   }
 
-  return {
-    where: {
-      deletedAt: null,
+  const where = {
+    deletedAt: null,
 
-      ...(query
-        ? {
-          OR: [
-            {
-              machineNumber: {
-                contains: query,
-                mode: "insensitive",
-              },
-            },
-            {
-              machineName: {
-                contains: query,
-                mode: "insensitive",
-              },
-            },
-            {
-              machineCode: {
-                contains: query,
-                mode: "insensitive",
-              },
-            },
-            {
-              OperateId: {
-                contains: query,
-                mode: "insensitive",
-              },
-            },
-            {
-              comment: {
-                contains: query,
-                mode: "insensitive",
-              },
-            },
-          ],
-        }
+    ...(query
+      ? {
+        OR: [
+          { machineNumber: { contains: query, mode: "insensitive" } },
+          { machineName: { contains: query, mode: "insensitive" } },
+          { machineCode: { contains: query, mode: "insensitive" } },
+          { OperateId: { contains: query, mode: "insensitive" } },
+          { comment: { contains: query, mode: "insensitive" } },
+        ],
+      }
+      : {}),
+
+    ...(status === "active"
+      ? { status: true }
+      : status === "inactive"
+        ? { status: false }
         : {}),
 
-      ...(status === "active"
-        ? { status: true }
-        : status === "inactive"
-          ? { status: false }
-          : {}),
+    ...(createdRange.range
+      ? { createdAt: createdRange.range }
+      : {}),
 
-      ...(createdRange.range
-        ? { createdAt: createdRange.range }
-        : {}),
+    ...(updatedRange.range
+      ? { updatedAt: updatedRange.range }
+      : {}),
 
-      ...(updatedRange.range
-        ? { updatedAt: updatedRange.range }
-        : {}),
+    ...(createdBy ? { createby: createdBy } : {}),
+    ...(updatedBy ? { updateby: updatedBy } : {}),
 
-      ...(createdBy ? { createby: createdBy } : {}),
-      ...(updatedBy ? { updateby: updatedBy } : {}),
-    },
+    ...(departmentIds.length
+      ? {
+        AND: [
+          {
+            OR: departmentIds.map((id) => ({
+              departmentIds: {
+                array_contains: [id],
+              },
+            })),
+          },
+        ],
+      }
+      : {}),
   };
+
+  if (staffIds.length) {
+    where.AND = [
+      ...(where.AND || []),
+      {
+        OR: staffIds.map((id) => ({
+          staffIds: {
+            array_contains: [id],
+          },
+        })),
+      },
+    ];
+  }
+
+  return { where };
 };
 
 const logMachine = async ({
@@ -233,6 +244,132 @@ const getAuthenticatedUserOrResponse = async () => {
   }
 
   return { user };
+};
+
+// ======================================================
+// DEPARTMENT AND STAFF VALIDATION
+// ======================================================
+
+const parseDepartmentIds = (value) => {
+  if (value === undefined || value === null) return [];
+
+  if (!Array.isArray(value)) {
+    throw new Error("Department IDs must be an array.");
+  }
+
+  const ids = value.map((id) => {
+    const parsed = Number(id);
+
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      throw new Error("Invalid department ID.");
+    }
+
+    return parsed;
+  });
+
+  return [...new Set(ids)];
+};
+
+const parseStaffIds = (value) => {
+  if (value === undefined || value === null) return [];
+
+  if (!Array.isArray(value)) {
+    throw new Error("Staff IDs must be an array.");
+  }
+
+  const ids = value.map((id) => String(id).trim());
+
+  if (ids.some((id) => !id)) {
+    throw new Error("Invalid staff ID.");
+  }
+
+  return [...new Set(ids)];
+};
+
+const validateDepartmentAndStaff = async ({
+  departmentIds = [],
+  staffIds = [],
+}) => {
+  // Both fields are optional.
+  if (!departmentIds.length && !staffIds.length) {
+    return;
+  }
+
+  // Staff cannot be assigned without selecting a department.
+  if (staffIds.length && !departmentIds.length) {
+    throw new Error(
+      "Please select at least one department for the selected staff."
+    );
+  }
+
+  // Validate department existence.
+  const departments = departmentIds.length
+    ? await prisma.department.findMany({
+      where: {
+        id: {
+          in: departmentIds,
+        },
+      },
+      select: {
+        id: true,
+      },
+    })
+    : [];
+
+  if (departments.length !== departmentIds.length) {
+    throw new Error(
+      "One or more selected departments do not exist."
+    );
+  }
+
+  // Validate staff existence and department membership.
+  const staffMembers = staffIds.length
+    ? await prisma.staffUser.findMany({
+      where: {
+        id: {
+          in: staffIds,
+        },
+        isActive: true,
+        isTrashed: false,
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        departmentIds: true,
+      },
+    })
+    : [];
+
+  if (staffMembers.length !== staffIds.length) {
+    throw new Error(
+      "One or more selected staff members are invalid, inactive, or deleted."
+    );
+  }
+
+  const selectedDepartmentIds = new Set(
+    departmentIds.map(String)
+  );
+
+  const invalidStaff = staffMembers.filter((staff) => {
+    const staffDepartments = (staff.departmentIds || []).map(String);
+
+    return !staffDepartments.some((departmentId) =>
+      selectedDepartmentIds.has(departmentId)
+    );
+  });
+
+  if (invalidStaff.length) {
+    const names = invalidStaff
+      .map((staff) =>
+        `${staff.firstName} ${staff.lastName}`.trim()
+      )
+      .join(", ");
+
+    throw new Error(
+      `The following staff members do not belong to the selected departments: ${names}.`
+    );
+  }
 };
 
 // ======================================================
@@ -468,10 +605,78 @@ export async function GET(request) {
       ])
     );
 
+    // Fetch department and staff names for the current page.
+    const allDepartmentIds = [
+      ...new Set(
+        machines.flatMap((machine) =>
+          (machine.departmentIds || []).map(Number)
+        )
+      ),
+    ];
+
+    const allStaffIds = [
+      ...new Set(
+        machines.flatMap((machine) =>
+          (machine.staffIds || []).map(String)
+        ),
+      ),
+    ];
+
+    const [departmentRecords, staffRecords] = await Promise.all([
+      allDepartmentIds.length
+        ? prisma.department.findMany({
+          where: {
+            id: { in: allDepartmentIds },
+          },
+          select: {
+            id: true,
+            name: true,
+          },
+        })
+        : [],
+
+      allStaffIds.length
+        ? prisma.staffUser.findMany({
+          where: {
+            id: { in: allStaffIds },
+          },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+          },
+        })
+        : [],
+    ]);
+
+    const departmentMap = new Map(
+      departmentRecords.map((department) => [
+        Number(department.id),
+        department.name,
+      ])
+    );
+
+    const staffMap = new Map(
+      staffRecords.map((staff) => [
+        String(staff.id),
+        `${staff.firstName || ""} ${staff.lastName || ""}`.trim(),
+      ])
+    );
+
     const data = machines.map((machine) => ({
       ...machine,
+
+      departmentNames: (machine.departmentIds || [])
+        .map((id) => departmentMap.get(Number(id)))
+        .filter(Boolean),
+
+      staffNames: (machine.staffIds || [])
+        .map((id) => staffMap.get(String(id)))
+        .filter(Boolean),
+
       createdByName:
         userMap.get(String(machine.createby)) || "-",
+
       updatedByName:
         userMap.get(String(machine.updateby)) || "-",
     }));
@@ -516,6 +721,14 @@ export async function POST(request) {
     const machineCode = String(body.machineCode || "").trim();
     const OperateId = "";
     const comment = String(body.comment || "").trim();
+    // DEPARTMENT AND STAFF
+    const departmentIds = parseDepartmentIds(body.departmentIds);
+    const staffIds = parseStaffIds(body.staffIds);
+
+    await validateDepartmentAndStaff({
+      departmentIds,
+      staffIds,
+    });
 
     // REQUIRED FIELD VALIDATION
     if (!machineNumber) {
@@ -651,6 +864,8 @@ export async function POST(request) {
           machineCode,
           GroupName: JSON.stringify(groups),
           OperateId,
+          departmentIds,
+          staffIds,
           comment: comment || null,
           status: body.status,
           lastSyncAt: new Date(),
@@ -817,6 +1032,21 @@ export async function PUT(request) {
         { status: 404 }
       );
     }
+
+    const finalDepartmentIds =
+      body.departmentIds !== undefined
+        ? parseDepartmentIds(body.departmentIds)
+        : (existing.departmentIds || []);
+
+    const finalStaffIds =
+      body.staffIds !== undefined
+        ? parseStaffIds(body.staffIds)
+        : (existing.staffIds || []);
+
+    await validateDepartmentAndStaff({
+      departmentIds: finalDepartmentIds,
+      staffIds: finalStaffIds,
+    });
     // Validate customFields.
     if (
       body.customFields !== undefined &&
@@ -838,6 +1068,15 @@ export async function PUT(request) {
       lastSyncAt: new Date(),
       updateby: String(user.id),
     };
+
+    // DEPARTMENT AND STAFF
+    if (body.departmentIds !== undefined) {
+      updateData.departmentIds = finalDepartmentIds;
+    }
+
+    if (body.staffIds !== undefined) {
+      updateData.staffIds = finalStaffIds;
+    }
 
     if (body.machineNumber !== undefined) {
       const machineNumber = String(body.machineNumber).trim();

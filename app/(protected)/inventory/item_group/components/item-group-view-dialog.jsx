@@ -152,7 +152,7 @@ export default function ItemGroupViewDialog({
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex items-center gap-2 font-semibold">
                   <CheckCircle className="h-4 w-4" />
-                  Default Group
+                  Default
                 </div>
 
                 <p className="text-sm">{ItemGroup.isDefault ? "Yes" : "No"}</p>

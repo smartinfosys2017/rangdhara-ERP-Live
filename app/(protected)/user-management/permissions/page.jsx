@@ -24,7 +24,7 @@ export const metadata = {
 export default async function Page() {
   return (
     <>
-      <Container>
+      {/* <Container>
         <Toolbar>
           <ToolbarHeading>
             <ToolbarTitle>Permissions</ToolbarTitle>
@@ -42,7 +42,7 @@ export default async function Page() {
           </ToolbarHeading>
           <ToolbarActions></ToolbarActions>
         </Toolbar>
-      </Container>
+      </Container> */}
       <Container>
         <PermissionList />
       </Container>

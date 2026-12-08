@@ -397,7 +397,7 @@ export default function ItemMasterViewDialog({
               </div>
 
               <div className="rounded-lg border p-4">
-                <b>Default Item</b>
+                <b>Default</b>
 
                 <p className="mt-2 text-sm">
                   {ItemMaster.isDefault ? "Yes" : "No"}

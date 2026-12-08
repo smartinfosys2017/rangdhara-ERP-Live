@@ -111,6 +111,7 @@ const SYNC_MODELS = [
       "IssueDate",
       "Qty",
       "Issue_by",
+      "isProduction",
     ],
     json: ["customFields"],
   },

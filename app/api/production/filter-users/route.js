@@ -1,3 +1,4 @@
+
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { checkMenuAccess } from "@/lib/module-access";
@@ -12,7 +13,7 @@ export async function GET() {
       where: {
         isTrashed: false,
         UserRole: {
-          slug: "admin",
+          slug: "superadmin",
           isTrashed: false,
         },
       },
@@ -31,7 +32,7 @@ export async function GET() {
       data: users,
     });
   } catch (error) {
-    console.error("Production filter users error:", error);
+    console.error("Unit filter users error:", error);
 
     return NextResponse.json(
       {

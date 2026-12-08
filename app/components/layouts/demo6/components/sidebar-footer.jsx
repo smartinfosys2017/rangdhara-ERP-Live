@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { NotificationsSheet } from "@/partials/topbar/notifications-sheet";
 import { UserDropdownMenu } from "@/partials/topbar/user-dropdown-menu";
-
+import { signOut, useSession } from 'next-auth/react';
 import { MessageSquareDot } from "lucide-react";
 
 import { toAbsoluteUrl } from "@/lib/helpers";
@@ -12,10 +12,20 @@ import { Button } from "@/components/ui/button";
 
 export function SidebarFooter() {
   const [notificationCount, setNotificationCount] = useState(0);
-
+   const { data: session } = useSession();
   const [profilePhoto, setProfilePhoto] = useState(
-    toAbsoluteUrl("/media/avatars/300-2.png"),
+    toAbsoluteUrl(session?.user?.avatar || "/media/avatars/300-2.png")
   );
+
+  useEffect(() => {
+    if (session?.user) {
+      setProfilePhoto(
+        toAbsoluteUrl(
+          session.user.avatar || "/media/avatars/300-2.png"
+        )
+      );
+    }
+  }, [session?.user?.avatar]);
 
   useEffect(() => {
     let isMounted = true;

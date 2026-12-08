@@ -1783,24 +1783,7 @@ const IssueReceiptList = () => {
           </Tooltip>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {selectedIds.length > 0 && (
-            <div className="">
-              <div className="flex flex-wrap gap-2">
-
-                {canDelete && (
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    disabled={bulkLoading}
-                    onClick={handleBulkDelete}
-                  >
-                    <Trash2 className="mr-2 size-4" />
-                    {selectedIds.length} Delete Selected
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}<div
+          <div
             className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
             role="status"
             aria-live="polite"
@@ -1845,6 +1828,14 @@ const IssueReceiptList = () => {
               Add New Entry
             </Button>
           )}
+          <DataGridColumnVisibility
+            table={table}
+            trigger={
+              <Button variant="outline">
+                <Settings2 />
+                Columns
+              </Button>
+            } />
           <StoreClientFiltersSheet
             trigger={
               <Button type="button" variant="outline">
@@ -1922,14 +1913,27 @@ const IssueReceiptList = () => {
             handleSearch={handleSearch}
             setPagination={setPagination}
           />
-          <DataGridColumnVisibility
-            table={table}
-            trigger={
-              <Button variant="outline">
-                <Settings2 />
-                Columns
-              </Button>
-            } />
+
+        </div>
+        <div className="w-full">
+          {selectedIds.length > 0 && (
+            <div className="">
+              <div className="flex flex-wrap gap-2">
+
+                {canDelete && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={bulkLoading}
+                    onClick={handleBulkDelete}
+                  >
+                    <Trash2 className="mr-2 size-4" />
+                    {selectedIds.length} Delete Selected
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </CardHeader >
 
@@ -1970,9 +1974,10 @@ const IssueReceiptList = () => {
           {renderToolbar()}
 
           <CardTable>
-            <ScrollArea>
+            <ScrollArea className="w-full whitespace-nowrap rounded-md">
               <DataGridTable />
-              <ScrollBar orientation="horizontal" />
+              <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+              <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
             </ScrollArea>
           </CardTable>
 
@@ -1987,7 +1992,7 @@ const IssueReceiptList = () => {
         open={addDialogOpen}
         closeDialog={() => setAddDialogOpen(false)}
         onSuccess={async (newIssueReceipt) => {
-          setAddDialogOpen(false);
+          //setAddDialogOpen(false);
 
           await createIssueReceiptNotification({
             action: "created",

@@ -95,7 +95,7 @@ export function DropdownMenuUser({ trigger }) {
         </DropdownMenuItem> */}
         <DropdownMenuItem asChild>
           <Link
-            href="/account/home/user-profile"
+            href="/user-management/account"
             className="flex items-center gap-2">
 
             <User />

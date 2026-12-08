@@ -310,6 +310,8 @@ const EMPTY_FORM = {
   machineCode: "",
   machineName: "",
   GroupName: [],
+  departmentIds: [],
+  staffIds: [],
   OperateId: "",
   comment: "",
   status: true,
@@ -364,6 +366,11 @@ export default function MachineMasterEditDialog({
   const [customFields, setCustomFields] = useState({});
   const [customFieldsReady, setCustomFieldsReady] = useState(false);
   const [errors, setErrors] = useState({});
+  const [departments, setDepartments] = useState([]);
+  const [staffList, setStaffList] = useState([]);
+
+  const [loadingDepartments, setLoadingDepartments] = useState(false);
+  const [loadingStaff, setLoadingStaff] = useState(false);
   // ------------------------------------------------------
   // LOAD UNITS
   // ------------------------------------------------------
@@ -403,6 +410,31 @@ export default function MachineMasterEditDialog({
       );
     } finally {
       setLoadingUnits(false);
+    }
+  };
+
+  // ------------------------------------------------------
+  // LOAD DEPARTMENTS
+  // ------------------------------------------------------
+
+  const loadDepartments = async () => {
+    try {
+      setLoadingDepartments(true);
+
+      const response = await apiFetch("/api/hr/departments");
+      const result = await response.json();
+
+      if (!response.ok || result.success === false) {
+        throw new Error(result.message || "Failed to load departments.");
+      }
+
+      setDepartments(getArrayFromResponse(result));
+    } catch (error) {
+      console.error("LOAD DEPARTMENTS ERROR:", error);
+      setDepartments([]);
+      showErrorToast(error.message || "Unable to load departments.");
+    } finally {
+      setLoadingDepartments(false);
     }
   };
 
@@ -502,6 +534,7 @@ export default function MachineMasterEditDialog({
     loadItemGroups();
     loadAvailableItems();
     loadUnits();
+    loadDepartments();
   }, [open]);
 
   // ------------------------------------------------------
@@ -551,6 +584,13 @@ export default function MachineMasterEditDialog({
         currentMachine.operatorId ??
         ""
       ),
+      departmentIds: Array.isArray(currentMachine.departmentIds)
+        ? currentMachine.departmentIds.map(String)
+        : [],
+
+      staffIds: Array.isArray(currentMachine.staffIds)
+        ? currentMachine.staffIds.map(String)
+        : [],
 
       comment:
         currentMachine.comment ??
@@ -605,6 +645,136 @@ export default function MachineMasterEditDialog({
 
     fetchChangeLogs();
   }, [open, MachineMaster?.id]);
+
+  // ------------------------------------------------------
+  // LOAD STAFF BASED ON SELECTED DEPARTMENTS
+  // ------------------------------------------------------
+
+  const departmentKey = form.departmentIds.join(",");
+
+  useEffect(() => {
+    if (!open) return;
+
+    if (!departmentKey) {
+      setStaffList([]);
+      setForm((prev) => ({
+        ...prev,
+        staffIds: [],
+      }));
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadStaff = async () => {
+      try {
+        setLoadingStaff(true);
+        setStaffList([]);
+
+        const response = await apiFetch(
+          `/api/production?type=staff&departmentIds=${encodeURIComponent(
+            departmentKey
+          )}`
+        );
+
+        const result = await response.json();
+
+        if (!response.ok || result.success === false) {
+          throw new Error(result.message || "Failed to load staff.");
+        }
+
+        const staff = getArrayFromResponse(result);
+
+        if (cancelled) return;
+
+        setStaffList(staff);
+
+        // Keep only staff members belonging to the selected departments.
+        const validStaffIds = new Set(
+          staff.map((item) => String(item.id))
+        );
+
+        setForm((prev) => ({
+          ...prev,
+          staffIds: prev.staffIds.filter((id) =>
+            validStaffIds.has(String(id))
+          ),
+        }));
+      } catch (error) {
+        if (cancelled) return;
+
+        console.error("LOAD STAFF ERROR:", error);
+        setStaffList([]);
+
+        setForm((prev) => ({
+          ...prev,
+          staffIds: [],
+        }));
+
+        showErrorToast(error.message || "Unable to load staff.");
+      } finally {
+        if (!cancelled) {
+          setLoadingStaff(false);
+        }
+      }
+    };
+
+    loadStaff();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, departmentKey]);
+
+  // ------------------------------------------------------
+  // DEPARTMENT AND STAFF HANDLERS
+  // ------------------------------------------------------
+
+  const handleDepartmentsChange = (values) => {
+    const departmentIds = [
+      ...new Set(values.map(String)),
+    ];
+
+    setForm((prev) => ({
+      ...prev,
+      departmentIds,
+      // Staff will be filtered after the new staff list loads.
+      staffIds: departmentIds.length ? prev.staffIds : [],
+    }));
+  };
+
+  const handleStaffChange = (values) => {
+    setForm((prev) => ({
+      ...prev,
+      staffIds: [...new Set(values.map(String))],
+    }));
+  };
+
+  const departmentOptions = useMemo(
+    () =>
+      departments.map((department) => ({
+        label: String(
+          department.name ||
+          department.departmentName ||
+          `Department ${department.id}`
+        ),
+        value: String(department.id),
+      })),
+    [departments]
+  );
+
+  const staffOptions = useMemo(
+    () =>
+      staffList.map((staff) => ({
+        label:
+          `${staff.firstName || ""} ${staff.lastName || ""}`.trim() ||
+          staff.email ||
+          `Staff ${staff.id}`,
+        value: String(staff.id),
+      })),
+    [staffList]
+  );
+
   // ------------------------------------------------------
   // FORM HANDLER
   // ------------------------------------------------------
@@ -1138,6 +1308,8 @@ export default function MachineMasterEditDialog({
         machineName: form.machineName.trim(),
         GroupName: JSON.stringify(selectedGroups),
         OperateId: form.OperateId || null,
+        departmentIds: form.departmentIds,
+        staffIds: form.staffIds,
         comment: form.comment.trim(),
         status: form.status,
         customFields: customFields ?? {},
@@ -1188,14 +1360,14 @@ export default function MachineMasterEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={closeDialog}>
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[886px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[886px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
         <DialogHeader>
           <DialogTitle>Edit Machinery</DialogTitle>
           <DialogDescription>
             Update machine information and assigned items.
           </DialogDescription>
         </DialogHeader>
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
+        
           <form onSubmit={handleSubmit} className="space-y-3">
             <DialogBody className="space-y-6">
               {/* MACHINE INFORMATION */}
@@ -1298,6 +1470,64 @@ export default function MachineMasterEditDialog({
                         <SelectItem value="inactive">No</SelectItem>
                       </SelectContent>
                     </Select>
+                  </div>
+
+                  {/* DEPARTMENT */}
+
+                  <div className="space-y-2">
+                    <Label>Department</Label>
+
+                    <MultiSelect
+                      options={departmentOptions}
+                      value={form.departmentIds}
+                      onValueChange={handleDepartmentsChange}
+                      placeholder={
+                        loadingDepartments
+                          ? "Loading departments..."
+                          : "Select Departments"
+                      }
+                      searchPlaceholder="Search departments..."
+                      disabled={loadingDepartments}
+                    />
+
+                    {form.departmentIds.length > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        {form.departmentIds.length} department(s) selected
+                      </p>
+                    )}
+                  </div>
+
+                  {/* STAFF */}
+
+                  <div className="space-y-2">
+                    <Label>Staff</Label>
+
+                    <MultiSelect
+                      options={staffOptions}
+                      value={form.staffIds}
+                      onValueChange={handleStaffChange}
+                      placeholder={
+                        loadingStaff
+                          ? "Loading staff..."
+                          : !form.departmentIds.length
+                            ? "Select department first"
+                            : staffOptions.length
+                              ? "Select Staff"
+                              : "No staff available"
+                      }
+                      searchPlaceholder="Search staff..."
+                      disabled={
+                        loadingStaff ||
+                        !form.departmentIds.length ||
+                        staffOptions.length === 0
+                      }
+                    />
+
+                    {form.staffIds.length > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        {form.staffIds.length} staff member(s) selected
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1927,7 +2157,6 @@ export default function MachineMasterEditDialog({
               </div>
             </DetailCard>
           </div>
-        </ScrollArea>
       </DialogContent>
     </Dialog>
   );

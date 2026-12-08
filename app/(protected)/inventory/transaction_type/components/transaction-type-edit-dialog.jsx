@@ -285,7 +285,7 @@ export default function TransactionTypeEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value) { handleClose(); } }} >
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader >
           <DialogTitle>
@@ -297,151 +297,151 @@ export default function TransactionTypeEditDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
-          <DialogBody className="space-y-6">
-            {/* TRANSACTION TYPE */}
 
+        <DialogBody className="space-y-6">
+          {/* TRANSACTION TYPE */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Transaction Type <span className="text-destructive">*</span>
+            </label>
+
+            <Input
+              value={form.TransactionType}
+              placeholder="Enter transaction type"
+              onChange={(e) => updateField("TransactionType", e.target.value)}
+            />
+
+            {errors.TransactionType && (
+              <p className="mt-1 text-xs text-destructive">
+                {errors.TransactionType}
+              </p>
+            )}
+          </div>
+
+          {/* DESCRIPTION */}
+
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Description
+            </label>
+
+            <Textarea
+              rows={4}
+              maxLength={255}
+              value={form.Description}
+              placeholder="Enter description"
+              onChange={(e) => updateField("Description", e.target.value)}
+              aria-invalid={!!errors.Description}
+              className={errors.Description ? "border-destructive" : ""}
+            />
+
+            {errors.Description && (
+              <p className="mt-1 text-sm text-destructive">
+                {errors.Description}
+              </p>
+            )}
+
+            <p className="mt-1 text-xs text-muted-foreground">
+              {form.Description.length}/255 characters
+            </p>
+          </div>
+
+
+          {/* EFFECT */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Effect On Transaction <span className="text-destructive">*</span>
+            </label>
+
+            <Select
+              value={form.EffectOnTransaction}
+              onValueChange={(value) =>
+                updateField("EffectOnTransaction", value)
+              }
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+
+              <SelectContent>
+                <SelectItem value="addition">Addition</SelectItem>
+
+                <SelectItem value="deductions">Deductions</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* STATUS */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">Status <span className="text-destructive">*</span></label>
+
+            <Select
+              value={form.status}
+              onValueChange={(value) => updateField("status", value)}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+
+              <SelectContent>
+                <SelectItem value="true">Active</SelectItem>
+
+                <SelectItem value="false">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* DEFAULT */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Default <span className="text-destructive">*</span>
+            </label>
+
+            <Select
+              value={form.isDefault}
+              onValueChange={(value) => updateField("isDefault", value)}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+
+              <SelectContent>
+                <SelectItem value="true">Yes</SelectItem>
+
+                <SelectItem value="false">No</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* CUSTOM FIELDS */}
+
+          <div className="space-y-4 border-t pt-5">
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Transaction Type <span className="text-destructive">*</span>
-              </label>
+              <h3 className="text-base font-semibold">Custom Fields</h3>
 
-              <Input
-                value={form.TransactionType}
-                placeholder="Enter transaction type"
-                onChange={(e) => updateField("TransactionType", e.target.value)}
-              />
-
-              {errors.TransactionType && (
-                <p className="mt-1 text-xs text-destructive">
-                  {errors.TransactionType}
-                </p>
-              )}
-            </div>
-
-            {/* DESCRIPTION */}
-
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Description
-              </label>
-
-              <Textarea
-                rows={4}
-                maxLength={255}
-                value={form.Description}
-                placeholder="Enter description"
-                onChange={(e) => updateField("Description", e.target.value)}
-                aria-invalid={!!errors.Description}
-                className={errors.Description ? "border-destructive" : ""}
-              />
-
-              {errors.Description && (
-                <p className="mt-1 text-sm text-destructive">
-                  {errors.Description}
-                </p>
-              )}
-
-              <p className="mt-1 text-xs text-muted-foreground">
-                {form.Description.length}/255 characters
+              <p className="text-sm text-muted-foreground">
+                Additional transaction type information.
               </p>
             </div>
 
+            <TransactionCustomFields
+              moduleKey="transaction_type"
+              values={customFields}
+              onChange={setCustomFields}
+              onFieldsLoaded={(loadedFields) => {
+                setCustomFieldDefinitions(loadedFields);
+                setCustomFieldsReady(true);
+              }}
+              disabled={customFieldsLoading}
+            />
+          </div>
+        </DialogBody>
 
-            {/* EFFECT */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Effect On Transaction <span className="text-destructive">*</span>
-              </label>
-
-              <Select
-                value={form.EffectOnTransaction}
-                onValueChange={(value) =>
-                  updateField("EffectOnTransaction", value)
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-
-                <SelectContent>
-                  <SelectItem value="addition">Addition</SelectItem>
-
-                  <SelectItem value="deductions">Deductions</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* STATUS */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">Status <span className="text-destructive">*</span></label>
-
-              <Select
-                value={form.status}
-                onValueChange={(value) => updateField("status", value)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-
-                <SelectContent>
-                  <SelectItem value="true">Active</SelectItem>
-
-                  <SelectItem value="false">Inactive</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* DEFAULT */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Default Transaction Type <span className="text-destructive">*</span>
-              </label>
-
-              <Select
-                value={form.isDefault}
-                onValueChange={(value) => updateField("isDefault", value)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-
-                <SelectContent>
-                  <SelectItem value="true">Yes</SelectItem>
-
-                  <SelectItem value="false">No</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* CUSTOM FIELDS */}
-
-            <div className="space-y-4 border-t pt-5">
-              <div>
-                <h3 className="text-base font-semibold">Custom Fields</h3>
-
-                <p className="text-sm text-muted-foreground">
-                  Additional transaction type information.
-                </p>
-              </div>
-
-              <TransactionCustomFields
-                moduleKey="transaction_type" 
-                values={customFields}
-                onChange={setCustomFields}
-                onFieldsLoaded={(loadedFields) => {
-                  setCustomFieldDefinitions(loadedFields);
-                  setCustomFieldsReady(true);
-                }}
-                disabled={customFieldsLoading}
-              />
-            </div>
-          </DialogBody>
-        </ScrollArea>
 
         <DialogFooter className="gap-2">
           <Button

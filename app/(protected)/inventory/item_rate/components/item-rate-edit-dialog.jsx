@@ -883,7 +883,7 @@ export default function ItemRateEditDialog({
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value && !loading) { closeDialog?.(); } }} >
 
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
           <DialogTitle>Edit Item Rate</DialogTitle>
@@ -893,7 +893,7 @@ export default function ItemRateEditDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
+       
           <DialogBody className="space-y-6">
 
             {/* ITEM GROUP MULTISELECT */}
@@ -933,10 +933,10 @@ export default function ItemRateEditDialog({
                 onValueChange={handleItemChange}
                 placeholder={
                   form.ItemGroupids.length
-                    ? "Select Item"
-                    : "Select Item Group first"
+                    ? "Select item"
+                    : "Select item group first"
                 }
-                searchPlaceholder="Search Items..."
+                searchPlaceholder="Search items..."
                 emptyMessage="No items found for selected groups."
                 disabled={
                   loading ||
@@ -952,12 +952,11 @@ export default function ItemRateEditDialog({
               )}
             </div>
 
-            {/* BRAND / MANUFACTURER */}
+            {/* BRAND/MANUFACTURER */}
 
             <div className="space-y-2">
               <Label>
-                Brand / Manufacturer{" "}
-                <span className="text-destructive">*</span>
+                Brand/Manufacturer <span className="text-destructive">*</span>
               </Label>
 
               <SelectSearch
@@ -966,10 +965,10 @@ export default function ItemRateEditDialog({
                 onValueChange={handleBrandChange}
                 placeholder={
                   form.ItemMasterid
-                    ? "Select Brand / Manufacturer"
-                    : "Select Item first"
+                    ? "Select brand/manufacturer"
+                    : "Select item first"
                 }
-                searchPlaceholder="Search Brand / Manufacturer..."
+                searchPlaceholder="Search brand/manufacturer..."
                 emptyMessage="No brands are assigned to this item."
                 disabled={
                   loading ||
@@ -1164,7 +1163,7 @@ export default function ItemRateEditDialog({
             )}
 
           </DialogBody>
-        </ScrollArea>
+        
 
         <DialogFooter className="gap-2">
           <Button

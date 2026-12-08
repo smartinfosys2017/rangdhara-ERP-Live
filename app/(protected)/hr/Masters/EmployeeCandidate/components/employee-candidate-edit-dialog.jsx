@@ -437,7 +437,7 @@ export default function EmployeeCandidateEditDialog({
 
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Is Default
+                  Default
                 </label>
 
                 <Select

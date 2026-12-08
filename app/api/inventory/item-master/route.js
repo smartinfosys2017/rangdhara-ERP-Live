@@ -607,26 +607,25 @@ export async function GET(request) {
     let where = { ...filterResult.where };
 
     if (query) {
-
       const customFieldMatches = await prisma.$queryRaw`
-    SELECT DISTINCT
-      im."id" AS "id"
-    FROM public."ItemMaster" AS im
-    CROSS JOIN LATERAL jsonb_path_query(
-      im."customFields"::jsonb,
-      '$.**'
-    ) AS json_value(value)
-    WHERE
-      im."deletedAt" IS NULL
-      AND im."customFields" IS NOT NULL
-      AND jsonb_typeof(json_value.value) IN (
-        'string',
-        'number',
-        'boolean'
-      )
-      AND (json_value.value #>> '{}')
-          ILIKE ${`%${query}%`}
-  `;
+        SELECT DISTINCT
+          im."id" AS "id"
+        FROM public."ItemMaster" AS im
+        CROSS JOIN LATERAL jsonb_path_query(
+          im."customFields"::jsonb,
+          '$.**'
+        ) AS json_value(value)
+        WHERE
+          im."deletedAt" IS NULL
+          AND im."customFields" IS NOT NULL
+          AND jsonb_typeof(json_value.value) IN (
+            'string',
+            'number',
+            'boolean'
+          )
+          AND (json_value.value #>> '{}')
+              ILIKE ${`%${query}%`}
+      `;
 
       const customFieldIds = customFieldMatches.map(
         (item) => item.id
@@ -696,11 +695,11 @@ export async function GET(request) {
     }
     // Filter items by selected Item Group IDs
     if (itemGroupIds.length > 0) {
-      const existingAnd = where.AND
-        ? Array.isArray(where.AND)
-          ? where.AND
-          : [where.AND]
-        : [];
+      const existingAnd = Array.isArray(where.AND)
+        ? [...where.AND]
+        : where.AND
+          ? [where.AND]
+          : [];
 
       where = {
         ...where,
@@ -733,6 +732,7 @@ export async function GET(request) {
       const allItems = await prisma.itemMaster.findMany({
         where: {
           deletedAt: null,
+          ApplicableForRelocateLevel: true,
         },
         select: {
           id: true,
@@ -754,11 +754,11 @@ export async function GET(request) {
           if (item.RestockLevelType === "BRAND") {
             levels = item.brands
               .map((brand) => Number(brand.RestockLevel))
-              .filter((level) => Number.isFinite(level));
-          } else if (
-            item.ApplicableForRelocateLevel &&
-            item.RelocateLevel !== null
-          ) {
+              .filter(
+                (level) =>
+                  Number.isFinite(level),
+              );
+          } else if (item.RelocateLevel !== null) {
             const level = Number(item.RelocateLevel);
 
             if (Number.isFinite(level)) {
@@ -774,10 +774,16 @@ export async function GET(request) {
         })
         .map((item) => item.id);
 
+      const existingAnd = Array.isArray(where.AND)
+        ? [...where.AND]
+        : where.AND
+          ? [where.AND]
+          : [];
+
       where = {
         ...where,
         AND: [
-          ...(where.AND || []),
+          ...existingAnd,
           {
             id: {
               in: matchingIds,
@@ -787,7 +793,10 @@ export async function GET(request) {
       };
     }
 
-    // Fetch items
+    // ======================================================
+    // FETCH ITEMS
+    // ======================================================
+
     const [total, items] = await Promise.all([
       prisma.itemMaster.count({ where }),
 
@@ -859,6 +868,24 @@ export async function GET(request) {
     const data = items.map((item) => ({
       ...item,
 
+      // Explicitly return restock fields for edit dialog
+      ApplicableForRelocateLevel:
+        item.ApplicableForRelocateLevel,
+
+      RestockLevelType:
+        item.RestockLevelType || "ITEM",
+
+      RelocateLevel:
+        item.RelocateLevel,
+
+      // Brand relation contains ItemBrandid and RestockLevel
+      brands: (item.brands || []).map((brandItem) => ({
+        ...brandItem,
+        ItemBrandid: brandItem.ItemBrandid,
+        RestockLevel: brandItem.RestockLevel,
+        brand: brandItem.brand,
+      })),
+
       UnitName: unitMap.get(String(item.Unitid)) || "-",
       GroupName: groupMap.get(String(item.ItemGroupid)) || "-",
 
@@ -915,11 +942,8 @@ export async function POST(request) {
 
     if (skuBarcodeError) {
       return NextResponse.json(
-        {
-          success: false,
-          message: skuBarcodeError,
-        },
-        { status: 400 },
+        { success: false, message: skuBarcodeError },
+        { status: 400 }
       );
     }
 
@@ -927,40 +951,21 @@ export async function POST(request) {
 
     if (!ItemName) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Item Name is required.",
-        },
-        { status: 400 },
+        { success: false, message: "Item Name is required." },
+        { status: 400 }
       );
     }
 
-    // Authenticated user
     const user = await getAuthenticatedUser();
-
     if (!user) return unauthorized();
 
-    // Opening Balance validation
+    // Opening Balance
     const openingBalance = Number(body.openingBalance || 0);
 
     if (!Number.isFinite(openingBalance) || openingBalance < 0) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Opening Balance must be a valid non-negative number.",
-        },
-        { status: 400 },
-      );
-    }
-
-    if (openingBalance > 0 && !body.Locationid && !body.Machineid) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "Please select either Location or Machine when Opening Balance is greater than 0.",
-        },
-        { status: 400 },
+        { success: false, message: "Invalid Opening Balance." },
+        { status: 400 }
       );
     }
 
@@ -968,22 +973,40 @@ export async function POST(request) {
     const Machineid = body.Machineid || null;
     const ItemConditionid = body.ItemConditionid || null;
 
+    if (openingBalance > 0 && !Locationid && !Machineid) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Please select either Location or Machine when Opening Balance is greater than 0."
+        },
+        { status: 400 }
+      );
+    }
+
     // Restock configuration
+    const ApplicableForRelocateLevel =
+      body.ApplicableForRelocateLevel === true ||
+      body.ApplicableForRelocateLevel === "true" ||
+      body.ApplicableForRelocateLevel === 1 ||
+      body.ApplicableForRelocateLevel === "1";
+
     const RestockLevelType = String(
-      body.RestockLevelType || "ITEM",
+      body.RestockLevelType || "ITEM"
     ).toUpperCase();
 
     if (!["ITEM", "BRAND"].includes(RestockLevelType)) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid Restock Level Type.",
-        },
-        { status: 400 },
+        { success: false, message: "Invalid Restock Level Type." },
+        { status: 400 }
       );
     }
 
-    // Selected brand IDs
+    const RelocateLevel =
+      RestockLevelType === "ITEM"
+        ? body.RelocateLevel || null
+        : null;
+
+    // Selected brands
     const BrandManufacturerids = Array.isArray(body.BrandManufacturerids)
       ? body.BrandManufacturerids.map(String)
       : [];
@@ -992,15 +1015,11 @@ export async function POST(request) {
 
     if (brandIds.length !== BrandManufacturerids.length) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Duplicate brands are not allowed.",
-        },
-        { status: 400 },
+        { success: false, message: "Duplicate brands are not allowed." },
+        { status: 400 }
       );
     }
 
-    // Individual brand restock levels
     const BrandRestockLevels =
       body.BrandRestockLevels &&
         typeof body.BrandRestockLevels === "object" &&
@@ -1008,206 +1027,184 @@ export async function POST(request) {
         ? body.BrandRestockLevels
         : {};
 
-    // BRAND restock validation
-    if (RestockLevelType === "BRAND") {
+    // Validate restock levels when applicable
+    if (ApplicableForRelocateLevel && RestockLevelType === "ITEM") {
+      if (
+        RelocateLevel === null ||
+        RelocateLevel === undefined ||
+        String(RelocateLevel).trim() === "" ||
+        !Number.isFinite(Number(RelocateLevel)) ||
+        Number(RelocateLevel) < 0
+      ) {
+        return NextResponse.json(
+          { success: false, message: "Please enter a valid Item Restock Level." },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (ApplicableForRelocateLevel && RestockLevelType === "BRAND") {
       if (brandIds.length === 0) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "Please select at least one brand.",
-          },
-          { status: 400 },
+          { success: false, message: "Please select at least one brand." },
+          { status: 400 }
         );
       }
 
       for (const brandId of brandIds) {
-        const restockLevel = BrandRestockLevels[brandId];
+        const level = BrandRestockLevels[brandId];
 
         if (
-          restockLevel === undefined ||
-          restockLevel === null ||
-          String(restockLevel).trim() === "" ||
-          !Number.isFinite(Number(restockLevel)) ||
-          Number(restockLevel) < 0
+          level === undefined ||
+          level === null ||
+          String(level).trim() === "" ||
+          !Number.isFinite(Number(level)) ||
+          Number(level) < 0
         ) {
           return NextResponse.json(
             {
               success: false,
-              message:
-                "Please enter a valid restock level for every selected brand.",
+              message: "Please enter a valid restock level for every selected brand."
             },
-            { status: 400 },
+            { status: 400 }
           );
         }
       }
     }
 
-    // Validate selected brands
+    // Validate brands
     if (brandIds.length > 0) {
       const existingBrands = await prisma.brandManufacturer.findMany({
         where: {
-          id: {
-            in: brandIds,
-          },
+          id: { in: brandIds },
           status: true,
-          deletedAt: null,
+          deletedAt: null
         },
-        select: {
-          id: true,
-        },
+        select: { id: true }
       });
 
-      const existingBrandIds = new Set(
-        existingBrands.map((brand) => String(brand.id)),
+      const validIds = new Set(
+        existingBrands.map((brand) => String(brand.id))
       );
 
-      const invalidBrand = brandIds.find(
-        (brandId) => !existingBrandIds.has(brandId),
-      );
-
-      if (invalidBrand) {
+      if (brandIds.some((id) => !validIds.has(id))) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "One or more selected brands are invalid or inactive.",
-          },
-          { status: 400 },
+          { success: false, message: "One or more selected brands are invalid or inactive." },
+          { status: 400 }
         );
       }
     }
 
-    // Validate selected Location
+    // Validate Location
     if (Locationid) {
       const location = await prisma.location.findFirst({
         where: {
           id: Locationid,
           status: true,
-          deletedAt: null,
+          deletedAt: null
         },
-        select: {
-          id: true,
-        },
+        select: { id: true }
       });
 
       if (!location) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "Selected Location is invalid or inactive.",
-          },
-          { status: 400 },
+          { success: false, message: "Selected Location is invalid or inactive." },
+          { status: 400 }
         );
       }
     }
 
-    // Validate selected Machine
+    // Validate Machine
     if (Machineid) {
       const machine = await prisma.machineMaster.findFirst({
         where: {
           id: Machineid,
           status: true,
-          deletedAt: null,
+          deletedAt: null
         },
-        select: {
-          id: true,
-        },
+        select: { id: true }
       });
 
       if (!machine) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "Selected Machine is invalid or inactive.",
-          },
-          { status: 400 },
+          { success: false, message: "Selected Machine is invalid or inactive." },
+          { status: 400 }
         );
       }
     }
 
-    // Validate selected Item Condition
+    // Validate Item Condition
     if (ItemConditionid) {
       const itemCondition = await prisma.PtoductType.findFirst({
         where: {
           id: ItemConditionid,
           status: true,
-          deletedAt: null,
+          deletedAt: null
         },
-        select: {
-          id: true,
-        },
+        select: { id: true }
       });
 
       if (!itemCondition) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "Selected Item Condition is invalid or inactive.",
-          },
-          { status: 400 },
+          { success: false, message: "Selected Item Condition is invalid or inactive." },
+          { status: 400 }
         );
       }
     }
 
-    // Check duplicate Item Name + Item Condition
+    // Duplicate Item Name + Item Condition
     const duplicateItem = await prisma.itemMaster.findFirst({
       where: {
         ItemName: {
           equals: ItemName,
-          mode: "insensitive",
+          mode: "insensitive"
         },
         ItemConditionid,
-        deletedAt: null,
+        deletedAt: null
       },
-      select: {
-        id: true,
-      },
+      select: { id: true }
     });
 
     if (duplicateItem) {
       return NextResponse.json(
         {
           success: false,
-          message:
-            "This Item Name already exists with the selected Item Condition.",
+          message: "This Item Name already exists with the selected Item Condition."
         },
-        { status: 409 },
+        { status: 409 }
       );
     }
 
     // Remove frontend-only fields
     const {
       BrandManufacturerids: ignoredBrandIds,
-      BrandRestockLevels: ignoredBrandRestockLevels,
+      BrandRestockLevels: ignoredBrandLevels,
       ...itemBody
     } = body;
 
-    // Prepare ItemMaster data
     const itemData = buildItemData({
       ...itemBody,
-
-      ApplicableForRelocateLevel:
-        RestockLevelType === "ITEM"
-          ? Boolean(body.ApplicableForRelocateLevel)
-          : false,
-
-      RelocateLevel:
-        RestockLevelType === "ITEM" ? body.RelocateLevel || null : null,
+      ItemName,
+      openingBalance: String(openingBalance),
+      ApplicableForRelocateLevel,
+      RelocateLevel
     });
 
-    // Create item with brand records
+    // Create Item
     const item = await prisma.$transaction(async (tx) => {
-      // Remove previous default item
+
+      // Remove previous default
       if (body.isDefault === true) {
         await tx.itemMaster.updateMany({
           where: {
             isDefault: true,
-            deletedAt: null,
+            deletedAt: null
           },
           data: {
             isDefault: false,
             updateby: String(user.id),
-            lastSyncAt: new Date(),
-          },
+            lastSyncAt: new Date()
+          }
         });
       }
 
@@ -1220,69 +1217,64 @@ export async function POST(request) {
           Machineid,
           ItemConditionid,
 
+          ApplicableForRelocateLevel,
           RestockLevelType,
+          RelocateLevel,
 
-          ApplicableForRelocateLevel:
-            RestockLevelType === "ITEM"
-              ? Boolean(body.ApplicableForRelocateLevel)
-              : false,
-
-          RelocateLevel:
-            RestockLevelType === "ITEM" ? body.RelocateLevel || null : null,
-
-          // Create selected brands and their restock levels
           brands: {
             create: brandIds.map((brandId) => ({
               ItemBrandid: brandId,
 
               RestockLevel:
-                RestockLevelType === "BRAND"
+                ApplicableForRelocateLevel &&
+                  RestockLevelType === "BRAND"
                   ? String(BrandRestockLevels[brandId]).trim()
-                  : null,
-            })),
+                  : null
+            }))
           },
 
           status: body.status ?? true,
           isDefault: body.isDefault ?? false,
           customFields: body.customFields ?? {},
+
           createby: String(user.id),
           updateby: String(user.id),
-          lastSyncAt: new Date(),
+          lastSyncAt: new Date()
         },
 
         include: {
           brands: {
             include: {
-              brand: true,
-            },
-          },
-        },
+              brand: true
+            }
+          }
+        }
       });
     });
 
-    // System log
     await logItemMaster({
       request,
       event: "create",
       itemMaster: item,
-      user,
+      user
     });
 
     return NextResponse.json({
       success: true,
       message: "Item created successfully.",
       data: item,
-      sync: true,
+      sync: true
     });
+
   } catch (error) {
     console.error("ITEM CREATE ERROR:", error);
 
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to create Item.",
+        message: error.message || "Failed to create Item."
       },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }
@@ -1300,36 +1292,29 @@ export async function PUT(request) {
 
     if (!body.id) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Item ID is required.",
-        },
-        { status: 400 },
+        { success: false, message: "Item ID is required." },
+        { status: 400 }
       );
     }
 
     const user = await getAuthenticatedUser();
-
     if (!user) return unauthorized();
 
     // Find existing item
     const existingItem = await prisma.itemMaster.findFirst({
       where: {
         id: body.id,
-        deletedAt: null,
+        deletedAt: null
       },
       include: {
-        brands: true,
-      },
+        brands: true
+      }
     });
 
     if (!existingItem) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Item not found.",
-        },
-        { status: 404 },
+        { success: false, message: "Item not found." },
+        { status: 404 }
       );
     }
 
@@ -1338,15 +1323,11 @@ export async function PUT(request) {
 
     if (skuBarcodeError) {
       return NextResponse.json(
-        {
-          success: false,
-          message: skuBarcodeError,
-        },
-        { status: 400 },
+        { success: false, message: skuBarcodeError },
+        { status: 400 }
       );
     }
 
-    // Resolve values
     const ItemName =
       body.ItemName !== undefined
         ? body.ItemName.trim()
@@ -1354,11 +1335,8 @@ export async function PUT(request) {
 
     if (!ItemName) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Item Name is required.",
-        },
-        { status: 400 },
+        { success: false, message: "Item Name is required." },
+        { status: 400 }
       );
     }
 
@@ -1384,11 +1362,8 @@ export async function PUT(request) {
 
     if (!Number.isFinite(openingBalance) || openingBalance < 0) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Opening Balance must be a valid non-negative number.",
-        },
-        { status: 400 },
+        { success: false, message: "Invalid Opening Balance." },
+        { status: 400 }
       );
     }
 
@@ -1396,31 +1371,42 @@ export async function PUT(request) {
       return NextResponse.json(
         {
           success: false,
-          message:
-            "Please select either Location or Machine when Opening Balance is greater than 0.",
+          message: "Please select either Location or Machine when Opening Balance is greater than 0."
         },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
     // Restock configuration
+    const ApplicableForRelocateLevel =
+      body.ApplicableForRelocateLevel !== undefined
+        ? (
+            body.ApplicableForRelocateLevel === true ||
+            body.ApplicableForRelocateLevel === "true" ||
+            body.ApplicableForRelocateLevel === 1 ||
+            body.ApplicableForRelocateLevel === "1"
+          )
+        : Boolean(existingItem.ApplicableForRelocateLevel);
+
     const RestockLevelType = String(
       body.RestockLevelType !== undefined
         ? body.RestockLevelType
-        : existingItem.RestockLevelType || "ITEM",
+        : existingItem.RestockLevelType || "ITEM"
     ).toUpperCase();
 
     if (!["ITEM", "BRAND"].includes(RestockLevelType)) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid Restock Level Type.",
-        },
-        { status: 400 },
+        { success: false, message: "Invalid Restock Level Type." },
+        { status: 400 }
       );
     }
 
-    // Resolve selected brand IDs
+    const RelocateLevel =
+      body.RelocateLevel !== undefined
+        ? body.RelocateLevel
+        : existingItem.RelocateLevel;
+
+    // Selected brands
     const BrandManufacturerids =
       body.BrandManufacturerids !== undefined
         ? Array.isArray(body.BrandManufacturerids)
@@ -1432,63 +1418,72 @@ export async function PUT(request) {
 
     if (brandIds.length !== BrandManufacturerids.length) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Duplicate brands are not allowed.",
-        },
-        { status: 400 },
+        { success: false, message: "Duplicate brands are not allowed." },
+        { status: 400 }
       );
     }
 
-    // Resolve brand restock levels
-    const BrandRestockLevels =
-      body.BrandRestockLevels &&
-        typeof body.BrandRestockLevels === "object" &&
-        !Array.isArray(body.BrandRestockLevels)
-        ? body.BrandRestockLevels
-        : {};
-
+    // Existing brand levels
     const existingBrandLevels = Object.fromEntries(
       existingItem.brands.map((brand) => [
         String(brand.ItemBrandid),
-        brand.RestockLevel,
-      ]),
+        brand.RestockLevel
+      ])
     );
+
+    const BrandRestockLevels =
+      body.BrandRestockLevels &&
+      typeof body.BrandRestockLevels === "object" &&
+      !Array.isArray(body.BrandRestockLevels)
+        ? body.BrandRestockLevels
+        : {};
 
     const finalBrandLevels = {
       ...existingBrandLevels,
-      ...BrandRestockLevels,
+      ...BrandRestockLevels
     };
 
-    // Validate BRAND restock configuration
-    if (RestockLevelType === "BRAND") {
+    // ITEM restock validation
+    if (ApplicableForRelocateLevel && RestockLevelType === "ITEM") {
+      if (
+        RelocateLevel === null ||
+        RelocateLevel === undefined ||
+        String(RelocateLevel).trim() === "" ||
+        !Number.isFinite(Number(RelocateLevel)) ||
+        Number(RelocateLevel) < 0
+      ) {
+        return NextResponse.json(
+          { success: false, message: "Please enter a valid Item Restock Level." },
+          { status: 400 }
+        );
+      }
+    }
+
+    // BRAND restock validation
+    if (ApplicableForRelocateLevel && RestockLevelType === "BRAND") {
       if (brandIds.length === 0) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "Please select at least one brand.",
-          },
-          { status: 400 },
+          { success: false, message: "Please select at least one brand." },
+          { status: 400 }
         );
       }
 
       for (const brandId of brandIds) {
-        const restockLevel = finalBrandLevels[brandId];
+        const level = finalBrandLevels[brandId];
 
         if (
-          restockLevel === undefined ||
-          restockLevel === null ||
-          String(restockLevel).trim() === "" ||
-          !Number.isFinite(Number(restockLevel)) ||
-          Number(restockLevel) < 0
+          level === undefined ||
+          level === null ||
+          String(level).trim() === "" ||
+          !Number.isFinite(Number(level)) ||
+          Number(level) < 0
         ) {
           return NextResponse.json(
             {
               success: false,
-              message:
-                "Please enter a valid restock level for every selected brand.",
+              message: "Please enter a valid restock level for every selected brand."
             },
-            { status: 400 },
+            { status: 400 }
           );
         }
       }
@@ -1498,30 +1493,21 @@ export async function PUT(request) {
     if (brandIds.length > 0) {
       const existingBrands = await prisma.brandManufacturer.findMany({
         where: {
-          id: {
-            in: brandIds,
-          },
+          id: { in: brandIds },
           status: true,
-          deletedAt: null,
+          deletedAt: null
         },
-        select: {
-          id: true,
-        },
+        select: { id: true }
       });
 
-      const validBrandIds = new Set(
-        existingBrands.map((brand) => String(brand.id)),
+      const validIds = new Set(
+        existingBrands.map((brand) => String(brand.id))
       );
 
-      const invalidBrand = brandIds.find((id) => !validBrandIds.has(id));
-
-      if (invalidBrand) {
+      if (brandIds.some((id) => !validIds.has(id))) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "One or more selected brands are invalid or inactive.",
-          },
-          { status: 400 },
+          { success: false, message: "One or more selected brands are invalid or inactive." },
+          { status: 400 }
         );
       }
     }
@@ -1532,20 +1518,15 @@ export async function PUT(request) {
         where: {
           id: Locationid,
           status: true,
-          deletedAt: null,
+          deletedAt: null
         },
-        select: {
-          id: true,
-        },
+        select: { id: true }
       });
 
       if (!location) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "Selected Location is invalid or inactive.",
-          },
-          { status: 400 },
+          { success: false, message: "Selected Location is invalid or inactive." },
+          { status: 400 }
         );
       }
     }
@@ -1556,20 +1537,15 @@ export async function PUT(request) {
         where: {
           id: Machineid,
           status: true,
-          deletedAt: null,
+          deletedAt: null
         },
-        select: {
-          id: true,
-        },
+        select: { id: true }
       });
 
       if (!machine) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "Selected Machine is invalid or inactive.",
-          },
-          { status: 400 },
+          { success: false, message: "Selected Machine is invalid or inactive." },
+          { status: 400 }
         );
       }
     }
@@ -1580,20 +1556,15 @@ export async function PUT(request) {
         where: {
           id: ItemConditionid,
           status: true,
-          deletedAt: null,
+          deletedAt: null
         },
-        select: {
-          id: true,
-        },
+        select: { id: true }
       });
 
       if (!itemCondition) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "Selected Item Condition is invalid or inactive.",
-          },
-          { status: 400 },
+          { success: false, message: "Selected Item Condition is invalid or inactive." },
+          { status: 400 }
         );
       }
     }
@@ -1601,29 +1572,24 @@ export async function PUT(request) {
     // Duplicate Item Name + Item Condition
     const duplicateItem = await prisma.itemMaster.findFirst({
       where: {
-        id: {
-          not: existingItem.id,
-        },
+        id: { not: existingItem.id },
         ItemName: {
           equals: ItemName,
-          mode: "insensitive",
+          mode: "insensitive"
         },
         ItemConditionid,
-        deletedAt: null,
+        deletedAt: null
       },
-      select: {
-        id: true,
-      },
+      select: { id: true }
     });
 
     if (duplicateItem) {
       return NextResponse.json(
         {
           success: false,
-          message:
-            "This Item Name already exists with the selected Item Condition.",
+          message: "This Item Name already exists with the selected Item Condition."
         },
-        { status: 409 },
+        { status: 409 }
       );
     }
 
@@ -1631,80 +1597,76 @@ export async function PUT(request) {
     const {
       id,
       BrandManufacturerids: ignoredBrandIds,
-      BrandRestockLevels: ignoredBrandRestockLevels,
+      BrandRestockLevels: ignoredBrandLevels,
       RestockLevelType: ignoredRestockType,
       ...itemBody
     } = body;
 
-    // Build update data
     const itemData = buildItemData({
       ...itemBody,
       ItemName,
       openingBalance: String(openingBalance),
-
-      ApplicableForRelocateLevel:
-        RestockLevelType === "ITEM"
-          ? body.ApplicableForRelocateLevel !== undefined
-            ? Boolean(body.ApplicableForRelocateLevel)
-            : existingItem.ApplicableForRelocateLevel
-          : false,
-
+      ApplicableForRelocateLevel,
+      RestockLevelType,
       RelocateLevel:
-        RestockLevelType === "ITEM"
-          ? body.RelocateLevel !== undefined
-            ? body.RelocateLevel || null
-            : existingItem.RelocateLevel
-          : null,
+        ApplicableForRelocateLevel && RestockLevelType === "ITEM"
+          ? String(RelocateLevel).trim()
+          : null
     });
 
     // Update transaction
     const updatedItem = await prisma.$transaction(async (tx) => {
-      // Remove previous default item
+
+      // Remove previous default
       if (body.isDefault === true) {
         await tx.itemMaster.updateMany({
           where: {
-            id: {
-              not: existingItem.id,
-            },
+            id: { not: existingItem.id },
             isDefault: true,
-            deletedAt: null,
+            deletedAt: null
           },
           data: {
             isDefault: false,
             updateby: String(user.id),
-            lastSyncAt: new Date(),
-          },
+            lastSyncAt: new Date()
+          }
         });
       }
 
       // Update item
       await tx.itemMaster.update({
-        where: {
-          id: existingItem.id,
-        },
+        where: { id: existingItem.id },
         data: {
           ...itemData,
+
           Locationid,
           Machineid,
           ItemConditionid,
+
+          ApplicableForRelocateLevel,
           RestockLevelType,
+
+          RelocateLevel:
+            ApplicableForRelocateLevel && RestockLevelType === "ITEM"
+              ? String(RelocateLevel).trim()
+              : null,
+
           updateby: String(user.id),
-          customFields: body.customFields ?? {},
-          lastSyncAt: new Date(),
-        },
+          customFields: body.customFields ?? existingItem.customFields ?? {},
+          lastSyncAt: new Date()
+        }
       });
 
-      // Synchronize brand assignments when brand fields are supplied
+      // Synchronize brand assignments
       const shouldUpdateBrands =
         body.BrandManufacturerids !== undefined ||
         body.BrandRestockLevels !== undefined ||
-        body.RestockLevelType !== undefined;
+        body.RestockLevelType !== undefined ||
+        body.ApplicableForRelocateLevel !== undefined;
 
       if (shouldUpdateBrands) {
         await tx.itemMasterBrand.deleteMany({
-          where: {
-            ItemMasterid: existingItem.id,
-          },
+          where: { ItemMasterid: existingItem.id }
         });
 
         if (brandIds.length > 0) {
@@ -1714,52 +1676,50 @@ export async function PUT(request) {
               ItemBrandid: brandId,
 
               RestockLevel:
+                ApplicableForRelocateLevel &&
                 RestockLevelType === "BRAND"
                   ? String(finalBrandLevels[brandId]).trim()
-                  : null,
-            })),
+                  : null
+            }))
           });
         }
       }
 
-      // Return updated item
       return tx.itemMaster.findUnique({
-        where: {
-          id: existingItem.id,
-        },
+        where: { id: existingItem.id },
         include: {
           brands: {
             include: {
-              brand: true,
-            },
-          },
-        },
+              brand: true
+            }
+          }
+        }
       });
     });
 
-    // System log
     await logItemMaster({
       request,
       event: "update",
       itemMaster: updatedItem,
-      user,
+      user
     });
 
     return NextResponse.json({
       success: true,
       message: "Item updated successfully.",
       data: updatedItem,
-      sync: true,
+      sync: true
     });
+
   } catch (error) {
     console.error("ITEM UPDATE ERROR:", error);
 
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to update Item.",
+        message: error.message || "Failed to update Item."
       },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }

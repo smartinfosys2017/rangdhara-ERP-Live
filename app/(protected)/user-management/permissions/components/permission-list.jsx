@@ -10,8 +10,9 @@ import {
 
 
 
-  useReactTable } from
-'@tanstack/react-table';
+  useReactTable
+} from
+  '@tanstack/react-table';
 import { Ellipsis, Plus, Search, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
@@ -21,26 +22,30 @@ import {
   CardFooter,
   CardHeader,
   CardTable,
-  CardToolbar } from
-'@/components/ui/card';
+  CardToolbar
+} from
+  '@/components/ui/card';
 import {
-  DataGrid } from
+  DataGrid
+} from
 
 
-'@/components/ui/data-grid';
+  '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import {
   DataGridTable,
   DataGridTableRowSelect,
-  DataGridTableRowSelectAll } from
-'@/components/ui/data-grid-table';
+  DataGridTableRowSelectAll
+} from
+  '@/components/ui/data-grid-table';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuTrigger } from
-'@/components/ui/dropdown-menu';
+  DropdownMenuTrigger
+} from
+  '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import {
@@ -48,8 +53,9 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue } from
-'@/components/ui/select';
+  SelectValue
+} from
+  '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { useRoleSelectQuery } from '../../roles/hooks/use-role-select-query';
@@ -64,7 +70,7 @@ const PermissionList = () => {
     pageSize: 10
   });
   const [sorting, setSorting] = useState([
-  { id: 'createdAt', desc: true }]
+    { id: 'createdAt', desc: true }]
   );
   const [rowSelection, setRowSelection] = useState({});
 
@@ -76,7 +82,7 @@ const PermissionList = () => {
     null
   );
   const [deletePermission, setDeletePermission] =
-  useState(null);
+    useState(null);
   const [deletePermissionIds, setDeletePermissionIds] = useState([]);
   const [selectedRole, setSelectedRole] = useState(null);
 
@@ -102,8 +108,8 @@ const PermissionList = () => {
       ...(sortField ? { sort: sortField, dir: sortDirection } : {}),
       ...(searchQuery ? { query: searchQuery } : {}),
       ...(selectedRole && selectedRole !== 'all' ?
-      { roleId: selectedRole } :
-      {})
+        { roleId: selectedRole } :
+        {})
     });
 
     const response = await apiFetch(
@@ -122,22 +128,22 @@ const PermissionList = () => {
   // Permissions query
   const { data, isLoading } = useQuery({
     queryKey: [
-    'user-permissions',
-    pagination,
-    sorting,
-    searchQuery,
-    selectedRole],
+      'user-permissions',
+      pagination,
+      sorting,
+      searchQuery,
+      selectedRole],
 
     queryFn: () =>
-    fetchPermissions({
-      pageIndex: pagination.pageIndex,
-      pageSize: pagination.pageSize,
-      sorting,
-      filters: [
-      ...(selectedRole ? [{ id: 'role', value: selectedRole }] : [])],
+      fetchPermissions({
+        pageIndex: pagination.pageIndex,
+        pageSize: pagination.pageSize,
+        sorting,
+        filters: [
+          ...(selectedRole ? [{ id: 'role', value: selectedRole }] : [])],
 
-      searchQuery
-    }),
+        searchQuery
+      }),
     staleTime: Infinity,
     gcTime: 1000 * 60 * 60, // 60 minutes
     refetchOnWindowFocus: false,
@@ -163,93 +169,93 @@ const PermissionList = () => {
   // Column definitions
   const columns = useMemo(
     () => [
-    {
-      id: 'id',
-      accessorKey: 'id',
-      header: () => <DataGridTableRowSelectAll />,
-      cell: ({ row }) => <DataGridTableRowSelect row={row} />,
-      size: 27,
-      enableSorting: false,
-      meta: {
-        skeleton: <Skeleton className="size-5" />
+      {
+        id: 'id',
+        accessorKey: 'id',
+        header: () => <DataGridTableRowSelectAll />,
+        cell: ({ row }) => <DataGridTableRowSelect row={row} />,
+        size: 27,
+        enableSorting: false,
+        meta: {
+          skeleton: <Skeleton className="size-5" />
+        },
+        enableResizing: false
       },
-      enableResizing: false
-    },
-    {
-      id: 'name',
-      accessorKey: 'name',
-      header: ({ column }) =>
-      <DataGridColumnHeader title="Permission" column={column} />,
+      {
+        id: 'name',
+        accessorKey: 'name',
+        header: ({ column }) =>
+          <DataGridColumnHeader title="Permission" column={column} />,
 
-      cell: (info) => info.getValue(),
-      size: 150,
-      enableSorting: true,
-      enableHiding: false,
-      meta: {
-        headerTitle: 'Permission',
-        skeleton: <Skeleton className="w-28 h-8" />
-      }
-    },
-    {
-      id: 'slug',
-      accessorKey: 'slug',
-      header: ({ column }) =>
-      <DataGridColumnHeader title="Slug" column={column} />,
-
-      cell: (info) => {
-        const value = info.getValue();
-
-        return <Badge variant="secondary">{value}</Badge>;
+        cell: (info) => info.getValue(),
+        size: 150,
+        enableSorting: true,
+        enableHiding: false,
+        meta: {
+          headerTitle: 'Permission',
+          skeleton: <Skeleton className="w-28 h-8" />
+        }
       },
-      size: 150,
-      enableSorting: true,
-      enableHiding: false,
-      meta: {
-        headerTitle: 'min-w-[200px]',
-        skeleton: <Skeleton className="w-14 h-8" />
-      }
-    },
-    {
-      id: 'description',
-      accessorKey: 'description',
-      header: ({ column }) =>
-      <DataGridColumnHeader title="Description" column={column} />,
+      {
+        id: 'slug',
+        accessorKey: 'slug',
+        header: ({ column }) =>
+          <DataGridColumnHeader title="Slug" column={column} />,
 
-      cell: (info) => {
-        const value = info.getValue();
+        cell: (info) => {
+          const value = info.getValue();
 
-        return <div className="truncate">{value}</div>;
+          return <Badge variant="secondary">{value}</Badge>;
+        },
+        size: 150,
+        enableSorting: true,
+        enableHiding: false,
+        meta: {
+          headerTitle: 'min-w-[200px]',
+          skeleton: <Skeleton className="w-14 h-8" />
+        }
       },
-      size: 300,
-      enableSorting: false,
-      enableHiding: false,
-      meta: {
-        headerTitle: 'Description',
-        skeleton: <Skeleton className="w-28 h-8" />
-      }
-    },
-    {
-      id: 'createdAt',
-      accessorKey: 'createdAt',
-      header: ({ column }) =>
-      <DataGridColumnHeader title="Created Date" column={column} />,
+      {
+        id: 'description',
+        accessorKey: 'description',
+        header: ({ column }) =>
+          <DataGridColumnHeader title="Description" column={column} />,
 
-      cell: (info) => {
-        const value = info.getValue();
-        return new Date(value).toLocaleString();
+        cell: (info) => {
+          const value = info.getValue();
+
+          return <div className="truncate">{value}</div>;
+        },
+        size: 300,
+        enableSorting: false,
+        enableHiding: false,
+        meta: {
+          headerTitle: 'Description',
+          skeleton: <Skeleton className="w-28 h-8" />
+        }
       },
-      enableSorting: true,
-      enableHiding: false,
-      meta: {
-        headerTitle: 'Created Date',
-        skeleton: <Skeleton className="w-20 h-8" />
-      }
-    },
-    {
-      id: 'actions',
-      header: 'Actions',
-      cell: ({ row }) =>
-      <DropdownMenu>
+      {
+        id: 'createdAt',
+        accessorKey: 'createdAt',
+        header: ({ column }) =>
+          <DataGridColumnHeader title="Created Date" column={column} />,
+
+        cell: (info) => {
+          const value = info.getValue();
+          return new Date(value).toLocaleString();
+        },
+        enableSorting: true,
+        enableHiding: false,
+        meta: {
+          headerTitle: 'Created Date',
+          skeleton: <Skeleton className="w-20 h-8" />
+        }
+      },
+      {
+        id: 'actions',
+        header: 'Actions',
+        cell: ({ row }) =>
+          <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button mode="icon" variant="ghost">
                 <Ellipsis />
@@ -257,33 +263,33 @@ const PermissionList = () => {
             </DropdownMenuTrigger>
             <DropdownMenuContent side="bottom" align="start">
               <DropdownMenuItem
-            onClick={() => {
-              setEditPermission(row.original);
-              setEditDialogOpen(true);
-            }}>
+                onClick={() => {
+                  setEditPermission(row.original);
+                  setEditDialogOpen(true);
+                }}>
 
                 Edit permission
               </DropdownMenuItem>
               <DropdownMenuItem
-            variant="destructive"
-            onClick={() => {
-              setDeletePermission(row.original);
-              setDeleteDialogOpen(true);
-            }}>
+                variant="destructive"
+                onClick={() => {
+                  setDeletePermission(row.original);
+                  setDeleteDialogOpen(true);
+                }}>
 
                 Delete permission
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>,
 
-      size: 90,
-      enableSorting: false,
-      enableHiding: false,
-      enableResizing: false,
-      meta: {
-        skeleton: <Skeleton className="size-5" />
-      }
-    }],
+        size: 90,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+        meta: {
+          skeleton: <Skeleton className="size-5" />
+        }
+      }],
 
     []
   );
@@ -338,11 +344,11 @@ const PermissionList = () => {
               className="ps-9 w-full sm:w-64" />
 
             {searchQuery.length > 0 &&
-            <Button
-              mode="icon"
-              variant="dim"
-              className="absolute end-1.5 top-1/2 -translate-y-1/2 h-6 w-6"
-              onClick={() => setSearchQuery('')}>
+              <Button
+                mode="icon"
+                variant="dim"
+                className="absolute end-1.5 top-1/2 -translate-y-1/2 h-6 w-6"
+                onClick={() => setSearchQuery('')}>
 
                 <X />
               </Button>
@@ -360,7 +366,7 @@ const PermissionList = () => {
             <SelectContent>
               <SelectItem value="all">All roles</SelectItem>
               {roleList?.map((role) =>
-              <SelectItem key={role.id} value={role.id}>
+                <SelectItem key={role.id} value={role.id}>
                   {role.name}
                 </SelectItem>
               )}
@@ -369,11 +375,11 @@ const PermissionList = () => {
         </div>
         <CardToolbar>
           {deletePermissionIds.length > 0 &&
-          <Button
-            variant="destructive"
-            onClick={() => {
-              setGroupDeleteDialogOpen(true);
-            }}>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setGroupDeleteDialogOpen(true);
+              }}>
 
               Delete {deletePermissionIds.length} permissions
             </Button>
@@ -412,9 +418,10 @@ const PermissionList = () => {
         <Card>
           <DataGridToolbar />
           <CardTable>
-            <ScrollArea>
+            <ScrollArea className="w-full whitespace-nowrap rounded-md">
               <DataGridTable />
-              <ScrollBar orientation="horizontal" />
+              <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+              <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
             </ScrollArea>
           </CardTable>
           <CardFooter>
@@ -430,21 +437,21 @@ const PermissionList = () => {
 
 
       {deletePermission &&
-      <PermissionDeleteDialog
-        open={deleteDialogOpen}
-        closeDialog={() => setDeleteDialogOpen(false)}
-        permission={deletePermission} />
+        <PermissionDeleteDialog
+          open={deleteDialogOpen}
+          closeDialog={() => setDeleteDialogOpen(false)}
+          permission={deletePermission} />
 
       }
 
       {deletePermissionIds &&
-      <PermissionGroupDeleteDialog
-        open={groupDeleteDialogOpen}
-        closeDialog={() => {
-          setGroupDeleteDialogOpen(false);
-          setRowSelection({});
-        }}
-        permissionIds={deletePermissionIds} />
+        <PermissionGroupDeleteDialog
+          open={groupDeleteDialogOpen}
+          closeDialog={() => {
+            setGroupDeleteDialogOpen(false);
+            setRowSelection({});
+          }}
+          permissionIds={deletePermissionIds} />
 
       }
     </>);

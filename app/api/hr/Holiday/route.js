@@ -84,13 +84,13 @@ const getDateRange = (from, to) => {
     range:
       start || end
         ? {
-            ...(start ? { gte: start } : {}),
-            ...(end
-              ? {
-                  lt: new Date(end.getTime() + 24 * 60 * 60 * 1000),
-                }
-              : {}),
-          }
+          ...(start ? { gte: start } : {}),
+          ...(end
+            ? {
+              lt: new Date(end.getTime() + 24 * 60 * 60 * 1000),
+            }
+            : {}),
+        }
         : undefined,
   };
 };
@@ -98,6 +98,9 @@ const getDateRange = (from, to) => {
 const getHolidayWhere = (searchParams) => {
   const query = searchParams.get("query")?.trim() || "";
   const status = searchParams.get("status") || "all";
+
+  const createdBy = searchParams.get("createdBy")?.trim() || "";
+  const updatedBy = searchParams.get("updatedBy")?.trim() || "";
 
   const createdRange = getDateRange(
     searchParams.get("createdFrom"),
@@ -121,21 +124,26 @@ const getHolidayWhere = (searchParams) => {
 
       ...(query
         ? {
-            OR: [
-              {
-                name: {
-                  contains: query,
-                  mode: "insensitive",
-                },
+          OR: [
+            {
+              name: {
+                contains: query,
+                mode: "insensitive",
               },
-              {
-                description: {
-                  contains: query,
-                  mode: "insensitive",
-                },
+            },
+            {
+              description: {
+                contains: query,
+                mode: "insensitive",
               },
-            ],
-          }
+            },
+            {
+              customFields: {
+                string_contains: query,
+              },
+            },
+          ],
+        }
         : {}),
 
       ...(status === "active" || status === "true"
@@ -150,6 +158,16 @@ const getHolidayWhere = (searchParams) => {
 
       ...(updatedRange.range
         ? { updatedAt: updatedRange.range }
+        : {}),
+
+      // Created By filter
+      ...(createdBy && createdBy !== "all"
+        ? { createby: createdBy }
+        : {}),
+
+      // Updated By filter
+      ...(updatedBy && updatedBy !== "all"
+        ? { updateby: updatedBy }
         : {}),
     },
   };
@@ -204,6 +222,22 @@ const validateHoliday = (body) => {
     };
   }
 
+  let customFields = {};
+
+  if (body.customFields !== undefined) {
+    if (
+      body.customFields === null ||
+      typeof body.customFields !== "object" ||
+      Array.isArray(body.customFields)
+    ) {
+      return {
+        error: "customFields must be a valid object.",
+      };
+    }
+
+    customFields = body.customFields;
+  }
+
   return {
     data: {
       name,
@@ -211,6 +245,7 @@ const validateHoliday = (body) => {
       toDate,
       description: description || null,
       status,
+      customFields,
     },
   };
 };
@@ -228,13 +263,12 @@ const logHoliday = async ({
     userId: user?.id ? String(user.id) : null,
     entityId: String(holiday.id),
     entityType: ENTITY_TYPE,
-    description: `Holiday ${
-      event === "create"
-        ? "created"
-        : event === "update"
-          ? "updated"
-          : "deleted"
-    }: ${holiday.name}`,
+    description: `Holiday ${event === "create"
+      ? "created"
+      : event === "update"
+        ? "updated"
+        : "deleted"
+      }: ${holiday.name}`,
     ipAddress: getClientIp(request),
   });
 };
@@ -248,6 +282,7 @@ const getHolidayIds = (body) => [
       .map((id) => String(id).trim())
   ),
 ];
+
 
 export async function GET(request) {
   try {
@@ -293,7 +328,7 @@ export async function GET(request) {
 
     const where = filterResult.where;
 
-    const [total, data] = await Promise.all([
+    const [total, holidays] = await Promise.all([
       prisma.holiday.count({ where }),
 
       prisma.holiday.findMany({
@@ -303,6 +338,51 @@ export async function GET(request) {
         take: limit,
       }),
     ]);
+
+    // Get unique creator and updater IDs from holidays.
+    const userIds = [
+      ...new Set(
+        holidays
+          .flatMap((holiday) => [
+            holiday.createby,
+            holiday.updateby,
+          ])
+          .filter(Boolean)
+          .map(String)
+      ),
+    ];
+
+    // Fetch corresponding user names.
+    const users = userIds.length
+      ? await prisma.user.findMany({
+        where: {
+          id: { in: userIds },
+        },
+        select: {
+          id: true,
+          name: true,
+        },
+      })
+      : [];
+
+    // Map user IDs to names.
+    const userNameMap = new Map(
+      users.map((user) => [
+        String(user.id),
+        user.name || "-",
+      ])
+    );
+
+    // Include Created By and Updated By names.
+    const data = holidays.map((holiday) => ({
+      ...holiday,
+      createdByName: holiday.createby
+        ? userNameMap.get(String(holiday.createby)) || "-"
+        : "-",
+      updatedByName: holiday.updateby
+        ? userNameMap.get(String(holiday.updateby)) || "-"
+        : "-",
+    }));
 
     return NextResponse.json({
       success: true,
@@ -327,6 +407,7 @@ export async function GET(request) {
     );
   }
 }
+
 
 export async function POST(request) {
   try {
@@ -384,6 +465,8 @@ export async function POST(request) {
     const holiday = await prisma.holiday.create({
       data: {
         ...holidayData,
+        createby: String(user.id),
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       },
     });
@@ -503,6 +586,7 @@ export async function PUT(request) {
       where: { id },
       data: {
         ...holidayData,
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       },
     });
@@ -603,6 +687,7 @@ export async function PATCH(request) {
       },
       data: {
         status: body.status,
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       },
     });
@@ -613,18 +698,16 @@ export async function PATCH(request) {
         userId: String(user.id),
         entityId: String(holiday.id),
         entityType: ENTITY_TYPE,
-        description: `Holiday marked ${
-          body.status ? "active" : "inactive"
-        }: ${holiday.name}`,
+        description: `Holiday marked ${body.status ? "active" : "inactive"
+          }: ${holiday.name}`,
         ipAddress: getClientIp(request),
       });
     }
 
     return NextResponse.json({
       success: true,
-      message: `Holiday(s) marked ${
-        body.status ? "active" : "inactive"
-      }.`,
+      message: `Holiday(s) marked ${body.status ? "active" : "inactive"
+        }.`,
       count: updateResult.count,
       sync: true,
     });
@@ -702,6 +785,7 @@ export async function DELETE(request) {
       },
       data: {
         deletedAt: now,
+        updateby: String(user.id),
         lastSyncAt: now,
       },
     });

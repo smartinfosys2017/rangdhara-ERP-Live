@@ -1,1013 +1,508 @@
 
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
-    Check,
-    ChevronDown,
-    Search,
-} from "lucide-react";
-
-import {
-    Card,
-    CardContent,
+  Card,
+  CardContent,
 } from "@/components/ui/card";
-
 import { Skeleton } from "@/components/ui/skeleton";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-
 import { apiFetch } from "@/lib/api";
+import { MultiSelect } from "@/components/ui/multi-select";
 
 import CustomFieldInput from "./production-custom-field-input";
 
 const EMPTY_FIELDS = [];
-
-/*
-|--------------------------------------------------------------------------
-| NORMALIZE FIELD TYPE
-|--------------------------------------------------------------------------
-*/
+const ALLOWED_MODULES = ["production"];
 
 const normalizeFieldType = (type) =>
-    String(type || "")
-        .trim()
-        .toLowerCase()
-        .replace(/[-\s]/g, "_");
-
-/*
-|--------------------------------------------------------------------------
-| FIELD TYPE HELPERS
-|--------------------------------------------------------------------------
-*/
-
-const isMultiSelectField = (type) =>
-    [
-        "multiselect",
-        "multi_select",
-        "multiple_select",
-        "multiple",
-    ].includes(normalizeFieldType(type));
-
-const isMultiFileField = (type) =>
-    [
-        "multi_file",
-        "multi_image",
-        "multi_attachment",
-    ].includes(normalizeFieldType(type));
-
-/*
-|--------------------------------------------------------------------------
-| REQUIRED FIELD
-|--------------------------------------------------------------------------
-*/
+  String(type || "").toLowerCase().trim().replace(/-/g, "_");
 
 const isRequiredField = (field) =>
-    field?.required === true ||
-    field?.required === 1 ||
-    field?.required === "1" ||
-    field?.required === "true";
+  field?.required === true ||
+  field?.required === 1 ||
+  field?.required === "1" ||
+  field?.required === "true";
 
-/*
-|--------------------------------------------------------------------------
-| PARSE SAVED VALUES
-|--------------------------------------------------------------------------
-*/
+const parseSavedValues = (values) => {
+  if (!values) return {};
 
-const parseSavedValues = (savedValues) => {
-    if (!savedValues) return {};
+  if (typeof values === "object" && !Array.isArray(values)) {
+    return values;
+  }
 
-    if (
-        typeof savedValues === "object" &&
-        !Array.isArray(savedValues)
-    ) {
-        return savedValues;
+  if (typeof values === "string") {
+    try {
+      const parsed = JSON.parse(values);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch (error) {
+      console.error("CUSTOM FIELD JSON PARSE ERROR:", error);
     }
+  }
 
-    if (typeof savedValues === "string") {
-        try {
-            const parsed = JSON.parse(savedValues);
-
-            if (
-                parsed &&
-                typeof parsed === "object" &&
-                !Array.isArray(parsed)
-            ) {
-                return parsed;
-            }
-        } catch (error) {
-            console.error(
-                "PRODUCTION CUSTOM FIELD JSON PARSE ERROR:",
-                error,
-            );
-        }
-    }
-
-    return {};
+  return {};
 };
 
-/*
-|--------------------------------------------------------------------------
-| NORMALIZE ARRAY
-|--------------------------------------------------------------------------
-*/
+const getDefaultValue = (field) => {
+  if (!field) return "";
 
-const normalizeArray = (value) => {
-    if (Array.isArray(value)) {
-        return value
-            .filter(
-                (item) =>
-                    item !== null &&
-                    item !== undefined &&
-                    String(item).trim() !== "",
-            )
-            .map(String);
-    }
+  const type = normalizeFieldType(field.type);
+  const defaultValue = field.defaultValue;
 
-    if (value === null || value === undefined || value === "") {
-        return [];
-    }
+  if (["multi_file", "multi_image", "multi_attachment", "multiselect", "checkbox"].includes(type)) {
+    if (!defaultValue) return [];
 
-    if (typeof value === "string") {
-        try {
-            const parsed = JSON.parse(value);
+    if (Array.isArray(defaultValue)) return defaultValue;
 
-            if (Array.isArray(parsed)) {
-                return parsed.map(String);
-            }
-        } catch {
-            // Support comma-separated values.
-        }
-
-        return value
-            .split(",")
-            .map((item) => item.trim())
-            .filter(Boolean);
+    try {
+      const parsed = JSON.parse(defaultValue);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      return String(defaultValue)
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
     }
 
     return [];
+  }
+
+  if (type === "colorpicker") return defaultValue || "#000000";
+
+  return defaultValue ?? "";
 };
-
-/*
-|--------------------------------------------------------------------------
-| DEFAULT FIELD VALUE
-|--------------------------------------------------------------------------
-*/
-
-const getDefaultValue = (field) => {
-    if (!field) return "";
-
-    const type = normalizeFieldType(field.type);
-    const defaultValue = field.defaultValue;
-
-    if (
-        isMultiSelectField(type) ||
-        isMultiFileField(type)
-    ) {
-        return normalizeArray(defaultValue);
-    }
-
-    if (type === "checkbox") {
-        if (
-            typeof defaultValue === "boolean" ||
-            defaultValue === 0 ||
-            defaultValue === 1
-        ) {
-            return Boolean(defaultValue);
-        }
-
-        if (
-            defaultValue === "true" ||
-            defaultValue === "false"
-        ) {
-            return defaultValue === "true";
-        }
-
-        if (Array.isArray(defaultValue)) {
-            return defaultValue.map(String);
-        }
-
-        if (typeof defaultValue === "string" && defaultValue.trim()) {
-            try {
-                const parsed = JSON.parse(defaultValue);
-
-                if (Array.isArray(parsed)) {
-                    return parsed.map(String);
-                }
-
-                if (typeof parsed === "boolean") {
-                    return parsed;
-                }
-            } catch {
-                return normalizeArray(defaultValue);
-            }
-        }
-
-        return false;
-    }
-
-    if (["file", "image"].includes(type)) {
-        return defaultValue ?? "";
-    }
-
-    if (type === "colorpicker") {
-        return defaultValue || "#000000";
-    }
-
-    return defaultValue ?? "";
-};
-
-/*
-|--------------------------------------------------------------------------
-| NORMALIZE SAVED VALUE
-|--------------------------------------------------------------------------
-*/
 
 const normalizeSavedValue = (field, value) => {
-    const type = normalizeFieldType(field?.type);
+  const type = normalizeFieldType(field.type);
 
-    if (
-        isMultiSelectField(type) ||
-        isMultiFileField(type)
-    ) {
-        return normalizeArray(value);
+  if (["checkbox", "multi_file", "multi_image", "multi_attachment", "multiselect"].includes(type)) {
+    if (Array.isArray(value)) return value;
+
+    if (typeof value === "string") {
+      if (!value.trim()) return [];
+
+      try {
+        const parsed = JSON.parse(value);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // Support comma-separated values.
+      }
+
+      return type === "checkbox" || type === "multiselect"
+        ? value.split(",").map((item) => item.trim()).filter(Boolean)
+        : [value];
     }
 
-    if (type === "checkbox") {
-        if (Array.isArray(value)) {
-            return value.map(String);
-        }
+    return [];
+  }
 
-        if (typeof value === "boolean") {
-            return value;
-        }
-
-        if (value === 1 || value === "1") {
-            return true;
-        }
-
-        if (value === 0 || value === "0") {
-            return false;
-        }
-
-        if (typeof value === "string") {
-            const normalized = value.trim().toLowerCase();
-
-            if (normalized === "true") return true;
-            if (normalized === "false") return false;
-
-            return normalizeArray(value);
-        }
-
-        return false;
-    }
-
-    return value ?? "";
+  return value ?? "";
 };
-
-/*
-|--------------------------------------------------------------------------
-| EMPTY VALUE CHECK
-|--------------------------------------------------------------------------
-*/
 
 const isEmptyCustomFieldValue = (value, type) => {
-    const normalizedType = normalizeFieldType(type);
+  const normalizedType = normalizeFieldType(type);
 
-    if (normalizedType === "checkbox") {
-        if (typeof value === "boolean") {
-            return !value;
-        }
+  if (["checkbox", "multiselect", "multi_file", "multi_image", "multi_attachment"].includes(normalizedType)) {
+    return !Array.isArray(value) || value.length === 0;
+  }
 
-        if (Array.isArray(value)) {
-            return value.length === 0;
-        }
+  if (Array.isArray(value)) return value.length === 0;
 
-        return !value;
-    }
-
-    if (Array.isArray(value)) {
-        return value.length === 0;
-    }
-
-    return (
-        value === null ||
-        value === undefined ||
-        String(value).trim() === ""
-    );
+  return value === null || value === undefined || String(value).trim() === "";
 };
 
-/*
-|--------------------------------------------------------------------------
-| VALIDATE REQUIRED CUSTOM FIELDS
-|--------------------------------------------------------------------------
-|
-| Use this function in the parent Production form before saving.
-|
-*/
+/**
+ * Validates required custom fields.
+ * Only selected fields are checked.
+ */
+export const validateRequiredCustomFields = (fields = [], values = {}) => {
+  const savedValues = parseSavedValues(values);
 
-export const validateRequiredCustomFields = (
-    fields = [],
-    values = {},
-) => {
-    const savedValues = parseSavedValues(values);
-
-    return fields
-        .filter(
-            (field) =>
-                field?.slug &&
-                isRequiredField(field) &&
-                Object.prototype.hasOwnProperty.call(
-                    savedValues,
-                    field.slug,
-                ),
-        )
-        .filter((field) =>
-            isEmptyCustomFieldValue(
-                normalizeSavedValue(
-                    field,
-                    savedValues[field.slug],
-                ),
-                field.type,
-            ),
-        )
-        .map(
-            (field) =>
-                field.label ||
-                field.name ||
-                field.slug,
-        );
+  return fields
+    .filter(
+      (field) =>
+        field?.slug &&
+        isRequiredField(field) &&
+        Object.prototype.hasOwnProperty.call(savedValues, field.slug),
+    )
+    .filter((field) =>
+      isEmptyCustomFieldValue(savedValues[field.slug], field.type),
+    )
+    .map((field) => field.label || field.name || field.slug);
 };
-
-/*
-|--------------------------------------------------------------------------
-| BOOTSTRAP COLUMN
-|--------------------------------------------------------------------------
-*/
 
 const getColumnClass = (bsColumn) => {
-    const value = String(bsColumn || "12").trim();
+  const value = String(bsColumn || "12").trim();
+  const match = value.match(/(?:col-md-)?(\d+)/);
+  const column = Number(match?.[1] || 12);
 
-    const match = value.match(/(?:col-md-)?(\d+)/);
-
-    const column = Number(match?.[1] || 12);
-
-    return `col-md-${column >= 1 && column <= 12 ? column : 12}`;
+  return `col-md-${column >= 1 && column <= 12 ? column : 12}`;
 };
 
-/*
-|--------------------------------------------------------------------------
-| COMPONENT
-|--------------------------------------------------------------------------
-*/
-
 export default function ProductionCustomFields({
-    fields: providedFields = EMPTY_FIELDS,
-    values = {},
-    onChange,
-    onFieldsLoaded,
-    disabled = false,
+  moduleKey,
+  moduleField,
+  fields: providedFields = EMPTY_FIELDS,
+  values = {},
+  onChange,
+  onFieldsLoaded,
+  disabled = false,
+  layout = "default",
+  allowFieldSelection = true,
 }) {
-    const [fields, setFields] = useState([]);
+  const [fields, setFields] = useState([]);
+  const [globalSelectedFields, setGlobalSelectedFields] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [savingSelection, setSavingSelection] = useState(false);
+  const [selectionLoaded, setSelectionLoaded] = useState(false);
 
-    const [loading, setLoading] = useState(true);
+  const normalizedModuleKey = String(moduleKey || "").trim().toLowerCase();
+  // const normalizedModuleField = String(moduleField || "")
+  //   .trim()
+  //   .toLowerCase();
 
-    const [selectorOpen, setSelectorOpen] = useState(false);
+  const normalizedValues = useMemo(
+    () => parseSavedValues(values),
+    [values],
+  );
 
-    const [searchTerm, setSearchTerm] = useState("");
+  /*
+   * Load field definitions and module-specific global selection.
+   */
+  useEffect(() => {
+    let mounted = true;
 
-    /*
-    |--------------------------------------------------------------------------
-    | NORMALIZE PARENT VALUES
-    |--------------------------------------------------------------------------
-    */
+    const loadData = async () => {
+      if (!ALLOWED_MODULES.includes(normalizedModuleKey)) {
+        console.error("Invalid custom field moduleKey:", normalizedModuleKey);
+        setFields([]);
+        setGlobalSelectedFields([]);
+        setLoading(false);
+        onFieldsLoaded?.([]);
+        return;
+      }
 
-    const normalizedValues = useMemo(
-        () => parseSavedValues(values),
-        [values],
-    );
+      try {
+        setLoading(true);
+        setSelectionLoaded(false);
+        let customFieldList = [];
 
-    /*
-    |--------------------------------------------------------------------------
-    | LATEST VALUE REFERENCES
-    |--------------------------------------------------------------------------
-    */
+        if (Array.isArray(providedFields) && providedFields.length > 0) {
+          customFieldList = providedFields;
+        } else {
+          const response = await apiFetch(
+            "/api/custom_fields?fieldto=production&disabled=false&limit=100",
+            { method: "GET" },
+          );
 
-    const valuesRef = useRef(normalizedValues);
+          const result = await response.json();
 
-    const onChangeRef = useRef(onChange);
+          if (!response.ok || !result?.success) {
+            throw new Error(result?.message || "Failed to load custom fields.");
+          }
 
-    const onFieldsLoadedRef = useRef(onFieldsLoaded);
-
-    useEffect(() => {
-        valuesRef.current = normalizedValues;
-    }, [normalizedValues]);
-
-    useEffect(() => {
-        onChangeRef.current = onChange;
-    }, [onChange]);
-
-    useEffect(() => {
-        onFieldsLoadedRef.current = onFieldsLoaded;
-    }, [onFieldsLoaded]);
-
-    /*
-    |--------------------------------------------------------------------------
-    | LOAD PRODUCTION CUSTOM FIELD DEFINITIONS
-    |--------------------------------------------------------------------------
-    */
-
-    useEffect(() => {
-        let mounted = true;
-
-        const loadCustomFields = async () => {
-            try {
-                setLoading(true);
-
-                let customFieldList = [];
-
-                if (
-                    Array.isArray(providedFields) &&
-                    providedFields.length > 0
-                ) {
-                    customFieldList = providedFields;
-                } else {
-                    const response = await apiFetch(
-                        "/api/custom_fields?fieldto=production&disabled=false&limit=100",
-                        {
-                            method: "GET",
-                        },
-                    );
-
-                    const result = await response.json();
-
-                    if (!response.ok || !result?.success) {
-                        throw new Error(
-                            result?.message ||
-                                "Failed to load production custom fields.",
-                        );
-                    }
-
-                    customFieldList = Array.isArray(result.data)
-                        ? result.data
-                        : [];
-                }
-
-                if (!mounted) return;
-
-                setFields(customFieldList);
-
-                /*
-                 * Keep the latest parent values.
-                 * Do not overwrite existing edit-mode values.
-                 */
-
-                const currentValues = parseSavedValues(
-                    valuesRef.current,
-                );
-
-                const normalizedExistingValues = {
-                    ...currentValues,
-                };
-
-                customFieldList.forEach((field) => {
-                    if (
-                        field?.slug &&
-                        Object.prototype.hasOwnProperty.call(
-                            currentValues,
-                            field.slug,
-                        )
-                    ) {
-                        normalizedExistingValues[field.slug] =
-                            normalizeSavedValue(
-                                field,
-                                currentValues[field.slug],
-                            );
-                    }
-                });
-
-                valuesRef.current = normalizedExistingValues;
-
-                onChangeRef.current?.(
-                    normalizedExistingValues,
-                );
-
-                onFieldsLoadedRef.current?.(customFieldList);
-            } catch (error) {
-                console.error(
-                    "PRODUCTION CUSTOM FIELD LOAD ERROR:",
-                    error,
-                );
-
-                if (mounted) {
-                    setFields([]);
-
-                    onFieldsLoadedRef.current?.([]);
-                }
-            } finally {
-                if (mounted) {
-                    setLoading(false);
-                }
-            }
-        };
-
-        loadCustomFields();
-
-        return () => {
-            mounted = false;
-        };
-    }, [providedFields]);
-
-    /*
-    |--------------------------------------------------------------------------
-    | SELECTED FIELD SLUGS
-    |--------------------------------------------------------------------------
-    |
-    | Saved fields automatically remain selected in Edit mode.
-    |
-    */
-
-    const selectedFieldSlugs = useMemo(() => {
-        return Object.keys(normalizedValues).filter((slug) =>
-            fields.some(
-                (field) => field?.slug === slug,
-            ),
-        );
-    }, [normalizedValues, fields]);
-
-    /*
-    |--------------------------------------------------------------------------
-    | SELECTABLE FIELDS
-    |--------------------------------------------------------------------------
-    */
-
-    const selectableFields = useMemo(
-        () =>
-            fields.filter(
-                (field) =>
-                    field?.slug &&
-                    !field.disabled,
-            ),
-        [fields],
-    );
-
-    /*
-    |--------------------------------------------------------------------------
-    | FILTER FIELDS
-    |--------------------------------------------------------------------------
-    */
-
-    const filteredFields = useMemo(() => {
-        const search = searchTerm.trim().toLowerCase();
-
-        if (!search) {
-            return fields;
+          customFieldList = Array.isArray(result.data) ? result.data : [];
         }
 
-        return fields.filter((field) => {
-            const name = String(
-                field.name || field.label || "",
-            ).toLowerCase();
+        const selectionResponse = await apiFetch(
+          `/api/custom_fields/module-selection?moduleKey=${encodeURIComponent(normalizedModuleKey)}`,
+          { method: "GET" },
+        );
 
-            const label = String(
-                field.label || "",
-            ).toLowerCase();
+        const selectionResult = await selectionResponse.json();
 
-            const type = String(
-                field.type || "",
-            ).toLowerCase();
+        if (!selectionResponse.ok || !selectionResult?.success) {
+          throw new Error(
+            selectionResult?.message || "Failed to load selected custom fields.",
+          );
+        }
 
-            const slug = String(
-                field.slug || "",
-            ).toLowerCase();
+        if (!mounted) return;
 
-            return (
-                name.includes(search) ||
-                label.includes(search) ||
-                type.includes(search) ||
-                slug.includes(search)
-            );
-        });
-    }, [fields, searchTerm]);
+        setFields(customFieldList);
+        setGlobalSelectedFields(
+          Array.isArray(selectionResult.data) ? selectionResult.data : [],
+        );
+        setSelectionLoaded(true)
 
-    /*
-    |--------------------------------------------------------------------------
-    | SELECTED FIELDS
-    |--------------------------------------------------------------------------
-    */
+        onFieldsLoaded?.(customFieldList);
+      } catch (error) {
+        console.error("CUSTOM FIELD LOAD ERROR:", error);
 
-    const selectedFields = useMemo(
-        () =>
-            fields.filter(
-                (field) =>
-                    field?.slug &&
-                    selectedFieldSlugs.includes(field.slug),
-            ),
-        [fields, selectedFieldSlugs],
+        if (mounted) {
+          setFields([]);
+          setGlobalSelectedFields([]);
+          onFieldsLoaded?.([]);
+        }
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    };
+
+    loadData();
+
+    return () => {
+      mounted = false;
+    };
+  }, [normalizedModuleKey, providedFields]);
+
+  /*
+   * Preselect:
+   * 1. Globally selected fields for this module.
+   * 2. Fields already saved on this particular record.
+   *
+   * Existing record fields are retained even if they are no longer
+   * globally selected.
+   */
+  const selectedFieldSlugs = useMemo(() => {
+
+    return [...new Set(globalSelectedFields)].filter((slug) =>
+      fields.some((field) => field.slug === slug),
     );
+  }, [globalSelectedFields, fields]);
 
-    /*
-    |--------------------------------------------------------------------------
-    | UPDATE CUSTOM FIELD VALUE
-    |--------------------------------------------------------------------------
-    */
+  const fieldOptions = useMemo(
+    () =>
+      fields
+        .filter((field) => field?.slug)
+        .map((field) => ({
+          label: `${field.name || field.label || field.slug} (${field.type})${isRequiredField(field) ? " *" : ""}`,
+          value: field.slug,
+          disabled: Boolean(field.disabled),
+        })),
+    [fields],
+  );
 
-    const handleValueChange = (slug, newValue) => {
-        const updatedValues = {
-            ...valuesRef.current,
-            [slug]: newValue,
-        };
+  /*
+   * Add default values for globally selected fields.
+   * Never overwrite values already entered or saved.
+   */
+  useEffect(() => {
+    if (loading || !fields.length || !globalSelectedFields.length) return;
 
-        valuesRef.current = updatedValues;
+    const updatedValues = { ...normalizedValues };
+    let changed = false;
 
-        onChangeRef.current?.(updatedValues);
-    };
+    globalSelectedFields.forEach((slug) => {
+      if (Object.prototype.hasOwnProperty.call(updatedValues, slug)) return;
 
-    /*
-    |--------------------------------------------------------------------------
-    | HANDLE FIELD SELECTION
-    |--------------------------------------------------------------------------
-    */
+      const field = fields.find((item) => item.slug === slug);
+      if (!field) return;
 
-    const handleSelectionChange = (selectedSlugs) => {
-        if (disabled) return;
+      updatedValues[slug] = getDefaultValue(field);
+      changed = true;
+    });
 
-        const updatedValues = {
-            ...valuesRef.current,
-        };
+    if (changed) onChange?.(updatedValues);
+  }, [loading, fields, globalSelectedFields, normalizedValues, onChange]);
 
-        /*
-         * Remove only deselected custom fields.
-         * Preserve unrelated parent values.
-         */
+  // Drop saved values for fields that are not selected for this module.
+  useEffect(() => {
+    if (loading || !selectionLoaded) return;
 
-        fields.forEach((field) => {
-            if (
-                field?.slug &&
-                !selectedSlugs.includes(field.slug)
-            ) {
-                delete updatedValues[field.slug];
-            }
-        });
+    const allowed = new Set(selectedFieldSlugs);
+    const keys = Object.keys(normalizedValues);
 
-        /*
-         * Add default values for newly selected fields.
-         */
+    if (keys.every((key) => allowed.has(key))) return;
 
-        selectedSlugs.forEach((slug) => {
-            if (
-                !Object.prototype.hasOwnProperty.call(
-                    updatedValues,
-                    slug,
-                )
-            ) {
-                const field = fields.find(
-                    (item) => item.slug === slug,
-                );
+    onChange?.(
+      Object.fromEntries(
+        keys
+          .filter((key) => allowed.has(key))
+          .map((key) => [key, normalizedValues[key]]),
+      ),
+    );
+  }, [loading, selectionLoaded, selectedFieldSlugs, normalizedValues, onChange]);
 
-                if (field) {
-                    updatedValues[slug] =
-                        getDefaultValue(field);
-                }
-            }
-        });
+  const handleValueChange = (slug, newValue) => {
+    onChange?.({
+      ...normalizedValues,
+      [slug]: newValue,
+    });
+  };
 
-        valuesRef.current = updatedValues;
+  /*
+   * Update global selection for this module.
+   * This does not delete values already saved on individual records.
+   */
+  const handleSelectionChange = async (selectedSlugs) => {
+    if (disabled || savingSelection) return;
 
-        onChangeRef.current?.(updatedValues);
-    };
+    const nextGlobalSelection = [...new Set(selectedSlugs || [])];
 
-    /*
-    |--------------------------------------------------------------------------
-    | SELECT ALL
-    |--------------------------------------------------------------------------
-    */
+    try {
+      setSavingSelection(true);
 
-    const handleSelectAll = () => {
-        handleSelectionChange([
-            ...new Set([
-                ...selectedFieldSlugs,
-                ...selectableFields.map(
-                    (field) => field.slug,
-                ),
-            ]),
-        ]);
-    };
+      const response = await apiFetch(
+        "/api/custom_fields/module-selection",
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            moduleKey: normalizedModuleKey,
+            // moduleField: normalizedModuleField,
+            selectedFields: nextGlobalSelection,
+          }),
+        },
+      );
 
-    /*
-    |--------------------------------------------------------------------------
-    | CLEAR ALL
-    |--------------------------------------------------------------------------
-    */
+      const result = await response.json();
 
-    const handleClearAll = () => {
-        handleSelectionChange(
-            selectedFieldSlugs.filter((slug) =>
-                fields.some(
-                    (field) =>
-                        field.slug === slug &&
-                        field.disabled,
-                ),
-            ),
-        );
-    };
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.message || "Failed to save custom field selection.");
+      }
 
-    /*
-    |--------------------------------------------------------------------------
-    | LOADING
-    |--------------------------------------------------------------------------
-    */
+      setGlobalSelectedFields(
+        Array.isArray(result.data) ? result.data : nextGlobalSelection,
+      );
 
-    if (loading) {
-        return (
-            <Card>
-                <CardContent className="space-y-4 pt-5">
-                    <Skeleton className="h-10 w-full" />
+      // Populate defaults for newly selected fields.
+      const updatedValues = {};
 
-                    <Skeleton className="h-5 w-40" />
+      nextGlobalSelection.forEach((slug) => {
+        const field = fields.find((item) => item.slug === slug);
+        if (!field) return;
 
-                    <div className="grid gap-5 md:grid-cols-2">
-                        <Skeleton className="h-20" />
-                        <Skeleton className="h-20" />
-                    </div>
-                </CardContent>
-            </Card>
-        );
+        updatedValues[slug] = Object.prototype.hasOwnProperty.call(normalizedValues, slug)
+          ? normalizedValues[slug]
+          : getDefaultValue(field);
+      });
+
+      onChange?.(updatedValues);
+    } catch (error) {
+      console.error("CUSTOM FIELD SELECTION SAVE ERROR:", error);
+    } finally {
+      setSavingSelection(false);
     }
+  };
 
-    /*
-    |--------------------------------------------------------------------------
-    | NO CUSTOM FIELDS
-    |--------------------------------------------------------------------------
-    */
-
-    if (!fields.length) {
-        return null;
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | RENDER
-    |--------------------------------------------------------------------------
-    */
-
+  if (loading) {
     return (
-        <Card>
-            <CardContent className="space-y-5 pt-5">
-
-                {/* CUSTOM FIELD SELECTOR */}
-
-                <div className="space-y-2">
-                    <div className="relative">
-
-                        {/* SELECTOR TRIGGER */}
-
-                        <Button
-                            type="button"
-                            variant="outline"
-                            disabled={disabled}
-                            onClick={() =>
-                                setSelectorOpen((previous) => !previous)
-                            }
-                            className="h-10 w-full justify-between font-normal"
-                        >
-                            <span className="truncate text-left">
-                                {selectedFields.length > 0
-                                    ? selectedFields
-                                        .map(
-                                            (field) =>
-                                                field.name ||
-                                                field.label ||
-                                                field.slug,
-                                        )
-                                        .join(", ")
-                                    : "Select Custom Fields"}
-                            </span>
-
-                            <ChevronDown
-                                className={`ml-2 size-4 shrink-0 transition-transform ${
-                                    selectorOpen
-                                        ? "rotate-180"
-                                        : ""
-                                }`}
-                            />
-                        </Button>
-
-                        {/* SELECTOR POPUP */}
-
-                        {selectorOpen && (
-                            <div className="absolute left-0 top-full z-50 mt-2 w-full overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-xl sm:w-[380px]">
-
-                                {/* SEARCH */}
-
-                                <div className="border-b p-2">
-                                    <div className="relative">
-                                        <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-
-                                        <Input
-                                            value={searchTerm}
-                                            onChange={(event) =>
-                                                setSearchTerm(
-                                                    event.target.value,
-                                                )
-                                            }
-                                            placeholder="Search Custom Fields..."
-                                            className="h-9 pl-9"
-                                        />
-                                    </div>
-
-                                    {/* SELECT ALL / CLEAR ALL */}
-
-                                    <div className="flex items-center justify-between px-1 pt-2 text-xs">
-                                        <span className="text-muted-foreground">
-                                            {selectedFieldSlugs.length} selected
-                                        </span>
-
-                                        <div className="flex items-center gap-3">
-                                            <button
-                                                type="button"
-                                                onClick={handleSelectAll}
-                                                disabled={
-                                                    disabled ||
-                                                    selectableFields.length === 0
-                                                }
-                                                className="font-medium text-primary hover:underline disabled:opacity-50"
-                                            >
-                                                Select All
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                onClick={handleClearAll}
-                                                disabled={
-                                                    disabled ||
-                                                    selectedFieldSlugs.length === 0
-                                                }
-                                                className="text-muted-foreground hover:text-foreground disabled:opacity-50"
-                                            >
-                                                Clear All
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* CUSTOM FIELD LIST */}
-
-                                <div className="max-h-60 overflow-y-auto p-1.5">
-                                    {filteredFields.length > 0 ? (
-                                        filteredFields.map((field) => {
-                                            const checked =
-                                                selectedFieldSlugs.includes(
-                                                    field.slug,
-                                                );
-
-                                            return (
-                                                <label
-                                                    key={
-                                                        field.id ||
-                                                        field.slug
-                                                    }
-                                                    className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-2.5 text-sm transition-colors hover:bg-accent ${
-                                                        checked
-                                                            ? "bg-accent/70"
-                                                            : ""
-                                                    } ${
-                                                        field.disabled
-                                                            ? "cursor-not-allowed opacity-50"
-                                                            : ""
-                                                    }`}
-                                                >
-                                                    <Checkbox
-                                                        checked={checked}
-                                                        disabled={
-                                                            disabled ||
-                                                            Boolean(field.disabled)
-                                                        }
-                                                        onCheckedChange={(
-                                                            isChecked,
-                                                        ) => {
-                                                            const updated =
-                                                                isChecked
-                                                                    ? [
-                                                                        ...selectedFieldSlugs,
-                                                                        field.slug,
-                                                                    ]
-                                                                    : selectedFieldSlugs.filter(
-                                                                        (slug) =>
-                                                                            slug !==
-                                                                            field.slug,
-                                                                    );
-
-                                                            handleSelectionChange(
-                                                                [
-                                                                    ...new Set(
-                                                                        updated,
-                                                                    ),
-                                                                ],
-                                                            );
-                                                        }}
-                                                    />
-
-                                                    <span className="min-w-0 flex-1">
-                                                        {field.name ||
-                                                            field.label ||
-                                                            field.slug}
-
-                                                        <span className="ml-1 text-muted-foreground">
-                                                            ({field.type})
-                                                        </span>
-
-                                                        {isRequiredField(
-                                                            field,
-                                                        ) && (
-                                                            <span className="ml-1 text-destructive">
-                                                                *
-                                                            </span>
-                                                        )}
-                                                    </span>
-                                                </label>
-                                            );
-                                        })
-                                    ) : (
-                                        <div className="py-8 text-center text-sm text-muted-foreground">
-                                            No custom fields found.
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* POPUP FOOTER */}
-
-                                <div className="flex items-center justify-between border-t px-3 py-2.5">
-                                    <span className="text-xs text-muted-foreground">
-                                        {fields.length} options
-                                    </span>
-
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="ghost"
-                                        onClick={() => {
-                                            setSelectorOpen(false);
-                                            setSearchTerm("");
-                                        }}
-                                    >
-                                        Done
-                                    </Button>
-                                </div>
-                            </div>
-                        )}
-                    </div>
-
-                    <p className="text-xs text-muted-foreground">
-                        {selectedFieldSlugs.length} custom field(s) selected
-                    </p>
-                </div>
-
-                {/* SELECTED CUSTOM FIELD INPUTS */}
-
-                {selectedFields.length > 0 && (
-                        <div className="row g-3">
-                            {selectedFields.map((field) => {
-                                const savedValue =
-                                    Object.prototype.hasOwnProperty.call(
-                                        normalizedValues,
-                                        field.slug,
-                                    )
-                                        ? normalizeSavedValue(
-                                            field,
-                                            normalizedValues[field.slug],
-                                        )
-                                        : getDefaultValue(field);
-
-                                return (
-                                    <div
-                                        key={field.id || field.slug}
-                                        className={getColumnClass(
-                                            field.bsColumn,
-                                        )}
-                                    >
-                                        <CustomFieldInput
-                                            field={field}
-                                            value={savedValue}
-                                            onChange={(newValue) =>
-                                                handleValueChange(
-                                                    field.slug,
-                                                    newValue,
-                                                )
-                                            }
-                                            disabled={
-                                                disabled ||
-                                                Boolean(field.disabled)
-                                            }
-                                        />
-                                    </div>
-                                );
-                            })}
-                        </div>
-                )}
-            </CardContent>
-        </Card>
+      <div className="flex w-max items-start gap-3">
+        <Skeleton className="h-9 w-[180px]" />
+        <Skeleton className="h-9 w-[180px]" />
+      </div>
     );
+  }
+
+  if (!fields.length) return null;
+
+  const isBulkEntry = layout === "horizontal-6";
+
+  return (
+    <div className="min-w-0">
+      {isBulkEntry ? (
+        <>
+          {allowFieldSelection && (
+            <div className="mb-3 space-y-2">
+              <MultiSelect
+                options={fieldOptions}
+                value={selectedFieldSlugs}
+                onValueChange={handleSelectionChange}
+                placeholder="Select Custom Fields"
+                searchPlaceholder="Search Custom Fields..."
+                disabled={disabled || savingSelection}
+              />
+
+              <p className="text-xs text-muted-foreground">
+                {selectedFieldSlugs.length} custom field(s) selected
+                {savingSelection ? " — Saving..." : ""}
+              </p>
+            </div>
+          )}
+
+          <div className="flex w-max min-w-max items-start gap-3">
+            {fields
+              .filter(
+                (field) =>
+                  field?.slug && selectedFieldSlugs.includes(field.slug),
+              )
+              .map((field) => (
+                <div
+                  key={field.id}
+                  className="w-[180px] shrink-0 space-y-1.5"
+                >
+                  <CustomFieldInput
+                    field={field}
+                    value={
+                      Object.prototype.hasOwnProperty.call(
+                        normalizedValues,
+                        field.slug,
+                      )
+                        ? normalizeSavedValue(
+                          field,
+                          normalizedValues[field.slug],
+                        )
+                        : getDefaultValue(field)
+                    }
+                    onChange={(newValue) =>
+                      handleValueChange(field.slug, newValue)
+                    }
+                    disabled={disabled || field.disabled}
+                  />
+                </div>
+              ))}
+          </div>
+        </>
+      ) : (
+        <Card>
+          <CardContent className="space-y-5 pt-5">
+            {allowFieldSelection && (
+              <div className="space-y-2">
+                <MultiSelect
+                  options={fieldOptions}
+                  value={selectedFieldSlugs}
+                  onValueChange={handleSelectionChange}
+                  placeholder="Select Custom Fields"
+                  searchPlaceholder="Search Custom Fields..."
+                  disabled={disabled || savingSelection}
+                />
+
+                <p className="text-xs text-muted-foreground">
+                  {selectedFieldSlugs.length} custom field(s) selected
+                  {savingSelection ? " — Saving..." : ""}
+                </p>
+              </div>
+            )}
+
+            <div className="row g-3 space-y-6">
+              {fields
+                .filter(
+                  (field) =>
+                    field?.slug && selectedFieldSlugs.includes(field.slug),
+                )
+                .map((field) => (
+                  <div
+                    key={field.id}
+                    className={getColumnClass(field.bsColumn)}
+                  >
+                    <CustomFieldInput
+                      field={field}
+                      value={
+                        Object.prototype.hasOwnProperty.call(
+                          normalizedValues,
+                          field.slug,
+                        )
+                          ? normalizeSavedValue(
+                            field,
+                            normalizedValues[field.slug],
+                          )
+                          : getDefaultValue(field)
+                      }
+                      onChange={(newValue) =>
+                        handleValueChange(field.slug, newValue)
+                      }
+                      disabled={disabled || field.disabled}
+                    />
+                  </div>
+                ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
 }

@@ -11,8 +11,9 @@ import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
-  TooltipTrigger } from
-'@/components/ui/tooltip';
+  TooltipTrigger
+} from
+  '@/components/ui/tooltip';
 
 
 
@@ -21,6 +22,7 @@ import {
 
 
 const UserHero = ({ user, isLoading }) => {
+  console.log("User Hero Data:", user);
   const Loading = () => {
     return (
       <div className="flex items-center gap-5 mb-5">
@@ -34,13 +36,29 @@ const UserHero = ({ user, isLoading }) => {
 
   };
 
+
   const Content = () => {
     const { copyToClipboard } = useCopyToClipboard();
     const [showCopied, setShowCopied] = useState(false);
 
+    const avatarUrl =
+      user.avatar ||
+      user.UserDetails?.profilePhoto ||
+      user.userDetails?.profilePhoto ||
+      null;
+
+    const fullName =
+      `${user.firstName || ""} ${user.lastName || ""}`.trim() ||
+      user.name ||
+      user.email ||
+      "User";
+
+    const initials = getInitials(fullName);
+
     const handleUserIdCopy = () => {
       copyToClipboard(user.id);
       setShowCopied(true);
+
       setTimeout(() => {
         setShowCopied(false);
       }, 2000);
@@ -48,18 +66,33 @@ const UserHero = ({ user, isLoading }) => {
 
     return (
       <div className="flex items-center gap-5 mb-5">
-        <Avatar className="h-14 w-14">
-          {user.avatar ?
-          <AvatarImage src={user.avatar} alt={user.name || ''} /> :
+        <Avatar className="h-14 w-14 shrink-0">
+          {avatarUrl && (
+            <AvatarImage
+              src={
+                avatarUrl.startsWith("/")
+                  ? avatarUrl
+                  : `/${avatarUrl}`
+              }
+              alt={fullName}
+              className="object-cover"
+            />
+          )}
 
           <AvatarFallback className="text-xl">
-              {getInitials(user.name || user.email)}
-            </AvatarFallback>
-          }
+            {initials}
+          </AvatarFallback>
         </Avatar>
-        <div className="space-y-px">
-          <div className="font-medium text-base">{user.name}</div>
-          <div className="text-muted-foreground text-sm">{user.email}</div>
+
+        <div className="space-y-px min-w-0">
+          <div className="font-medium text-base truncate">
+            {fullName}
+          </div>
+
+          <div className="text-muted-foreground text-sm truncate">
+            {user.email}
+          </div>
+
           <div>
             <TooltipProvider>
               <Tooltip delayDuration={50}>
@@ -67,12 +100,15 @@ const UserHero = ({ user, isLoading }) => {
                   <Badge
                     variant="secondary"
                     className="gap-1.5 px-2 py-0.5"
-                    onClick={handleUserIdCopy}>
-
+                    onClick={handleUserIdCopy}
+                  >
                     <span>User ID: {user.id}</span>
-                    {showCopied && <Check className="text-success size-3" />}
+                    {showCopied && (
+                      <Check className="text-success size-3" />
+                    )}
                   </Badge>
                 </TooltipTrigger>
+
                 <TooltipContent className="text-xs">
                   Click to copy
                 </TooltipContent>
@@ -80,8 +116,8 @@ const UserHero = ({ user, isLoading }) => {
             </TooltipProvider>
           </div>
         </div>
-      </div>);
-
+      </div>
+    );
   };
 
   return isLoading || !user ? <Loading /> : <Content />;

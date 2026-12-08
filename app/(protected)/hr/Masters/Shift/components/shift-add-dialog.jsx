@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -45,6 +45,10 @@ import { parseTime } from "@internationalized/date";
 import { Clock3 } from "lucide-react";
 import { ShiftAddSchema } from "../forms/shift-add-schema";
 import { DateInput, TimeField } from '@/components/ui/datefield';
+import DepartmentCustomFields, {
+  validateRequiredCustomFields,
+} from "../../../custom-fields/import-custom-fields";
+
 const DEFAULT_FORM = {
   name: "",
   inTime: "",
@@ -66,7 +70,10 @@ export default function ShiftAddDialog({
   item = null,
 }) {
   const queryClient = useQueryClient();
-
+  // Custom fields.
+  const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
+  const [customFields, setCustomFields] = useState({});
+  const [customFieldsReady, setCustomFieldsReady] = useState(false);
   const form = useForm({
     resolver: zodResolver(ShiftAddSchema),
     defaultValues: DEFAULT_FORM,
@@ -97,6 +104,17 @@ export default function ShiftAddDialog({
 
   const mutation = useMutation({
     mutationFn: async (values) => {
+      const missingCustomFields = validateRequiredCustomFields(
+        customFieldDefinitions,
+        customFields,
+      );
+
+      if (missingCustomFields.length > 0) {
+        showErrorToast(
+          `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
+        );
+        return;
+      }
       const shiftData = {
         name: values.name.trim(),
         inTime: values.inTime,
@@ -109,6 +127,7 @@ export default function ShiftAddDialog({
         crossesMidnight: values.crossesMidnight === "true",
         description: (values.description ?? "").trim(),
         status: values.status === "true",
+        customFields: customFields ?? {},
       };
 
       const response = await apiFetch("/api/hr/Shift", {
@@ -197,7 +216,7 @@ export default function ShiftAddDialog({
       }}
     >
       <DialogContent>
-        <form className="flex flex-col h-full max-h-[90vh] overflow-hidden" onSubmit={form.handleSubmit(handleSave)}>
+        <form className="flex flex-col h-full max-h-[90vh] " onSubmit={form.handleSubmit(handleSave)}>
           <DialogHeader>
             <DialogTitle>
               {item ? "Edit Shift" : "Add Shift"}
@@ -209,9 +228,9 @@ export default function ShiftAddDialog({
                 : "Create a shift with its attendance settings."}
             </DialogDescription>
           </DialogHeader>
-          <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
-            <Form {...form}>
-              <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
+          <Form {...form}>
+            <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
+              <DialogBody className="space-y-6 min-h-0 flex-1 py-0 mb-5 pe-3">
                 {/* SHIFT NAME */}
                 <FormField
                   control={form.control}
@@ -489,28 +508,49 @@ export default function ShiftAddDialog({
                     </FormItem>
                   )}
                 />
+                {/* CUSTOM FIELDS */}
+                <div className="space-y-4 border-t pt-5">
+                  <div>
+                    <h3 className="text-base font-semibold">Custom Fields</h3>
+
+                    <p className="text-sm text-muted-foreground">
+                      Additional shift information.
+                    </p>
+                  </div>
+
+                  <DepartmentCustomFields
+                    moduleKey="shift"
+                    moduleField="human_resource"
+                    values={customFields}
+                    onChange={setCustomFields}
+                    onFieldsLoaded={(loadedFields) => {
+                      setCustomFieldDefinitions(loadedFields);
+                      setCustomFieldsReady(true);
+                    }}
+                  />
+                </div>
               </DialogBody>
 
-              <DialogFooter className="gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleClose}
-                  disabled={isProcessing}
-                >
-                  Cancel
-                </Button>
 
-                <Button type="submit" disabled={isProcessing}>
-                  {isProcessing && (
-                    <LoaderCircleIcon className="animate-spin" />
-                  )}
-                  {item ? "Update Shift" : "Add Shift"}
-                </Button>
-              </DialogFooter>
+            </ScrollArea>
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleClose}
+                disabled={isProcessing}
+              >
+                Cancel
+              </Button>
 
-            </Form>
-          </ScrollArea>
+              <Button type="submit" disabled={isProcessing}>
+                {isProcessing && (
+                  <LoaderCircleIcon className="animate-spin" />
+                )}
+                {item ? "Update Shift" : "Add Shift"}
+              </Button>
+            </DialogFooter>
+          </Form>
         </form>
       </DialogContent>
     </Dialog>

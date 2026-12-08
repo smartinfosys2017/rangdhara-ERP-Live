@@ -375,7 +375,11 @@ const MachineMasterList = () => {
 
     const [createdByFilter, setCreatedByFilter] = useState("");
     const [updatedByFilter, setUpdatedByFilter] = useState("");
+    const [departmentFilter, setDepartmentFilter] = useState([]);
+    const [staffFilter, setStaffFilter] = useState([]);
 
+    const [departments, setDepartments] = useState([]);
+    const [filterStaffList, setFilterStaffList] = useState([]);
     // ==================================================
     // SELECTION AND BULK ACTIONS
     // ==================================================
@@ -450,6 +454,38 @@ const MachineMasterList = () => {
             queryKey: [QUERY_KEY],
         });
     }, [queryClient]);
+
+    useEffect(() => {
+        const loadFilterOptions = async () => {
+            try {
+                const [departmentRes, staffRes] = await Promise.all([
+                    apiFetch("/api/hr/departments"),
+                    apiFetch("/api/staff?limit=10000"),
+                ]);
+
+                const [departmentResult, staffResult] = await Promise.all([
+                    departmentRes.json(),
+                    staffRes.json(),
+                ]);
+
+                setDepartments(
+                    Array.isArray(departmentResult.data)
+                        ? departmentResult.data
+                        : []
+                );
+
+                setFilterStaffList(
+                    Array.isArray(staffResult.data)
+                        ? staffResult.data
+                        : []
+                );
+            } catch (error) {
+                console.error("FILTER OPTIONS ERROR:", error);
+            }
+        };
+
+        loadFilterOptions();
+    }, []);
 
     // ==================================================
     // INVENTORY SYNC
@@ -581,6 +617,8 @@ const MachineMasterList = () => {
 
             query: searchQuery || "",
             status: statusFilter || "all",
+            departmentIds: departmentFilter.join(","),
+            staffIds: staffFilter.join(","),
 
             createdFrom: createdFrom || "",
             createdTo: createdTo || "",
@@ -620,6 +658,8 @@ const MachineMasterList = () => {
         createdByFilter,
         updatedByFilter,
         sorting,
+        departmentFilter,
+        staffFilter,
     ]);
 
     const {
@@ -640,6 +680,8 @@ const MachineMasterList = () => {
             updatedTo,
             createdByFilter,
             updatedByFilter,
+            departmentFilter,
+            staffFilter,
         ],
         queryFn: fetchMachineMasters,
         staleTime: 0,
@@ -831,6 +873,8 @@ const MachineMasterList = () => {
             "Machine Number": item.machineNumber || "",
             "Machine Name": item.machineName || "",
             "Machine Code": item.machineCode || "",
+            Department: (item.departmentNames || []).join(", "),
+            Staff: (item.staffNames || []).join(", "),
             Comment: item.comment || "",
             Specifications: getItemDetailsSummary(item),
             Operational: item.status ? "Yes" : "No",
@@ -1938,7 +1982,24 @@ const MachineMasterList = () => {
 
                 size: 140,
             },
+            {
+                accessorKey: "departmentNames",
+                header: "Department",
+                cell: ({ row }) => {
+                    const names = row.original.departmentNames || [];
 
+                    return names.length ? names.join(", ") : "-";
+                },
+            },
+            {
+                accessorKey: "staffNames",
+                header: "Staff",
+                cell: ({ row }) => {
+                    const names = row.original.staffNames || [];
+
+                    return names.length ? names.join(", ") : "-";
+                },
+            },
             {
                 accessorKey: "comment",
                 id: "comment",
@@ -2328,49 +2389,6 @@ const MachineMasterList = () => {
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
-                {selectedIds.length > 0 && (
-                    <>
-                        {(canManage || canEdit) && (
-                            <>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={bulkLoading}
-                                    onClick={() =>
-                                        setActiveDialogOpen(true)
-                                    }
-                                >
-                                    <CheckCircle className="mr-2 size-4" />
-                                    {selectedIds.length} Mark Yes
-                                </Button>
-
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={bulkLoading}
-                                    onClick={() =>
-                                        setInactiveDialogOpen(true)
-                                    }
-                                >
-                                    <XCircle className="mr-2 size-4" />
-                                    {selectedIds.length} Mark No
-                                </Button>
-                            </>
-                        )}
-
-                        {canDelete && (
-                            <Button
-                                type="button"
-                                variant="destructive"
-                                disabled={bulkLoading}
-                                onClick={handleBulkDelete}
-                            >
-                                <Trash2 className="mr-2 size-4" />
-                                {selectedIds.length} Delete Selected
-                            </Button>
-                        )}
-                    </>
-                )}
 
                 {/* Database connection status */}
                 <div
@@ -2422,7 +2440,14 @@ const MachineMasterList = () => {
                         Add Machinery
                     </Button>
                 )}
-
+                <DataGridColumnVisibility
+                    table={table}
+                    trigger={
+                        <Button variant="outline">
+                            <Settings2 />
+                            Columns
+                        </Button>
+                    } />
                 <StoreClientFiltersSheet
                     trigger={
                         <Button
@@ -2450,15 +2475,61 @@ const MachineMasterList = () => {
                     searchInput={searchInput}
                     setSearchInput={setSearchInput}
                     handleSearch={handleSearch}
+                    departmentFilter={departmentFilter}
+                    setDepartmentFilter={setDepartmentFilter}
+                    staffFilter={staffFilter}
+                    setStaffFilter={setStaffFilter}
+                    departments={departments}
+                    staffList={filterStaffList}
                 />
-                <DataGridColumnVisibility
-                    table={table}
-                    trigger={
-                        <Button variant="outline">
-                            <Settings2 />
-                            Columns
-                        </Button>
-                    } />
+
+            </div>
+            <div className="w-full gap-2">
+                {selectedIds.length > 0 && (
+                    <>
+                    <div className="flex flex-wrap gap-2">
+                        {(canManage || canEdit) && (
+                            <>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={bulkLoading}
+                                    onClick={() =>
+                                        setActiveDialogOpen(true)
+                                    }
+                                >
+                                    <CheckCircle className="mr-2 size-4" />
+                                    {selectedIds.length} Mark Yes
+                                </Button>
+
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={bulkLoading}
+                                    onClick={() =>
+                                        setInactiveDialogOpen(true)
+                                    }
+                                >
+                                    <XCircle className="mr-2 size-4" />
+                                    {selectedIds.length} Mark No
+                                </Button>
+                            </>
+                        )}
+
+                        {canDelete && (
+                            <Button
+                                type="button"
+                                variant="destructive"
+                                disabled={bulkLoading}
+                                onClick={handleBulkDelete}
+                            >
+                                <Trash2 className="mr-2 size-4" />
+                                {selectedIds.length} Delete Selected
+                            </Button>
+                        )}
+                    </div>
+                    </>
+                )}
             </div>
         </CardHeader>
     );
@@ -2509,9 +2580,10 @@ const MachineMasterList = () => {
                     {renderToolbar()}
 
                     <CardTable>
-                        <ScrollArea>
+                        <ScrollArea className="w-full whitespace-nowrap rounded-md">
                             <DataGridTable />
-                            <ScrollBar orientation="horizontal" />
+                            <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+                            <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
                         </ScrollArea>
                     </CardTable>
 
@@ -2529,7 +2601,7 @@ const MachineMasterList = () => {
                 open={addDialogOpen}
                 closeDialog={() => setAddDialogOpen(false)}
                 onSuccess={async (newMachineMaster) => {
-                    setAddDialogOpen(false);
+                    //setAddDialogOpen(false);
 
                     await createMachineMasterNotification({
                         action: "created",

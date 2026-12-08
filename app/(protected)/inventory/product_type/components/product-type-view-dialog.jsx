@@ -150,7 +150,7 @@ export default function ProductTypeViewDialog({
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex items-center gap-2 font-semibold">
                   <CheckCircle className="h-4 w-4" />
-                  Default Item Condition
+                  Default
                 </div>
 
                 <p className="text-sm">{ProductType.isDefault ? "Yes" : "No"}</p>

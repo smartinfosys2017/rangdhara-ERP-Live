@@ -112,7 +112,7 @@ export async function GET() {
         setting.value || '';
 
     });
-
+    
 
     /*
     |--------------------------------------------------------------------------
@@ -431,7 +431,7 @@ export async function GET() {
 
         error:
           process.env.NODE_ENV ===
-          'development'
+            'development'
             ? error.message
             : undefined,
       },
@@ -476,7 +476,77 @@ export async function POST(request) {
     const vatNumber = formData.get('vatNumber') || '';
     const companyInformationFormat =
       formData.get('companyInformationFormat') || '';
+    const contactPersonsRaw =
+      formData.get('contactPersons') || '[]';
 
+    let contactPersons = [];
+
+    try {
+      contactPersons = JSON.parse(String(contactPersonsRaw));
+
+      if (!Array.isArray(contactPersons)) {
+        throw new Error('Invalid contact persons format');
+      }
+    } catch {
+      return NextResponse.json(
+        {
+          success: false,
+          message: 'Invalid Contact Persons data.',
+        },
+        { status: 400 }
+      );
+    }
+
+    // At least one Contact Person with a name is required
+    const validContactPersons = contactPersons.filter(
+      (person) => person?.name?.trim()
+    );
+
+    if (validContactPersons.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: 'At least one Contact Person is required.',
+        },
+        { status: 400 }
+      );
+    }
+
+    // Save only valid contact persons
+    contactPersons = validContactPersons;
+
+    const emailAddresses =
+      formData.get('emailAddresses') || '[]';
+
+    const ccEmails =
+      formData.get('ccEmails') || '[]';
+
+    const country =
+      formData.get('country') || '';
+
+    const timeZone =
+      formData.get('timeZone') || '';
+
+    const mobileNumbers =
+      formData.get('mobileNumbers') || '[]';
+
+    const whatsappNumbers =
+      formData.get('whatsappNumbers') || '[]';
+
+    const whatsappSameAsMobile =
+      formData.get('whatsappSameAsMobile') || 'false';
+
+    const gstNumber =
+      formData.get('gstNumber') || '';
+
+    const backendWebsiteUrl =
+      formData.get('backendWebsiteUrl') || '';
+
+    const frontendWebsiteUrl =
+      formData.get('frontendWebsiteUrl') || '';
+
+    const websiteUrl =
+      formData.get('websiteUrl') || '';
     let customFields = {};
 
     const customFieldsRaw = formData.get('customFields');
@@ -669,15 +739,28 @@ export async function POST(request) {
     await prisma.$transaction(async (tx) => {
       const settings = {
         company_name: companyName,
-        address: address,
-        city: city,
-        state: state,
+        address,
+        city,
+        state,
         country_code: countryCode,
         zip_code: zipCode,
-        phone: phone,
+        phone,
         vat_number: vatNumber,
-        company_information_format:
-          companyInformationFormat,
+        company_information_format: companyInformationFormat,
+
+        // Additional company information
+        contact_persons: JSON.stringify(contactPersons),
+        email_addresses: emailAddresses,
+        cc_emails: ccEmails,
+        country,
+        time_zone: timeZone,
+        mobile_numbers: mobileNumbers,
+        whatsapp_numbers: whatsappNumbers,
+        whatsapp_same_as_mobile: whatsappSameAsMobile,
+        gst_number: gstNumber,
+        backend_website_url: backendWebsiteUrl,
+        frontend_website_url: frontendWebsiteUrl,
+        website_url: websiteUrl,
       };
 
       for (const [key, settingValue] of Object.entries(
@@ -761,7 +844,7 @@ export async function POST(request) {
               } catch {
                 if (
                   typeof existingRecord.value ===
-                    'string' &&
+                  'string' &&
                   existingRecord.value.trim()
                 ) {
                   existingFiles = [
@@ -865,9 +948,9 @@ export async function POST(request) {
           } else {
             value =
               rawValue === true ||
-              rawValue === 'true' ||
-              rawValue === 1 ||
-              rawValue === '1'
+                rawValue === 'true' ||
+                rawValue === 1 ||
+                rawValue === '1'
                 ? 'true'
                 : 'false';
           }
@@ -937,7 +1020,7 @@ export async function POST(request) {
           'Failed to save company information',
         error:
           process.env.NODE_ENV ===
-          'development'
+            'development'
             ? error?.message
             : undefined,
       },

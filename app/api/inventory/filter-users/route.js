@@ -13,7 +13,7 @@ export async function GET() {
       where: {
         isTrashed: false,
         UserRole: {
-          slug: "admin",
+          slug: "superadmin",
           isTrashed: false,
         },
       },

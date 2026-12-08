@@ -145,13 +145,15 @@ async function getAccessAndUser() {
   return { user };
 }
 
-// GET /api/hr/Shift
+
 // GET /api/hr/Shift
 export async function GET(request) {
   try {
     const access = await getAccessAndUser();
 
-    if (access.error) return access.error;
+    if (access.error) {
+      return access.error;
+    }
 
     const { searchParams } = new URL(request.url);
 
@@ -165,131 +167,79 @@ export async function GET(request) {
       Math.max(1, Number(searchParams.get("limit")) || 10)
     );
 
-    const query = (searchParams.get("query") || "").trim();
-    const status = (searchParams.get("status") || "all")
-      .trim()
-      .toLowerCase();
+    const query = searchParams.get("query")?.trim() || "";
 
-    const createdFrom = searchParams.get("createdFrom");
-    const createdTo = searchParams.get("createdTo");
-    const updatedFrom = searchParams.get("updatedFrom");
-    const updatedTo = searchParams.get("updatedTo");
+    const status = searchParams.get("status") || "";
+
+    const createdBy = searchParams.get("createdBy") || "";
+    const updatedBy = searchParams.get("updatedBy") || "";
+
+    const createdFrom = searchParams.get("createdFrom") || "";
+    const createdTo = searchParams.get("createdTo") || "";
+
+    const updatedFrom = searchParams.get("updatedFrom") || "";
+    const updatedTo = searchParams.get("updatedTo") || "";
 
     const sort = searchParams.get("sort") || "createdAt";
     const dir = searchParams.get("dir") === "asc" ? "asc" : "desc";
 
-    const allowedSort = [
-      "name",
-      "inTime",
-      "outTime",
-      "graceTime",
-      "earlyInMinutes",
-      "lateOutMinutes",
-      "halfDayMinutes",
-      "fullDayMinutes",
-      "crossesMidnight",
-      "status",
-      "createdAt",
-      "updatedAt",
-    ];
+    const skip = (page - 1) * limit;
 
-    if (!["all", "active", "inactive"].includes(status)) {
-      return errorResponse(
-        "Status must be all, active, or inactive.",
-        400
-      );
-    }
+    const getDateFilter = (from, to) => {
+      const filter = {};
 
-    const orderBy = allowedSort.includes(sort) ? sort : "createdAt";
+      if (from) {
+        const date = new Date(`${from}T00:00:00.000Z`);
 
-    // Parse date filters. Date-only end values include the full day.
-    function parseFilterDate(value, fieldName, isEnd = false) {
-      if (!value || !value.trim()) return null;
-
-      const input = value.trim();
-
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(input)
-        ? new Date(`${input}T00:00:00.000Z`)
-        : new Date(input);
-
-      if (Number.isNaN(date.getTime())) {
-        throw new Error(`Invalid date for ${fieldName}.`);
+        if (!Number.isNaN(date.getTime())) {
+          filter.gte = date;
+        }
       }
 
-      if (
-        /^\d{4}-\d{2}-\d{2}$/.test(input) &&
-        date.toISOString().slice(0, 10) !== input
-      ) {
-        throw new Error(`Invalid date for ${fieldName}.`);
+      if (to) {
+        const date = new Date(`${to}T00:00:00.000Z`);
+
+        if (!Number.isNaN(date.getTime())) {
+          date.setUTCDate(date.getUTCDate() + 1);
+          filter.lt = date;
+        }
       }
 
-      if (isEnd && /^\d{4}-\d{2}-\d{2}$/.test(input)) {
-        date.setUTCDate(date.getUTCDate() + 1);
-      }
+      return Object.keys(filter).length ? filter : undefined;
+    };
 
-      return date;
-    }
-
-    let createdFromDate;
-    let createdToDate;
-    let updatedFromDate;
-    let updatedToDate;
-
-    try {
-      createdFromDate = parseFilterDate(
-        createdFrom,
-        "createdFrom"
-      );
-
-      createdToDate = parseFilterDate(
-        createdTo,
-        "createdTo",
-        true
-      );
-
-      updatedFromDate = parseFilterDate(
-        updatedFrom,
-        "updatedFrom"
-      );
-
-      updatedToDate = parseFilterDate(
-        updatedTo,
-        "updatedTo",
-        true
-      );
-    } catch (error) {
-      return errorResponse(error.message, 400);
-    }
-
-    if (
-      createdFromDate &&
-      createdToDate &&
-      createdFromDate >= createdToDate
-    ) {
-      return errorResponse(
-        "Creation date range is invalid.",
-        400
-      );
-    }
-
-    if (
-      updatedFromDate &&
-      updatedToDate &&
-      updatedFromDate >= updatedToDate
-    ) {
-      return errorResponse(
-        "Update date range is invalid.",
-        400
-      );
-    }
-
-    // Build Prisma filters
     const where = {
       deletedAt: null,
     };
 
+    if (status === "active") {
+      where.status = true;
+    } else if (status === "inactive") {
+      where.status = false;
+    }
+
+    if (createdBy) {
+      where.createby = createdBy;
+    }
+
+    if (updatedBy) {
+      where.updateby = updatedBy;
+    }
+
+    const createdAtFilter = getDateFilter(createdFrom, createdTo);
+
+    if (createdAtFilter) {
+      where.createdAt = createdAtFilter;
+    }
+
+    const updatedAtFilter = getDateFilter(updatedFrom, updatedTo);
+
+    if (updatedAtFilter) {
+      where.updatedAt = updatedAtFilter;
+    }
+
     if (query) {
-      where.OR = [
+      const searchConditions = [
         {
           name: {
             contains: query,
@@ -303,44 +253,60 @@ export async function GET(request) {
           },
         },
       ];
+
+      const customFieldsColumn = await prisma.$queryRaw`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'Shift'
+          AND column_name = 'customFields'
+        LIMIT 1
+      `;
+
+      if (customFieldsColumn.length > 0) {
+        const matchingRows = await prisma.$queryRaw`
+          SELECT s."id"
+          FROM "Shift" AS s
+          WHERE s."deletedAt" IS NULL
+            AND s."customFields" IS NOT NULL
+            AND CAST(s."customFields" AS TEXT) ILIKE ${`%${query}%`}
+        `;
+
+        const matchingIds = matchingRows.map((row) => row.id);
+
+        if (matchingIds.length > 0) {
+          searchConditions.push({
+            id: {
+              in: matchingIds,
+            },
+          });
+        }
+      }
+
+      where.OR = searchConditions;
     }
 
-    // IMPORTANT: false is a valid status value.
-    if (status === "active") {
-      where.status = true;
-    } else if (status === "inactive") {
-      where.status = false;
-    }
+    const allowedSortFields = [
+      "name",
+      "inTime",
+      "outTime",
+      "graceTime",
+      "status",
+      "createdAt",
+      "updatedAt",
+    ];
 
-    if (createdFromDate || createdToDate) {
-      where.createdAt = {
-        ...(createdFromDate
-          ? { gte: createdFromDate }
-          : {}),
-        ...(createdToDate
-          ? { lt: createdToDate }
-          : {}),
-      };
-    }
-
-    if (updatedFromDate || updatedToDate) {
-      where.updatedAt = {
-        ...(updatedFromDate
-          ? { gte: updatedFromDate }
-          : {}),
-        ...(updatedToDate
-          ? { lt: updatedToDate }
-          : {}),
-      };
-    }
+    const sortField = allowedSortFields.includes(sort)
+      ? sort
+      : "createdAt";
 
     const [data, total] = await Promise.all([
       prisma.shift.findMany({
         where,
-        skip: (page - 1) * limit,
+        skip,
         take: limit,
         orderBy: {
-          [orderBy]: dir,
+          [sortField]: dir,
         },
       }),
 
@@ -349,30 +315,70 @@ export async function GET(request) {
       }),
     ]);
 
+    const userIds = [
+      ...new Set(
+        data
+          .flatMap((shift) => [
+            shift.createby,
+            shift.updateby,
+          ])
+          .filter(Boolean)
+      ),
+    ];
+
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: {
+            id: {
+              in: userIds,
+            },
+          },
+          select: {
+            id: true,
+            name: true,
+          },
+        })
+      : [];
+
+    const userMap = new Map(
+      users.map((user) => [user.id, user.name])
+    );
+
+    const formattedData = data.map((shift) => ({
+      ...shift,
+      createdByName: userMap.get(shift.createby) || "",
+      updatedByName: userMap.get(shift.updateby) || "",
+    }));
+
     return NextResponse.json({
       success: true,
-      data,
+      data: formattedData,
       pagination: {
         page,
         limit,
         total,
         totalPages: Math.ceil(total / limit),
+        hasNextPage: page * limit < total,
+        hasPreviousPage: page > 1,
       },
-      filters: {
-        query,
-        status,
-        createdFrom: createdFrom || "",
-        createdTo: createdTo || "",
-        updatedFrom: updatedFrom || "",
-        updatedTo: updatedTo || "",
+      sorting: {
+        sort: sortField,
+        dir,
       },
     });
   } catch (error) {
-    console.error("GET /api/hr/Shift:", error);
+    console.error("GET /api/hr/Shift ERROR:", error);
 
-    return errorResponse(
-      "Failed to fetch shifts.",
-      500
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Failed to fetch shifts.",
+        error:
+          error instanceof Error
+            ? error.message
+            : String(error),
+      },
+      { status: 500 }
     );
   }
 }
@@ -391,13 +397,40 @@ export async function POST(request) {
       return errorResponse(result.error);
     }
 
+    const userId = String(access.user.id);
+    const now = new Date();
+    // Validate customFields.
+    let submittedCustomFields = {};
+
+    if (body.customFields !== undefined) {
+      if (
+        body.customFields === null ||
+        typeof body.customFields !== "object" ||
+        Array.isArray(body.customFields)
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "customFields must be a valid object.",
+          },
+          { status: 400 },
+        );
+      }
+
+      submittedCustomFields = body.customFields;
+    }
     const data = await prisma.shift.create({
-      data: result.data,
+      data: {
+        ...result.data,
+        customFields: submittedCustomFields,
+        createby: userId,
+        lastSyncAt: now,
+      },
     });
 
     await systemLog({
       event: "create",
-      userId: String(access.user.id),
+      userId,
       entityId: String(data.id),
       entityType: ENTITY_TYPE,
       description: `Shift created: ${data.name}`,
@@ -441,16 +474,40 @@ export async function PUT(request) {
 
     if (!existing) {
       return errorResponse("Shift not found.", 404);
+    } 
+    // Validate customFields.
+    if (
+      body.customFields !== undefined &&
+      (body.customFields === null ||
+        typeof body.customFields !== "object" ||
+        Array.isArray(body.customFields))
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "customFields must be a valid object.",
+        },
+        { status: 400 },
+      );
     }
+    
+    const userId = String(access.user.id);
 
     const data = await prisma.shift.update({
-      where: { id: body.id },
-      data: result.data,
+      where: {
+        id: body.id,
+      },
+      data: {
+        ...result.data,
+        customFields: body.customFields,
+        updateby: userId,
+        lastSyncAt: new Date(),
+      },
     });
 
     await systemLog({
       event: "update",
-      userId: String(access.user.id),
+      userId,
       entityId: String(data.id),
       entityType: ENTITY_TYPE,
       description: `Shift updated: ${data.name}`,
@@ -467,6 +524,7 @@ export async function PUT(request) {
     return errorResponse("Failed to update shift.", 500);
   }
 }
+
 
 // DELETE /api/hr/Shift
 export async function DELETE(request) {

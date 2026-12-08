@@ -21,6 +21,7 @@ import {
     X,
     FileSpreadsheet,
     XCircle,
+    ShieldAlert,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -36,6 +37,7 @@ import { DataGridColumnHeader } from "@/components/ui/data-grid-column-header";
 import { DataGridPagination } from "@/components/ui/data-grid-pagination";
 import { DataGridTable } from "@/components/ui/data-grid-table";
 import { DataGridColumnVisibility } from '@/components/ui/data-grid-column-visibility';
+import { Badge } from "@/components/ui/badge";
 import {
     Dialog,
     DialogContent,
@@ -427,6 +429,18 @@ const ItemGroupList = () => {
         [itemGroups],
     );
 
+    const deletableSelectedIds = useMemo(() => {
+        const selectedSet = new Set(selectedIds.map(String));
+
+        return itemGroups
+            .filter(
+                (item) =>
+                    selectedSet.has(String(item.id)) &&
+                    !item.isProduction
+            )
+            .map((item) => String(item.id));
+    }, [itemGroups, selectedIds]);
+
     const allCurrentPageSelected =
         currentPageIds.length > 0 &&
         currentPageIds.every((id) => selectedIds.includes(id));
@@ -477,7 +491,7 @@ const ItemGroupList = () => {
         const rows = items.map((item) => ({
             ID: item.id,
             "Group Name": item.groupName || "",
-            "Parent Category": item.parentName || "-",
+            "Parent Category": item.parentName || "Root (No Parent)",
             Description: item.description || "",
             Status: item.status ? "Active" : "Inactive",
             Default: item.isDefault ? "Yes" : "No",
@@ -600,7 +614,7 @@ const ItemGroupList = () => {
                         <tr>
                         <td>${escapeHtml(item.id)}</td>
                         <td>${escapeHtml(item.groupName)}</td>
-                        <td>${escapeHtml(item.parentName || "-")}</td>
+                        <td>${escapeHtml(item.parentName || "Root (No Parent)")}</td>
                         <td>${escapeHtml(item.description || "-")}</td>
                         <td>${item.status ? "Active" : "Inactive"}</td>
                         <td>${item.isDefault ? "Yes" : "No"}</td>
@@ -1160,13 +1174,29 @@ const ItemGroupList = () => {
             return;
         }
 
+        if (deletableSelectedIds.length === 0) {
+            toast.error("Production item groups cannot be deleted.");
+            return;
+        }
+
+        if (deletableSelectedIds.length < selectedIds.length) {
+            toast.error(
+                "Production item groups will be excluded from bulk deletion."
+            );
+        }
+
         setBulkDeleteDialogOpen(true);
-    }, [selectedIds, canDelete]);
+    }, [selectedIds, canDelete, deletableSelectedIds]);
 
     const handleConfirmBulkDelete = useCallback(async () => {
         if (!selectedIds.length || bulkLoading) return;
 
-        const idsToDelete = [...selectedIds];
+        const idsToDelete = [...deletableSelectedIds];
+
+        if (!idsToDelete.length) {
+            toast.error("No deletable item groups selected.");
+            return;
+        }
 
         try {
             setBulkLoading(true);
@@ -1225,7 +1255,7 @@ const ItemGroupList = () => {
         } finally {
             setBulkLoading(false);
         }
-    }, [selectedIds, bulkLoading, refreshItemGroups, syncInventoryItemGroups]);
+    }, [bulkLoading, refreshItemGroups, syncInventoryItemGroups, deletableSelectedIds,]);
 
     const handleOpenEmailDialog = useCallback(() => {
         setSelectedRecipientEmails([]);
@@ -1523,7 +1553,7 @@ const ItemGroupList = () => {
                             checked={selectedIds.includes(id)}
                             onClick={(event) => event.stopPropagation()}
                             onCheckedChange={() => toggleRowSelection(id)}
-                            disabled={bulkLoading}
+                            disabled={bulkLoading || deletableSelectedIds.length === 0}
                         />
                     );
                 },
@@ -1547,12 +1577,27 @@ const ItemGroupList = () => {
                 accessorKey: "groupName",
                 id: "groupName",
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="Group Name" column={column} visibility />
+                    <DataGridColumnHeader
+                        title="Group Name"
+                        column={column}
+                        visibility
+                    />
                 ),
                 cell: ({ row }) => (
-                    <span className="font-medium">{row.original.groupName}</span>
+                    <div className="flex items-center flex-wrap gap-2">
+                        <span className="font-medium">
+                            {row.original.groupName}
+                        </span>
+
+                        {row.original.isProduction && (
+                            <Badge variant="outline">
+                                <ShieldAlert className="text-destructive" />
+                                System
+                            </Badge>
+                        )}
+                    </div>
                 ),
-                size: 220,
+                size: 250,
             },
             {
                 accessorKey: "parentName",
@@ -1777,6 +1822,7 @@ const ItemGroupList = () => {
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
                                             className="text-destructive"
+                                            disabled={Boolean(item.isProduction)}
                                             onClick={() => handleDelete(item)}
                                         >
                                             <Trash2 className="mr-2 size-4" />
@@ -1879,47 +1925,7 @@ const ItemGroupList = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2">
-                    {selectedIds.length > 0 && (
-                        <div className="">
-                            <div className="flex flex-wrap gap-2">
-                                {(canManage || canEdit) && (
-                                    <>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            disabled={bulkLoading}
-                                            onClick={() => setActiveDialogOpen(true)}
-                                        >
-                                            <CheckCircle className="mr-2 size-4" />
-                                            {selectedIds.length} Mark Active
-                                        </Button>
 
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            disabled={bulkLoading}
-                                            onClick={() => setInactiveDialogOpen(true)}
-                                        >
-                                            <XCircle className="mr-2 size-4" />
-                                            {selectedIds.length} Mark Inactive
-                                        </Button>
-                                    </>
-                                )}
-
-                                {canDelete && (
-                                    <Button
-                                        type="button"
-                                        variant="destructive"
-                                        disabled={bulkLoading}
-                                        onClick={handleBulkDelete}
-                                    >
-                                        <Trash2 className="mr-2 size-4" />
-                                        {selectedIds.length} Delete Selected
-                                    </Button>
-                                )}
-                            </div>
-                        </div>
-                    )}
                     <div
                         className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
                         role="status"
@@ -1966,7 +1972,14 @@ const ItemGroupList = () => {
                             Add Item Group
                         </Button>
                     )}
-
+                    <DataGridColumnVisibility
+                        table={table}
+                        trigger={
+                            <Button variant="outline">
+                                <Settings2 />
+                                Columns
+                            </Button>
+                        } />
                     <StoreClientFiltersSheet
                         trigger={
                             <Button type="button" variant="outline">
@@ -1992,20 +2005,56 @@ const ItemGroupList = () => {
                         setSearchInput={setSearchInput}
                         handleSearch={handleSearch}
                     />
-                    <DataGridColumnVisibility
-                        table={table}
-                        trigger={
-                            <Button variant="outline">
-                                <Settings2 />
-                                Columns
-                            </Button>
-                        } />
+
                     {/* {hasActiveFilters && (
                         <Button type="button" variant="ghost" onClick={clearFilters}>
                             <X className="mr-2 size-4" />
                             Clear Filters
                         </Button>
                     )} */}
+                </div>
+                <div className="w-full">
+                    {selectedIds.length > 0 && (
+                        <div className="">
+                            <div className="flex flex-wrap gap-2">
+                                {(canManage || canEdit) && (
+                                    <>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            disabled={bulkLoading}
+                                            onClick={() => setActiveDialogOpen(true)}
+                                        >
+                                            <CheckCircle className="mr-2 size-4" />
+                                            {selectedIds.length} Mark Active
+                                        </Button>
+
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            disabled={bulkLoading}
+                                            onClick={() => setInactiveDialogOpen(true)}
+                                        >
+                                            <XCircle className="mr-2 size-4" />
+                                            {selectedIds.length} Mark Inactive
+                                        </Button>
+                                    </>
+                                )}
+
+                                {canDelete && (
+                                    <Button
+                                        type="button"
+                                        variant="destructive"
+                                        disabled={bulkLoading}
+                                        onClick={handleBulkDelete}
+                                    >
+                                        <Trash2 className="mr-2 size-4" />
+                                        {deletableSelectedIds.length} Delete Selected
+                                    </Button>
+                                )}
+                            </div>
+                        </div>
+                    )}
                 </div>
             </CardHeader>
         );
@@ -2044,9 +2093,10 @@ const ItemGroupList = () => {
                     {renderToolbar()}
 
                     <CardTable>
-                        <ScrollArea>
+                        <ScrollArea className="w-full whitespace-nowrap rounded-md">
                             <DataGridTable />
-                            <ScrollBar orientation="horizontal" />
+                            <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+                            <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
                         </ScrollArea>
                     </CardTable>
 
@@ -2060,7 +2110,7 @@ const ItemGroupList = () => {
                 open={addDialogOpen}
                 closeDialog={() => setAddDialogOpen(false)}
                 onSuccess={async (newItemGroup) => {
-                    setAddDialogOpen(false);
+                    //setAddDialogOpen(false);
 
                     await createItemGroupNotification({
                         action: "created",

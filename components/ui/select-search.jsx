@@ -20,10 +20,6 @@ import {
 
 /**
  * Reusable searchable single-select dropdown.
- *
- * options: [{ value: "1", label: "Example" }]
- * value: currently selected option value
- * onValueChange: callback receiving the selected value
  */
 export function SelectSearch({
   options = [],
@@ -61,21 +57,44 @@ export function SelectSearch({
           <span className="truncate">
             {selectedOption?.label || placeholder}
           </span>
+
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
 
       <PopoverContent
         align="start"
-        className={cn("w-[var(--radix-popover-trigger-width)] p-0", contentClassName)}
+        className={cn(
+          "w-[var(--radix-popover-trigger-width)] p-0",
+          contentClassName,
+        )}
       >
         <Command>
           <CommandInput placeholder={searchPlaceholder} />
+
+          {/* SELECTED COUNT / CLEAR */}
+          <div className="flex items-center justify-between border-b px-3 py-2">
+            <span className="text-xs text-muted-foreground">
+              {selectedOption ? "1 selected" : "0 selected"}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => onValueChange?.("")}
+              disabled={!selectedOption}
+              className="text-xs font-medium text-muted-foreground hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Clear
+            </button>
+          </div>
+
           <CommandList>
             <CommandEmpty>{emptyMessage}</CommandEmpty>
+
             <CommandGroup>
               {options.map((option) => {
-                const isSelected = String(option.value) === String(value);
+                const isSelected =
+                  String(option.value) === String(value);
 
                 return (
                   <CommandItem
@@ -83,16 +102,25 @@ export function SelectSearch({
                     value={`${option.label} ${option.value}`}
                     disabled={option.disabled}
                     onSelect={() => {
-                      onValueChange?.(isSelected ? "" : String(option.value));
+                      onValueChange?.(
+                        isSelected
+                          ? ""
+                          : String(option.value),
+                      );
                     }}
                   >
                     <Check
                       className={cn(
                         "mr-2 h-4 w-4",
-                        isSelected ? "opacity-100" : "opacity-0",
+                        isSelected
+                          ? "opacity-100"
+                          : "opacity-0",
                       )}
                     />
-                    <span className="truncate">{option.label}</span>
+
+                    <span className="truncate">
+                      {option.label}
+                    </span>
                   </CommandItem>
                 );
               })}

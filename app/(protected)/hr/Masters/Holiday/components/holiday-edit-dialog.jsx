@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -32,6 +32,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import HolidayCustomFields, {
+  validateRequiredCustomFields,
+} from "../../../custom-fields/import-custom-fields";
 
 import {
   Form,
@@ -62,7 +65,23 @@ const DEFAULT_FORM = {
   description: "",
   status: "true",
 };
+const parseCustomFields = (value) => {
+  if (!value) return {};
 
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  return typeof value === "object" && !Array.isArray(value) ? value : {};
+};
 export default function HolidayEditDialog({
   open,
   closeDialog,
@@ -70,6 +89,11 @@ export default function HolidayEditDialog({
   Holiday,
 }) {
   const queryClient = useQueryClient();
+  // CUSTOM FIELDS
+
+  const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
+  const [customFields, setCustomFields] = useState({});
+  const [customFieldsReady, setCustomFieldsReady] = useState(false);
 
   const form = useForm({
     resolver: zodResolver(HolidayAddSchema),
@@ -98,6 +122,9 @@ export default function HolidayEditDialog({
           ? "false"
           : "true",
     });
+
+    // Load existing custom fields when editing.
+    setCustomFields(parseCustomFields(Holiday?.customFields));
   }, [open, Holiday, form]);
 
   // =========================================
@@ -117,6 +144,7 @@ export default function HolidayEditDialog({
         toDate: values.toDate,
         description: (values.description ?? "").trim(),
         status: values.status === "true",
+        customFields: customFields ?? {},
       };
 
       const response = await apiFetch("/api/hr/Holiday", {
@@ -190,6 +218,23 @@ export default function HolidayEditDialog({
   // =========================================
 
   const handleSave = (values) => {
+    if (!customFieldsReady) {
+      toast.error("Please wait until custom fields finish loading.");
+      return;
+    }
+
+    const missingCustomFields = validateRequiredCustomFields(
+      customFieldDefinitions,
+      customFields,
+    );
+
+    if (missingCustomFields.length > 0) {
+      toast.error(
+        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
+      );
+      return;
+    }
+
     mutation.mutate(values);
   };
 
@@ -214,274 +259,303 @@ export default function HolidayEditDialog({
       }}
     >
       <DialogContent>
-        <form className="flex flex-col h-full max-h-[90vh] overflow-hidden" onSubmit={form.handleSubmit(handleSave)}>
-        <DialogHeader>
-          <DialogTitle className="text-xl font-bold">
-            Edit Holiday
-          </DialogTitle>
+        <form className="flex flex-col h-full max-h-[90vh]" onSubmit={form.handleSubmit(handleSave)}>
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold">
+              Edit Holiday
+            </DialogTitle>
 
-          <DialogDescription>
-            Update holiday information.
-          </DialogDescription>
-        </DialogHeader>
+            <DialogDescription>
+              Update holiday information.
+            </DialogDescription>
+          </DialogHeader>
 
-        <Form {...form}>
+          <Form {...form}>
             <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
-             <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
-              {/* HOLIDAY NAME */}
+              <DialogBody className="space-y-6 min-h-0 flex-1 py-0 mb-5 pe-3">
+                {/* HOLIDAY NAME */}
 
-              <FormField
-                control={form.control}
-                name="name"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      Holiday Name
-                      <span className="text-destructive">*</span>
-                    </FormLabel>
-
-                    <FormControl>
-                      <Input
-                        placeholder="Enter holiday name"
-                        maxLength={255}
-                        {...field}
-                      />
-                    </FormControl>
-
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              {/* FROM DATE */}
-              <FormField
-                control={form.control}
-                name="fromDate"
-                render={({ field }) => {
-                  const selectedDate = field.value
-                    ? parseISO(field.value)
-                    : undefined;
-
-                  return (
+                <FormField
+                  control={form.control}
+                  name="name"
+                  render={({ field }) => (
                     <FormItem>
                       <FormLabel>
-                        From Date <span className="text-destructive">*</span>
+                        Holiday Name
+                        <span className="text-destructive">*</span>
                       </FormLabel>
 
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <FormControl>
-                            <Button
-                              type="button"
-                              mode="input"
-                              variant="outline"
-                              className={cn(
-                                "w-full justify-start text-left font-normal",
-                                !field.value && "text-muted-foreground"
-                              )}
-                            >
-                              <CalendarDays className="mr-2 size-4" />
+                      <FormControl>
+                        <Input
+                          placeholder="Enter holiday name"
+                          maxLength={255}
+                          {...field}
+                        />
+                      </FormControl>
 
-                              {selectedDate && !Number.isNaN(selectedDate.getTime())
-                                ? format(selectedDate, "MMM dd, yyyy")
-                                : "Pick a from date"}
-                            </Button>
-                          </FormControl>
-                        </PopoverTrigger>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
 
-                        <PopoverContent className="w-auto p-0" align="start">
-                          <Calendar
-                            mode="single"
-                            selected={
-                              selectedDate && !Number.isNaN(selectedDate.getTime())
-                                ? selectedDate
-                                : undefined
-                            }
-                            defaultMonth={
-                              selectedDate && !Number.isNaN(selectedDate.getTime())
-                                ? selectedDate
-                                : undefined
-                            }
-                            onSelect={(date) => {
-                              field.onChange(date ? format(date, "yyyy-MM-dd") : "");
+                {/* FROM DATE */}
+                <FormField
+                  control={form.control}
+                  name="fromDate"
+                  render={({ field }) => {
+                    const selectedDate = field.value
+                      ? parseISO(field.value)
+                      : undefined;
 
-                              // Clear To Date if it becomes earlier than From Date.
-                              const toDate = form.getValues("toDate");
+                    return (
+                      <FormItem>
+                        <FormLabel>
+                          From Date <span className="text-destructive">*</span>
+                        </FormLabel>
 
-                              if (date && toDate && toDate < format(date, "yyyy-MM-dd")) {
-                                form.setValue("toDate", "", {
-                                  shouldDirty: true,
-                                  shouldValidate: true,
-                                });
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <FormControl>
+                              <Button
+                                type="button"
+                                mode="input"
+                                variant="outline"
+                                className={cn(
+                                  "w-full justify-start text-left font-normal",
+                                  !field.value && "text-muted-foreground"
+                                )}
+                              >
+                                <CalendarDays className="mr-2 size-4" />
+
+                                {selectedDate && !Number.isNaN(selectedDate.getTime())
+                                  ? format(selectedDate, "MMM dd, yyyy")
+                                  : "Pick a from date"}
+                              </Button>
+                            </FormControl>
+                          </PopoverTrigger>
+
+                          <PopoverContent className="w-auto p-0" align="start">
+                            <Calendar
+                              mode="single"
+                              selected={
+                                selectedDate && !Number.isNaN(selectedDate.getTime())
+                                  ? selectedDate
+                                  : undefined
                               }
-                            }}
-                            initialFocus
-                          />
-                        </PopoverContent>
-                      </Popover>
+                              defaultMonth={
+                                selectedDate && !Number.isNaN(selectedDate.getTime())
+                                  ? selectedDate
+                                  : undefined
+                              }
+                              onSelect={(date) => {
+                                field.onChange(date ? format(date, "yyyy-MM-dd") : "");
 
-                      <FormMessage />
-                    </FormItem>
-                  );
-                }}
-              />
+                                // Clear To Date if it becomes earlier than From Date.
+                                const toDate = form.getValues("toDate");
 
-              {/* TO DATE */}
-              <FormField
-                control={form.control}
-                name="toDate"
-                render={({ field }) => {
-                  const selectedDate = field.value
-                    ? parseISO(field.value)
-                    : undefined;
+                                if (date && toDate && toDate < format(date, "yyyy-MM-dd")) {
+                                  form.setValue("toDate", "", {
+                                    shouldDirty: true,
+                                    shouldValidate: true,
+                                  });
+                                }
+                              }}
+                              initialFocus
+                            />
+                          </PopoverContent>
+                        </Popover>
 
-                  const fromDate = form.watch("fromDate");
+                        <FormMessage />
+                      </FormItem>
+                    );
+                  }}
+                />
 
-                  const minDate = fromDate
-                    ? parseISO(fromDate)
-                    : undefined;
+                {/* TO DATE */}
+                <FormField
+                  control={form.control}
+                  name="toDate"
+                  render={({ field }) => {
+                    const selectedDate = field.value
+                      ? parseISO(field.value)
+                      : undefined;
 
-                  return (
+                    const fromDate = form.watch("fromDate");
+
+                    const minDate = fromDate
+                      ? parseISO(fromDate)
+                      : undefined;
+
+                    return (
+                      <FormItem>
+                        <FormLabel>
+                          To Date <span className="text-destructive">*</span>
+                        </FormLabel>
+
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <FormControl>
+                              <Button
+                                type="button"
+                                mode="input"
+                                variant="outline"
+                                className={cn(
+                                  "w-full justify-start text-left font-normal",
+                                  !field.value && "text-muted-foreground"
+                                )}
+                              >
+                                <CalendarDays className="mr-2 size-4" />
+
+                                {selectedDate && !Number.isNaN(selectedDate.getTime())
+                                  ? format(selectedDate, "MMM dd, yyyy")
+                                  : "Pick a to date"}
+                              </Button>
+                            </FormControl>
+                          </PopoverTrigger>
+
+                          <PopoverContent className="w-auto p-0" align="start">
+                            <Calendar
+                              mode="single"
+                              selected={
+                                selectedDate && !Number.isNaN(selectedDate.getTime())
+                                  ? selectedDate
+                                  : undefined
+                              }
+                              defaultMonth={
+                                selectedDate && !Number.isNaN(selectedDate.getTime())
+                                  ? selectedDate
+                                  : minDate
+                              }
+                              disabled={(date) =>
+                                !!minDate && date < minDate
+                              }
+                              onSelect={(date) => {
+                                field.onChange(date ? format(date, "yyyy-MM-dd") : "");
+                              }}
+                              initialFocus
+                            />
+                          </PopoverContent>
+                        </Popover>
+
+                        <FormMessage />
+                      </FormItem>
+                    );
+                  }}
+                />
+
+                {/* DESCRIPTION */}
+
+                <FormField
+                  control={form.control}
+                  name="description"
+                  render={({ field }) => (
                     <FormItem>
-                      <FormLabel>
-                        To Date <span className="text-destructive">*</span>
-                      </FormLabel>
+                      <FormLabel>Description</FormLabel>
 
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <FormControl>
-                            <Button
-                              type="button"
-                              mode="input"
-                              variant="outline"
-                              className={cn(
-                                "w-full justify-start text-left font-normal",
-                                !field.value && "text-muted-foreground"
-                              )}
-                            >
-                              <CalendarDays className="mr-2 size-4" />
-
-                              {selectedDate && !Number.isNaN(selectedDate.getTime())
-                                ? format(selectedDate, "MMM dd, yyyy")
-                                : "Pick a to date"}
-                            </Button>
-                          </FormControl>
-                        </PopoverTrigger>
-
-                        <PopoverContent className="w-auto p-0" align="start">
-                          <Calendar
-                            mode="single"
-                            selected={
-                              selectedDate && !Number.isNaN(selectedDate.getTime())
-                                ? selectedDate
-                                : undefined
-                            }
-                            defaultMonth={
-                              selectedDate && !Number.isNaN(selectedDate.getTime())
-                                ? selectedDate
-                                : minDate
-                            }
-                            disabled={(date) =>
-                              !!minDate && date < minDate
-                            }
-                            onSelect={(date) => {
-                              field.onChange(date ? format(date, "yyyy-MM-dd") : "");
-                            }}
-                            initialFocus
-                          />
-                        </PopoverContent>
-                      </Popover>
+                      <FormControl>
+                        <Textarea
+                          placeholder="Enter holiday description"
+                          maxLength={1000}
+                          rows={3}
+                          {...field}
+                          value={field.value ?? ""}
+                        />
+                      </FormControl>
 
                       <FormMessage />
                     </FormItem>
-                  );
-                }}
-              />
+                  )}
+                />
 
-              {/* DESCRIPTION */}
+                {/* STATUS */}
 
-              <FormField
-                control={form.control}
-                name="description"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Description</FormLabel>
+                <FormField
+                  control={form.control}
+                  name="status"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Status</FormLabel>
 
-                    <FormControl>
-                      <Textarea
-                        placeholder="Enter holiday description"
-                        maxLength={1000}
-                        rows={3}
-                        {...field}
-                        value={field.value ?? ""}
-                      />
-                    </FormControl>
+                      <FormControl>
+                        <Select
+                          value={field.value}
+                          onValueChange={field.onChange}
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder="Select status" />
+                          </SelectTrigger>
 
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+                          <SelectContent>
+                            <SelectItem value="true">
+                              Active
+                            </SelectItem>
 
-              {/* STATUS */}
+                            <SelectItem value="false">
+                              Inactive
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </FormControl>
 
-              <FormField
-                control={form.control}
-                name="status"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Status</FormLabel>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                {/* CUSTOM FIELDS */}
+                <div className="space-y-4 border-t pt-5">
+                  <div>
+                    <h3 className="text-base font-semibold">Custom Fields</h3>
 
-                    <FormControl>
-                      <Select
-                        value={field.value}
-                        onValueChange={field.onChange}
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select status" />
-                        </SelectTrigger>
+                    <p className="text-sm text-muted-foreground">
+                      Additional holiday information.
+                    </p>
+                  </div>
 
-                        <SelectContent>
-                          <SelectItem value="true">
-                            Active
-                          </SelectItem>
+                  <HolidayCustomFields
+                    moduleKey="holiday"
+                    moduleField="human_resource"
+                    values={customFields}
+                    onChange={setCustomFields}
+                    onFieldsLoaded={(loadedFields) => {
+                      setCustomFieldDefinitions(loadedFields);
+                      setCustomFieldsReady(true);
+                    }}
+                  />
+                </div>
+              </DialogBody>
 
-                          <SelectItem value="false">
-                            Inactive
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </FormControl>
+            </ScrollArea>
+          </Form>
+              <DialogFooter className="gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleClose}
+                  disabled={isProcessing}
+                >
+                  Cancel
+                </Button>
 
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </DialogBody>
-
-            <DialogFooter className="gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleClose}
-                disabled={isProcessing}
-              >
-                Cancel
-              </Button>
-
-              <Button
-                type="submit"
-                disabled={!form.formState.isDirty || isProcessing}
-              >
-                {isProcessing && (
-                  <LoaderCircleIcon className="animate-spin" />
-                )}
-                Update Holiday
-              </Button>
-            </DialogFooter>          
-          </ScrollArea>
-        </Form>
+                <Button
+                  type="submit"
+                  disabled={
+                    (
+                      !form.formState.isDirty &&
+                      JSON.stringify(customFields) ===
+                      JSON.stringify(parseCustomFields(Holiday?.customFields))
+                    ) ||
+                    isProcessing ||
+                    !customFieldsReady
+                  }
+                >
+                  {isProcessing && (
+                    <LoaderCircleIcon className="animate-spin" />
+                  )}
+                  Update Holiday
+                </Button>
+              </DialogFooter>
         </form>
-      </DialogContent>      
+      </DialogContent>
     </Dialog>
   );
 }

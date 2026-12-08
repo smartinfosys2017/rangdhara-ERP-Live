@@ -1,88 +1,193 @@
-import { NextResponse } from 'next/server';
 
-import { getServerSession } from 'next-auth/next';
-import { getClientIP } from '@/lib/api';
-import { prisma } from '@/lib/prisma';
+import { NextResponse } from "next/server";
+import { getServerSession } from "next-auth/next";
+import { getClientIP } from "@/lib/api";
+import { prisma } from "@/lib/prisma";
 import bcrypt from "bcrypt";
-import { systemLog } from '@/services/system-log';
-import {
-  UserAddSchema
-} from
+import { systemLog } from "@/services/system-log";
+import { UserAddSchema } from "@/app/(protected)/user-management/users/forms/user-add-schema";
+import authOptions from "@/app/api/auth/[...nextauth]/auth-options";
 
-  '@/app/(protected)/user-management/users/forms/user-add-schema';
-import authOptions from '@/app/api/auth/[...nextauth]/auth-options';
-import { UserStatus } from '@/app/models/user';
+import { mkdir, writeFile } from "fs/promises";
+import path from "path";
+import { randomUUID } from "crypto";
+
+export const runtime = "nodejs";
+
+// ---------------------------------------------------
+// GET USERS - SEARCH + ADVANCED FILTERS
+// ---------------------------------------------------
+
 export async function GET(req) {
   try {
     const { searchParams } = new URL(req.url);
 
     const page = Math.max(
       1,
-      parseInt(searchParams.get("page") || "1", 10) || 1,
+      parseInt(searchParams.get("page") || "1", 10) || 1
     );
 
     const limit = Math.min(
       100,
-      Math.max(1, parseInt(searchParams.get("limit") || "10", 10) || 10),
+      Math.max(1, parseInt(searchParams.get("limit") || "10", 10) || 10)
     );
 
+    // Search and basic filters
     const query = searchParams.get("query")?.trim() || "";
+    const statusParam = searchParams.get("status");
+
+    const status =
+      statusParam && statusParam !== "all"
+        ? statusParam.toUpperCase()
+        : null;
+    const roleId = searchParams.get("roleId");
+
+    // Advanced date filters
+    const createdFrom = searchParams.get("createdFrom");
+    const createdTo = searchParams.get("createdTo");
+    const updatedFrom = searchParams.get("updatedFrom");
+    const updatedTo = searchParams.get("updatedTo");
+
+    // Created by / Updated by user IDs
+    const createdBy = searchParams.get("createdBy");
+    const updatedBy = searchParams.get("updatedBy");
+
+    // Sorting
     const sortField = searchParams.get("sort") || "createdAt";
-    const requestedDirection = searchParams.get("dir") || "asc";
+    const requestedDirection = searchParams.get("dir") || "desc";
 
     const sortDirection =
       requestedDirection === "desc" || requestedDirection === "des"
         ? "desc"
         : "asc";
 
-    const status = searchParams.get("status");
-    const roleId = searchParams.get("roleId");
-
     const session = await getServerSession(authOptions);
 
     if (!session) {
       return NextResponse.json(
         { message: "Unauthorized request" },
-        { status: 401 },
+        { status: 401 }
       );
     }
 
-    const where = {
-      AND: [
-        ...(status && status !== "all" ? [{ status }] : []),
+    // Safely parse date values
+    const parseDate = (value) => {
+      if (!value) return null;
 
-        ...(roleId && roleId !== "all" ? [{ roleId }] : []),
+      const date = new Date(value);
 
-        ...(query
-          ? [
-            {
-              OR: [
-                {
-                  name: {
-                    contains: query,
-                    mode: "insensitive",
-                  },
-                },
-                {
-                  email: {
-                    contains: query,
-                    mode: "insensitive",
-                  },
-                },
-              ],
-            },
-          ]
-          : []),
-      ],
+      return Number.isNaN(date.getTime()) ? null : date;
     };
 
+    const createdFromDate = parseDate(createdFrom);
+    const createdToDate = parseDate(createdTo);
+    const updatedFromDate = parseDate(updatedFrom);
+    const updatedToDate = parseDate(updatedTo);
+
+    // Use exclusive next-day boundary for "to" dates
+    const getNextDay = (date) => {
+      if (!date) return null;
+
+      const nextDay = new Date(date);
+      nextDay.setDate(nextDay.getDate() + 1);
+
+      return nextDay;
+    };
+
+    const createdAtFilter = {};
+    if (createdFromDate) {
+      createdAtFilter.gte = createdFromDate;
+    }
+    if (createdToDate) {
+      createdAtFilter.lt = getNextDay(createdToDate);
+    }
+
+    const updatedAtFilter = {};
+    if (updatedFromDate) {
+      updatedAtFilter.gte = updatedFromDate;
+    }
+    if (updatedToDate) {
+      updatedAtFilter.lt = getNextDay(updatedToDate);
+    }
+
+    const conditions = [];
+
+    // Status filter
+    if (status) {
+      conditions.push({ status });
+    }
+
+    // Role filter
+    if (roleId && roleId !== "all") {
+      conditions.push({ roleId });
+    }
+
+    // Search filter
+    if (query) {
+      conditions.push({
+        OR: [
+          {
+            name: {
+              contains: query,
+              mode: "insensitive",
+            },
+          },
+          {
+            firstName: {
+              contains: query,
+              mode: "insensitive",
+            },
+          },
+          {
+            lastName: {
+              contains: query,
+              mode: "insensitive",
+            },
+          },
+          {
+            email: {
+              contains: query,
+              mode: "insensitive",
+            },
+          },
+        ],
+      });
+    }
+
+    // Created date filter
+    if (Object.keys(createdAtFilter).length > 0) {
+      conditions.push({ createdAt: createdAtFilter });
+    }
+
+    // Updated date filter
+    if (Object.keys(updatedAtFilter).length > 0) {
+      conditions.push({ updatedAt: updatedAtFilter });
+    }
+
+    // Created by filter
+    if (createdBy && createdBy !== "all") {
+      conditions.push({ createby: createdBy });
+    }
+
+    // Updated by filter
+    if (updatedBy && updatedBy !== "all") {
+      conditions.push({ updateby: updatedBy });
+    }
+
+    const where = {
+      AND: conditions,
+    };
+
+    // Whitelist supported sorting fields
     const sortMap = {
       name: { name: sortDirection },
+      email: { email: sortDirection },
       role_name: {
         UserRole: { name: sortDirection },
       },
       status: { status: sortDirection },
       createdAt: { createdAt: sortDirection },
+      updatedAt: { updatedAt: sortDirection },
       lastSignInAt: { lastSignInAt: sortDirection },
     };
 
@@ -103,10 +208,16 @@ export async function GET(req) {
           isTrashed: true,
           avatar: true,
           name: true,
+          firstName: true,
+          lastName: true,
+          country: true,
           email: true,
           status: true,
           createdAt: true,
+          updatedAt: true,
           lastSignInAt: true,
+          createby: true,
+          updateby: true,
           UserRole: {
             select: {
               id: true,
@@ -117,12 +228,61 @@ export async function GET(req) {
       }),
     ]);
 
+    // ---------------------------------------------------
+    // FETCH CREATED BY / UPDATED BY USER DETAILS
+    // ---------------------------------------------------
+
+    const userIds = [
+      ...new Set(
+        users
+          .flatMap((user) => [
+            user.createby,
+            user.updateby,
+          ])
+          .filter(Boolean)
+          .map(String)
+      ),
+    ];
+
+    const auditUsers = userIds.length
+      ? await prisma.user.findMany({
+        where: {
+          id: {
+            in: userIds,
+          },
+        },
+        select: {
+          id: true,
+          name: true,
+        },
+      })
+      : [];
+
+    const userMap = new Map(
+      auditUsers.map((user) => [
+        String(user.id),
+        user.name || "-",
+      ])
+    );
+
+    // ---------------------------------------------------
+    // FORMAT USER DATA
+    // ---------------------------------------------------
+
     const formattedUsers = users.map(({ UserRole, ...user }) => ({
       ...user,
+
+      // Role details
       role: UserRole,
+
+      // Created / Updated user names
+      createdByName: userMap.get(String(user.createby)) || "-",
+      updatedByName: userMap.get(String(user.updateby)) || "-",
     }));
 
     return NextResponse.json({
+      success: true,
+      message: "Users fetched successfully.",
       data: formattedUsers,
       pagination: {
         total: totalCount,
@@ -130,6 +290,7 @@ export async function GET(req) {
         limit,
         totalPages: Math.ceil(totalCount / limit),
       },
+      empty: totalCount === 0,
     });
   } catch (error) {
     console.error("GET users API error:", error);
@@ -139,18 +300,25 @@ export async function GET(req) {
         message: "Unable to fetch users.",
         ...(process.env.NODE_ENV === "development"
           ? {
-            error: error instanceof Error ? error.message : String(error),
+            error:
+              error instanceof Error
+                ? error.message
+                : String(error),
           }
           : {}),
       },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }
 
-
+// ---------------------------------------------------
+// POST - CREATE USER
+// ---------------------------------------------------
 
 export async function POST(request) {
+  let uploadedAvatarPath = null;
+
   try {
     // ---------------------------------------------------
     // VALIDATE SESSION
@@ -166,13 +334,47 @@ export async function POST(request) {
     }
 
     const clientIp = getClientIP(request);
-    const body = await request.json();
+
+    // ---------------------------------------------------
+    // READ FORM DATA
+    // ---------------------------------------------------
+
+    const formData = await request.formData();
+
+    const firstName = String(formData.get("firstName") || "").trim();
+    const lastName = String(formData.get("lastName") || "").trim();
+    const country = String(formData.get("country") || "").trim();
+    const email = String(formData.get("email") || "").trim().toLowerCase();
+    const password = String(formData.get("password") || "");
+    const confirmPassword = String(
+      formData.get("confirmPassword") || ""
+    );
+    const roleId = String(formData.get("roleId") || "").trim();
+
+    const avatarFile = formData.get("avatar");
+    const customFields = String(formData.get("customFields") || "").trim();
+    // ---------------------------------------------------
+    // VALIDATE INPUT
+    // ---------------------------------------------------
+
+    const body = {
+      firstName,
+      lastName,
+      country,
+      email,
+      password,
+      confirmPassword,
+      roleId,
+      avatar: avatarFile,
+      customFields,
+    };
 
     const parsedData = UserAddSchema.safeParse(body);
 
     if (!parsedData.success) {
       return NextResponse.json(
         {
+          message: "Invalid input.",
           error: "Invalid input.",
           details: parsedData.error.flatten(),
         },
@@ -180,9 +382,24 @@ export async function POST(request) {
       );
     }
 
-    const { name, email, roleId, password } = parsedData.data;
+    // ---------------------------------------------------
+    // PASSWORD VALIDATION
+    // ---------------------------------------------------
 
-    const normalizedEmail = email.trim().toLowerCase();
+    if (password !== confirmPassword) {
+      return NextResponse.json(
+        { message: "Passwords do not match." },
+        { status: 400 }
+      );
+    }
+
+    // ---------------------------------------------------
+    // PREPARE FULL NAME
+    // ---------------------------------------------------
+
+    const fullName = `${firstName} ${lastName}`.trim();
+
+    const normalizedEmail = email;
 
     // ---------------------------------------------------
     // CHECK EXISTING USER
@@ -211,11 +428,15 @@ export async function POST(request) {
       },
     });
 
-    if (!existingRole) {
+    if (
+      !existingRole ||
+      !existingRole.status ||
+      existingRole.isTrashed
+    ) {
       return NextResponse.json(
         {
           message:
-            "Selected role does not exist. Someone might have deleted it already.",
+            "Selected role does not exist or is inactive.",
         },
         { status: 404 }
       );
@@ -224,99 +445,156 @@ export async function POST(request) {
     const roleSlug = existingRole.slug?.toLowerCase();
 
     // ---------------------------------------------------
-    // STAFF PASSWORD
+    // VALIDATE AVATAR
     // ---------------------------------------------------
-    // StaffUser previously required a password.
-    // Do not create a staff login without a valid password.
 
-    let hashedPassword = null;
+    let avatarPath = null;
 
-    if (roleSlug === "staff") {
-      // if (!password || !String(password).trim()) {
-      //   return NextResponse.json(
-      //     {
-      //       message: "Password is required when creating a staff user.",
-      //     },
-      //     { status: 400 }
-      //   );
-      // }
+    if (
+      avatarFile &&
+      typeof avatarFile === "object" &&
+      typeof avatarFile.arrayBuffer === "function" &&
+      avatarFile.size > 0
+    ) {
+      const allowedTypes = [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+      ];
 
-      // hashedPassword = await bcrypt.hash(String(password), 12);
-      hashedPassword = await bcrypt.hash("demo123", 12);
+      const maxFileSize = 5 * 1024 * 1024;
+
+      if (!allowedTypes.includes(avatarFile.type)) {
+        return NextResponse.json(
+          {
+            message: "Only JPG, PNG and WEBP images are allowed.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (avatarFile.size > maxFileSize) {
+        return NextResponse.json(
+          {
+            message: "Avatar image must not exceed 5MB.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const extensionMap = {
+        "image/jpeg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+      };
+
+      const fileName = `${randomUUID()}${extensionMap[avatarFile.type]}`;
+
+      const uploadDirectory = path.join(
+        process.cwd(),
+        "public",
+        "uploads",
+        "users"
+      );
+
+      await mkdir(uploadDirectory, { recursive: true });
+
+      const fileBuffer = Buffer.from(
+        await avatarFile.arrayBuffer()
+      );
+
+      const filePath = path.join(uploadDirectory, fileName);
+
+      await writeFile(filePath, fileBuffer);
+
+      avatarPath = `/uploads/users/${fileName}`;
+      uploadedAvatarPath = filePath;
     }
+
+    // ---------------------------------------------------
+    // HASH PASSWORD
+    // ---------------------------------------------------
+
+    const hashedPassword = await bcrypt.hash(password, 12);
 
     // ---------------------------------------------------
     // CREATE USER + CUSTOMER / STAFF
     // ---------------------------------------------------
 
     const result = await prisma.$transaction(async (tx) => {
-      // -------------------------------------------------
+      // -----------------------------------------------
       // 1. CREATE USER
-      // -------------------------------------------------
+      // -----------------------------------------------
 
       const user = await tx.user.create({
         data: {
-          name,
+          firstName,
+          lastName,
+          name: fullName,
+          country,
           email: normalizedEmail,
-          ...(hashedPassword ? { password: hashedPassword } : {}),
+          password: hashedPassword,
+          avatar: avatarPath,
           status: "ACTIVE",
           roleId,
+          createby: session.user.id,
+          customFields: customFields ?? {},
+        },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          name: true,
+          country: true,
+          email: true,
+          avatar: true,
+          status: true,
+          roleId: true,
+          createdAt: true,
         },
       });
 
       let customer = null;
       let staff = null;
 
-      // -------------------------------------------------
+      // -----------------------------------------------
       // 2. CUSTOMER ROLE
-      // -------------------------------------------------
+      // -----------------------------------------------
 
       if (roleSlug === "customer") {
         customer = await tx.customer.create({
           data: {
             userId: user.id,
-            company: name,
+            company: fullName,
             email: normalizedEmail,
             active: true,
           },
         });
       }
 
-      // -------------------------------------------------
+      // -----------------------------------------------
       // 3. STAFF ROLE
-      // -------------------------------------------------
+      // -----------------------------------------------
 
       if (roleSlug === "staff") {
-        const nameParts = String(name)
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean);
-
-        const firstName = nameParts[0] || "";
-        const lastName = nameParts.slice(1).join(" ") || firstName;
-
         staff = await tx.staffUser.create({
           data: {
             userId: user.id,
-
             email: normalizedEmail,
             password: hashedPassword,
-
             firstName,
             lastName,
-
             isActive: true,
             sendWelcomeEmail: true,
-
             isAdministrator: false,
             isNotStaff: false,
           },
         });
       }
 
-      // -------------------------------------------------
+      // -----------------------------------------------
       // 4. SYSTEM LOG
-      // -------------------------------------------------
+      // -----------------------------------------------
 
       await systemLog(
         {
@@ -355,7 +633,6 @@ export async function POST(request) {
       },
       { status: 201 }
     );
-
   } catch (error) {
     console.error("CREATE USER ERROR:", error);
 

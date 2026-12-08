@@ -41,6 +41,7 @@ export async function GET() {
       user: {
         name: user.name,
         email: user.email,
+        avatar: user.avatar,
       },
       userDetails,
     });

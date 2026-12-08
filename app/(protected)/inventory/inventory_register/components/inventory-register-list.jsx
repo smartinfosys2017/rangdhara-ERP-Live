@@ -179,9 +179,9 @@ const REPORT_COLUMNS = [
   { label: "Unit Measure", width: 16, get: (r) => r.UnitMeasure },
   { label: "Balance", width: 12, get: (r) => r.Balance },
   { label: "Restock Level", width: 14, get: (r) => r.RestockLevel },
-  { label: "Created Date", width: 22, get: (r) => reportDate(r.AddedDate) },  
+  { label: "Created Date", width: 22, get: (r) => reportDate(r.AddedDate) },
   { label: "Created By", width: 20, get: (r) => r.AddedBy },
-  { label: "Updated Date",width: 22, get: (r) => reportDate(r.LastUpdateDate)},
+  { label: "Updated Date", width: 22, get: (r) => reportDate(r.LastUpdateDate) },
   { label: "Updated By", width: 20, get: (r) => r.LastUpdatedBy },
 ];
 const getDynamicReportColumns = (items = []) => {
@@ -1210,13 +1210,13 @@ const InventoryRegisterList = () => {
       }),
       makeColumn({
         id: "AddedDate",
-        title: "Create Date",
+        title: "Created Date",
         size: 175,
         render: (r) => <span>{formatDate(r?.AddedDate)}</span>,
       }),
       makeColumn({
         id: "AddedBy",
-        title: "Create By",
+        title: "Created By",
         size: 180,
         skeleton: "w-28",
         render: (r) => (
@@ -1395,7 +1395,14 @@ const InventoryRegisterList = () => {
               Add New Entry
             </Button>
           )}
-
+          <DataGridColumnVisibility
+            table={table}
+            trigger={
+              <Button variant="outline">
+                <Settings2 />
+                Columns
+              </Button>
+            } />
           <StoreClientFiltersSheet
             trigger={
               <Button type="button" variant="outline">
@@ -1436,14 +1443,7 @@ const InventoryRegisterList = () => {
             setSearchInput={setSearchInput}
             handleSearch={handleSearch}
           />
-          <DataGridColumnVisibility
-            table={table}
-            trigger={
-              <Button variant="outline">
-                <Settings2 />
-                Columns
-              </Button>
-            } />
+
         </div>
       </CardHeader>
     );
@@ -1481,9 +1481,10 @@ const InventoryRegisterList = () => {
           {renderToolbar()}
 
           <CardTable>
-            <ScrollArea>
+            <ScrollArea className="w-full whitespace-nowrap rounded-md">
               <DataGridTable />
-              <ScrollBar orientation="horizontal" />
+              <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+              <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
             </ScrollArea>
           </CardTable>
 

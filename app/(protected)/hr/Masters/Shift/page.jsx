@@ -57,8 +57,9 @@ export default async function Page() {
           <ToolbarActions />
         </Toolbar>
       </Container> */}
-
-      <ShiftList />
+      <Container>
+        <ShiftList />
+      </Container>
     </>
   );
 }

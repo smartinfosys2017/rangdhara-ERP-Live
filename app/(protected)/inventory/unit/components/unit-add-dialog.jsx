@@ -155,12 +155,25 @@ export default function UnitAddDialog({
         { position: "top-center" },
       );
 
-      closeDialog?.();
+      //closeDialog?.();
 
       if (typeof onSuccess === "function") {
         await onSuccess(result.data);
       }
+      // Reset fields only after successful ADD (POST)
+      if (!item) {
+        form.reset({
+          unitName: "",
+          abbreviation: "",
+          status: "true",
+        });
 
+        setCustomFields({});
+        setCustomFieldDefinitions([]);
+
+        // Keep the custom fields ready for the next entry.
+        // Do not set this to false here.
+      }
       await queryClient.invalidateQueries({
         queryKey: ["unit-units"],
       });
@@ -208,137 +221,136 @@ export default function UnitAddDialog({
 
   return (
     <Dialog open={open} onOpenChange={closeDialog}>
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
         <DialogHeader>
           <DialogTitle>{item ? "Edit Unit" : "Add Unit"}</DialogTitle>
           <DialogDescription>
             {item ? "Update Unit information." : "Create a new Unit."}
           </DialogDescription>
         </DialogHeader>
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(handleSave)}>
-              <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
-                {/* UNIT NAME */}
-                <FormField
-                  control={form.control}
-                  name="unitName"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>
-                        Unit Name <span className="text-destructive">*</span>
-                      </FormLabel>
 
-                      <FormControl>
-                        <Input
-                          placeholder="Enter unit name"
-                          maxLength={255}
-                          {...field}
-                        />
-                      </FormControl>
+        <Form {...form}>
+          <form onSubmit={form.handleSubmit(handleSave)}>
+            <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
+              {/* UNIT NAME */}
+              <FormField
+                control={form.control}
+                name="unitName"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      Unit Name <span className="text-destructive">*</span>
+                    </FormLabel>
 
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                    <FormControl>
+                      <Input
+                        placeholder="Enter unit name"
+                        maxLength={255}
+                        {...field}
+                      />
+                    </FormControl>
 
-                {/* ABBREVIATION */}
-                <FormField
-                  control={form.control}
-                  name="abbreviation"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>
-                        Abbreviation <span className="text-destructive">*</span>
-                      </FormLabel>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
-                      <FormControl>
-                        <Input
-                          placeholder="Enter abbreviation"
-                          maxLength={100}
-                          {...field}
-                        />
-                      </FormControl>
+              {/* ABBREVIATION */}
+              <FormField
+                control={form.control}
+                name="abbreviation"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      Abbreviation <span className="text-destructive">*</span>
+                    </FormLabel>
 
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                    <FormControl>
+                      <Input
+                        placeholder="Enter abbreviation"
+                        maxLength={100}
+                        {...field}
+                      />
+                    </FormControl>
 
-                {/* STATUS */}
-                <FormField
-                  control={form.control}
-                  name="status"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Status <span className="text-destructive">*</span></FormLabel>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
-                      <FormControl>
-                        <Select
-                          value={field.value}
-                          onValueChange={field.onChange}
-                        >
-                          <SelectTrigger>
-                            <SelectValue placeholder="Select status" />
-                          </SelectTrigger>
+              {/* STATUS */}
+              <FormField
+                control={form.control}
+                name="status"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Status <span className="text-destructive">*</span></FormLabel>
 
-                          <SelectContent>
-                            <SelectItem value="true">Active</SelectItem>
+                    <FormControl>
+                      <Select
+                        value={field.value}
+                        onValueChange={field.onChange}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select status" />
+                        </SelectTrigger>
 
-                            <SelectItem value="false">Inactive</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </FormControl>
+                        <SelectContent>
+                          <SelectItem value="true">Active</SelectItem>
 
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                {/* CUSTOM FIELDS */}
+                          <SelectItem value="false">Inactive</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FormControl>
 
-                <div className="space-y-4 border-t pt-5">
-                  <div>
-                    <h3 className="text-base font-semibold">Custom Fields</h3>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              {/* CUSTOM FIELDS */}
 
-                    <p className="text-sm text-muted-foreground">
-                      Additional unit information.
-                    </p>
-                  </div>
+              <div className="space-y-4 border-t pt-5">
+                <div>
+                  <h3 className="text-base font-semibold">Custom Fields</h3>
 
-                  <UnitCustomFields
-                    moduleKey="unit"
-                    values={customFields}
-                    onChange={setCustomFields}
-                    onFieldsLoaded={(loadedFields) => {
-                      setCustomFieldDefinitions(loadedFields);
-                      setCustomFieldsReady(true);
-                    }}
-                    disabled={isProcessing}
-                  />
+                  <p className="text-sm text-muted-foreground">
+                    Additional unit information.
+                  </p>
                 </div>
-              </DialogBody>
-              <DialogFooter className="gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleClose}
+
+                <UnitCustomFields
+                  moduleKey="unit"
+                  values={customFields}
+                  onChange={setCustomFields}
+                  onFieldsLoaded={(loadedFields) => {
+                    setCustomFieldDefinitions(loadedFields);
+                    setCustomFieldsReady(true);
+                  }}
                   disabled={isProcessing}
-                >
-                  Cancel
-                </Button>
+                />
+              </div>
+            </DialogBody>
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleClose}
+                disabled={isProcessing}
+              >
+                Cancel
+              </Button>
 
-                <Button
-                  type="submit"
-                  disabled={!form.formState.isDirty && Object.keys(customFields).length === 0 || isProcessing || !customFieldsReady}
-                >
-                  {isProcessing && <LoaderCircleIcon className="animate-spin" />}
+              <Button
+                type="submit"
+                disabled={isProcessing || !customFieldsReady}
+              >
+                {isProcessing && <LoaderCircleIcon className="animate-spin" />}
+                {item ? "Update Unit" : "Save"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </Form>
 
-                  {item ? "Update Unit" : "Save"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </Form>
-        </ScrollArea>
       </DialogContent>
     </Dialog>
   );

@@ -55,6 +55,35 @@ function nullableString(value) {
   return String(value).trim();
 }
 
+/**
+ * Parse department IDs from JSON.
+ */
+function parseDepartmentIds(value) {
+  if (!value) {
+    return [];
+  }
+
+  try {
+    const parsed =
+      typeof value === "string"
+        ? JSON.parse(value)
+        : value;
+
+    if (!Array.isArray(parsed)) {
+      throw new Error("Invalid department IDs format.");
+    }
+
+    return [
+      ...new Set(
+        parsed
+          .map((id) => String(id).trim())
+          .filter(Boolean)
+      ),
+    ];
+  } catch {
+    throw new Error("Invalid department IDs format.");
+  }
+}
 
 /**
  * Convert hourly rate.
@@ -1065,6 +1094,8 @@ export async function POST(request) {
       roleIds,
       roleIdsJson,
       permissions,
+      departmentIdsJson,
+      positionId,
     } = body;
 
     /*
@@ -1072,6 +1103,20 @@ export async function POST(request) {
     | PARSE ROLE IDS
     |--------------------------------------------------------------------------
     */
+
+    let parsedDepartmentIds = [];
+
+    try {
+      parsedDepartmentIds = parseDepartmentIds(departmentIdsJson);
+    } catch (error) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: error.message,
+        },
+        { status: 400 }
+      );
+    }
 
     let parsedRoleIds = [];
 
@@ -1336,6 +1381,7 @@ export async function POST(request) {
 
           defaultLanguage: nullableString(defaultLanguage),
           direction: nullableString(direction),
+          positionId: nullableString(positionId),
           timezone: nullableString(timezone),
 
           emailSignature: nullableString(emailSignature),
@@ -1351,6 +1397,7 @@ export async function POST(request) {
           profileImage: uploadedImage,
 
           createdByUserId: nullableString(createdByUserId),
+          departmentIds: parsedDepartmentIds,
         },
       });
 
@@ -1559,6 +1606,7 @@ export async function PATCH(request) {
       skype,
       defaultLanguage,
       direction,
+      positionId,
       timezone,
       emailSignature,
       sendWelcomeEmail,
@@ -1570,6 +1618,7 @@ export async function PATCH(request) {
       roleIdsJson,
       permissions,
       removeProfileImage,
+      departmentIdsJson,
     } = body;
 
     /*
@@ -1577,6 +1626,21 @@ export async function PATCH(request) {
     | PARSE ROLE IDS
     |--------------------------------------------------------------------------
     */
+    let parsedDepartmentIds = [];
+
+    if (departmentIdsJson !== undefined) {
+      try {
+        parsedDepartmentIds = parseDepartmentIds(departmentIdsJson);
+      } catch (error) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: error.message,
+          },
+          { status: 400 }
+        );
+      }
+    }
 
     let parsedRoleIds = [];
 
@@ -1793,6 +1857,10 @@ export async function PATCH(request) {
       lastName: finalLastName,
       profileImage: finalProfileImage,
     };
+    // Update departments only when departmentIdsJson is provided.
+    if (departmentIdsJson !== undefined) {
+      updateData.departmentIds = parsedDepartmentIds;
+    }
 
     if (phone !== undefined) {
       updateData.phone = nullableString(phone);
@@ -1820,6 +1888,10 @@ export async function PATCH(request) {
 
     if (direction !== undefined) {
       updateData.direction = nullableString(direction);
+    }
+
+    if (positionId !== undefined) {
+      updateData.positionId = nullableString(positionId);
     }
 
     if (timezone !== undefined) {

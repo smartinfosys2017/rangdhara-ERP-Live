@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import { PrismaClient } from "@prisma/client";
 
@@ -8,525 +7,712 @@ import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis;
 
-const localPrisma =
-  globalForPrisma.localPrisma || new PrismaClient();
+const localPrisma = globalForPrisma.localPrisma || new PrismaClient();
 
 const livePrisma =
   globalForPrisma.livePrisma ||
-  new PrismaClient({
-    datasourceUrl: process.env.LIVE_DATABASE_URL,
-  });
+  new PrismaClient({ datasourceUrl: process.env.LIVE_DATABASE_URL });
 
 if (process.env.NODE_ENV !== "production") {
   globalForPrisma.localPrisma = localPrisma;
   globalForPrisma.livePrisma = livePrisma;
 }
 
+// In-memory lock. For multi-instance / serverless deployments use a DB
+// advisory lock or a lock table instead.
+let syncRunning = false;
+
+const CHUNK_SIZE = 100;
+
 // =======================================================
-// SYNC LOCK
+// FIELD LISTS (passwords / sessions / lastSignInAt are NOT synced)
 // =======================================================
 
-let userSyncRunning = false;
+const ROLE_FIELDS = [
+  "name",
+  "description",
+  "status",
+  "isTrashed",
+  "isProtected",
+  "isDefault",
+  "createdByUserId",
+];
+
+const USER_FIELDS = [
+  "firstName",
+  "lastName",
+  "email",
+  "country",
+  "timezone",
+  "name",
+  "roleId",
+  "status",
+  "isTrashed",
+  "avatar",
+  "invitedByUserId",
+  "isProtected",
+  "emailVerifiedAt",
+];
+
+const DETAIL_FIELDS = [
+  "name",
+  "profilePhoto",
+  "availability",
+  "birthday",
+  "gender",
+  "address",
+  "city",
+  "state",
+  "country",
+  "postalCode",
+  "publicProfile",
+  "socialLinkedin",
+  "socialTwitch",
+  "socialX",
+  "socialDribbble",
+  "referralCode",
+  "referralLink",
+];
+
+const PERMISSION_FIELDS = ["name", "description", "createdByUserId"];
 
 // =======================================================
-// USER DATA MAPPER
-// Use LIVE role ID.
-// Do not copy passwords or authentication records.
+// HELPERS
 // =======================================================
 
-const getUserData = (user, liveRoleId) => ({
-  email: user.email,
-  country: user.country ?? null,
-  timezone: user.timezone ?? null,
-  name: user.name ?? null,
-  roleId: liveRoleId,
-  status: user.status,
-  isTrashed: user.isTrashed,
-  avatar: user.avatar ?? null,
-  invitedByUserId: user.invitedByUserId ?? null,
-  isProtected: user.isProtected,
+const counter = () => ({
+  total: 0,
+  created: 0,
+  updated: 0,
+  skipped: 0,
+  failed: 0,
 });
 
-// =======================================================
-// USER DETAILS DATA MAPPER
-// =======================================================
-
-const getUserDetailsData = (details) => ({
-  name: details.name ?? null,
-  profilePhoto: details.profilePhoto ?? null,
-  availability: details.availability ?? "available",
-  birthday: details.birthday ?? null,
-  gender: details.gender ?? null,
-  address: details.address ?? null,
-  city: details.city ?? null,
-  state: details.state ?? null,
-  country: details.country ?? null,
-  postalCode: details.postalCode ?? null,
-  publicProfile: details.publicProfile,
-  socialLinkedin: details.socialLinkedin ?? null,
-  socialTwitch: details.socialTwitch ?? null,
-  socialX: details.socialX ?? null,
-  socialDribbble: details.socialDribbble ?? null,
-  referralCode: details.referralCode ?? null,
-  referralLink: details.referralLink ?? null,
+const toSelect = (fields, extra = {}) => ({
+  id: true,
+  ...Object.fromEntries(fields.map((f) => [f, true])),
+  ...extra,
 });
 
-// =======================================================
-// NORMALIZE VALUES FOR COMPARISON
-// =======================================================
+/** Pick fields, turning undefined into null. */
+const pick = (source, fields) =>
+  Object.fromEntries(fields.map((f) => [f, source[f] ?? null]));
 
-const normalize = (value) => {
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
+const comparable = (value) =>
+  value instanceof Date ? value.getTime() : (value ?? null);
 
-  if (value === undefined) {
-    return null;
-  }
+const hasChanges = (next, current) =>
+  Object.keys(next).some((k) => comparable(next[k]) !== comparable(current[k]));
 
-  return value;
+const emailKey = (email) => email?.trim().toLowerCase() || null;
+
+const chunk = (arr, size = CHUNK_SIZE) => {
+  const out = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
 };
 
-const hasChanges = (source, target, fields) => {
-  return fields.some(
-    (field) =>
-      JSON.stringify(normalize(source[field])) !==
-      JSON.stringify(normalize(target[field])),
-  );
-};
+const addError = (errors, type, key, error) =>
+  errors.push({
+    type,
+    key,
+    error: error?.message || "Unknown error",
+  });
 
-// =======================================================
-// FIND EXISTING LIVE USER
-// 1. Match by ID
-// 2. Match by email
-// =======================================================
+/**
+ * Bulk create. Tries createMany per chunk; if a chunk fails it falls back
+ * to single creates so only the bad rows are reported.
+ * Returns the set of row ids that failed.
+ */
+const batchCreate = async (delegate, rows, type, errors, labelOf) => {
+  const failed = new Set();
+  let created = 0;
 
-const findLiveUser = async (user) => {
-  if (user.id) {
-    const byId = await livePrisma.user.findUnique({
-      where: {
-        id: user.id,
-      },
-    });
-
-    if (byId) {
-      return byId;
+  for (const part of chunk(rows)) {
+    try {
+      const res = await delegate.createMany({
+        data: part,
+        skipDuplicates: true,
+      });
+      created += res.count;
+    } catch {
+      for (const row of part) {
+        try {
+          await delegate.create({ data: row });
+          created++;
+        } catch (err) {
+          failed.add(row.id);
+          addError(errors, type, labelOf(row), err);
+        }
+      }
     }
   }
 
-  if (user.email?.trim()) {
-    return livePrisma.user.findUnique({
-      where: {
-        email: user.email.trim(),
-      },
-    });
+  return { created, failed };
+};
+
+/**
+ * Bulk update. `items` = [{ id, label, op }] where op is an un-awaited
+ * Prisma promise. Runs each chunk in one transaction; on failure falls back
+ * to running the chunk's ops one by one.
+ * Returns the set of ids that failed.
+ */
+const batchUpdate = async (items, type, errors) => {
+  const failed = new Set();
+  let updated = 0;
+
+  for (const part of chunk(items, 50)) {
+    try {
+      await livePrisma.$transaction(part.map((i) => i.op));
+      updated += part.length;
+    } catch {
+      for (const item of part) {
+        try {
+          await item.op;
+          updated++;
+        } catch (err) {
+          failed.add(item.id);
+          addError(errors, type, item.label, err);
+        }
+      }
+    }
   }
 
-  return null;
+  return { updated, failed };
 };
 
 // =======================================================
-// GET MATCHING LIVE ROLE ID USING ROLE SLUG
+// 2. SYNC ROLES  (matched by slug)
+// Returns Map<localRoleId, liveRoleId> and the set of failed local ids
 // =======================================================
 
-const getLiveRoleId = async (localRoleId) => {
-  // Find role in LOCAL database
-  const localRole = await localPrisma.userRole.findUnique({
-    where: {
-      id: localRoleId,
-    },
-    select: {
-      id: true,
-      slug: true,
-    },
-  });
+async function syncRoles(stats, errors) {
+  const [localRoles, liveRoles] = await Promise.all([
+    localPrisma.userRole.findMany({
+      select: toSelect([...ROLE_FIELDS, "slug", "parentId"]),
+      orderBy: { id: "asc" },
+    }),
+    livePrisma.userRole.findMany({
+      select: toSelect([...ROLE_FIELDS, "slug", "parentId"]),
+    }),
+  ]);
 
-  if (!localRole) {
-    throw new Error(
-      `Local role not found for roleId: ${localRoleId}`,
-    );
+  stats.total = localRoles.length;
+
+  const liveBySlug = new Map(liveRoles.map((r) => [r.slug, r]));
+  const roleIdMap = new Map(); // local id -> live id
+  const failedLocalIds = new Set();
+
+  const toCreate = [];
+  const toUpdate = [];
+
+  for (const role of localRoles) {
+    const data = pick(role, ROLE_FIELDS);
+    const live = liveBySlug.get(role.slug);
+
+    if (!live) {
+      roleIdMap.set(role.id, role.id); // preserve local id
+      // parentId is set in a second pass so ordering never matters
+      toCreate.push({ id: role.id, slug: role.slug, ...data, parentId: null });
+    } else {
+      roleIdMap.set(role.id, live.id);
+
+      if (hasChanges(data, live)) {
+        toUpdate.push({
+          id: role.id,
+          label: role.slug,
+          op: livePrisma.userRole.update({ where: { id: live.id }, data }),
+        });
+      } else {
+        stats.skipped++;
+      }
+    }
   }
 
-  if (!localRole.slug) {
-    throw new Error(
-      `Local role slug is missing for roleId: ${localRoleId}`,
-    );
+  // ---- create / update
+  const createRes = await batchCreate(
+    livePrisma.userRole,
+    toCreate,
+    "ROLE",
+    errors,
+    (r) => r.slug,
+  );
+  stats.created += createRes.created;
+  createRes.failed.forEach((id) => failedLocalIds.add(id));
+
+  const updateRes = await batchUpdate(toUpdate, "ROLE", errors);
+  stats.updated += updateRes.updated;
+  updateRes.failed.forEach((id) => failedLocalIds.add(id));
+
+  // ---- second pass: remap parentId to live ids
+  const currentParent = new Map(
+    liveRoles.map((r) => [r.id, r.parentId ?? null]),
+  );
+  const parentUpdates = [];
+
+  for (const role of localRoles) {
+    if (failedLocalIds.has(role.id)) continue;
+
+    const liveId = roleIdMap.get(role.id);
+    const desired = role.parentId
+      ? (roleIdMap.get(role.parentId) ?? null)
+      : null;
+
+    if ((currentParent.get(liveId) ?? null) !== desired) {
+      parentUpdates.push({
+        id: role.id,
+        label: `${role.slug} (parent)`,
+        op: livePrisma.userRole.update({
+          where: { id: liveId },
+          data: { parentId: desired },
+        }),
+      });
+    }
   }
 
-  // Find matching role in LIVE database
-  const liveRole = await livePrisma.userRole.findUnique({
-    where: {
-      slug: localRole.slug,
-    },
-    select: {
-      id: true,
-      slug: true,
-    },
-  });
+  const parentRes = await batchUpdate(parentUpdates, "ROLE_PARENT", errors);
+  parentRes.failed.forEach((id) => failedLocalIds.add(id));
 
-  if (!liveRole) {
-    throw new Error(
-      `Role "${localRole.slug}" does not exist in LIVE database. Please synchronize roles first.`,
-    );
-  }
+  stats.failed = failedLocalIds.size;
 
-  return liveRole.id;
-};
+  return { roleIdMap, failedLocalIds };
+}
 
 // =======================================================
-// SYNC USER DETAILS
-// Uses the matched LIVE user's ID.
+// 1. SYNC PERMISSIONS  (matched by slug)
+// Returns Map<localPermId, livePermId> and the set of failed local ids
 // =======================================================
 
-const syncUserDetails = async (localDetails, liveUserId, stats) => {
-  if (!localDetails) {
-    // Do not delete existing LIVE details if local details are absent.
-    return;
+async function syncPermissions(stats, errors) {
+  const [localPerms, livePerms] = await Promise.all([
+    localPrisma.userPermission.findMany({
+      select: toSelect([...PERMISSION_FIELDS, "slug"]),
+    }),
+    livePrisma.userPermission.findMany({
+      select: toSelect([...PERMISSION_FIELDS, "slug"]),
+    }),
+  ]);
+
+  stats.permissions.total = localPerms.length;
+
+  const liveBySlug = new Map(livePerms.map((p) => [p.slug, p]));
+  const permIdMap = new Map();
+  const toCreate = [];
+  const toUpdate = [];
+
+  for (const perm of localPerms) {
+    const data = pick(perm, PERMISSION_FIELDS);
+    const live = liveBySlug.get(perm.slug);
+
+    if (!live) {
+      permIdMap.set(perm.id, perm.id);
+      toCreate.push({ id: perm.id, slug: perm.slug, ...data });
+    } else {
+      permIdMap.set(perm.id, live.id);
+      if (hasChanges(data, live)) {
+        toUpdate.push({
+          id: perm.id,
+          label: perm.slug,
+          op: livePrisma.userPermission.update({
+            where: { id: live.id },
+            data,
+          }),
+        });
+      } else {
+        stats.permissions.skipped++;
+      }
+    }
   }
 
-  const detailsData = getUserDetailsData(localDetails);
+  const c = await batchCreate(
+    livePrisma.userPermission,
+    toCreate,
+    "PERMISSION",
+    errors,
+    (p) => p.slug,
+  );
+  const u = await batchUpdate(toUpdate, "PERMISSION", errors);
 
-  const existingDetails = await livePrisma.user_details.findUnique({
-    where: {
-      userId: liveUserId,
-    },
-  });
+  stats.permissions.created += c.created;
+  stats.permissions.updated += u.updated;
+  const failedPermIds = new Set([...c.failed, ...u.failed]);
+  stats.permissions.failed += failedPermIds.size;
 
-  // -----------------------------------------------------
-  // CREATE USER DETAILS
-  // -----------------------------------------------------
+  return { permIdMap, failedPermIds };
+}
 
-  if (!existingDetails) {
-    await livePrisma.user_details.create({
-      data: {
-        userId: liveUserId,
-        ...detailsData,
-      },
-    });
+// =======================================================
+// 3. SYNC ROLE <-> PERMISSION LINKS
+// Runs after both roles and permissions exist in LIVE
+// =======================================================
 
-    stats.detailsCreated++;
+async function syncRolePermissions(
+  permIdMap,
+  failedPermIds,
+  roleIdMap,
+  failedRoleIds,
+  stats,
+  errors,
+  prune,
+) {
+  const [localLinks, liveLinks] = await Promise.all([
+    localPrisma.userRolePermission.findMany({
+      select: { roleId: true, permissionId: true },
+    }),
+    livePrisma.userRolePermission.findMany({
+      select: { id: true, roleId: true, permissionId: true },
+    }),
+  ]);
 
-    console.log(
-      `[USER SYNC] User details created for ${liveUserId}`,
-    );
-
-    return;
+  const desired = new Map(); // key -> row
+  for (const link of localLinks) {
+    if (failedRoleIds.has(link.roleId)) continue;
+    const roleId = roleIdMap.get(link.roleId);
+    const permissionId = permIdMap.get(link.permissionId);
+    if (!roleId || !permissionId || failedPermIds.has(link.permissionId)) continue;
+    desired.set(`${roleId}:${permissionId}`, { roleId, permissionId });
   }
 
-  // -----------------------------------------------------
-  // CHECK FOR CHANGES
-  // -----------------------------------------------------
-
-  const detailFields = Object.keys(detailsData);
-
-  const changed = hasChanges(
-    detailsData,
-    existingDetails,
-    detailFields,
+  const existingKeys = new Set(
+    liveLinks.map((l) => `${l.roleId}:${l.permissionId}`),
   );
 
-  if (!changed) {
-    stats.detailsSkipped++;
-    return;
+  const missing = [...desired.entries()]
+    .filter(([key]) => !existingKeys.has(key))
+    .map(([, row]) => row);
+
+  for (const part of chunk(missing, 500)) {
+    try {
+      const res = await livePrisma.userRolePermission.createMany({
+        data: part,
+        skipDuplicates: true,
+      });
+      stats.permissions.linksCreated += res.count;
+    } catch (err) {
+      addError(errors, "ROLE_PERMISSION", `${part.length} links`, err);
+    }
   }
 
-  // -----------------------------------------------------
-  // UPDATE USER DETAILS
-  // -----------------------------------------------------
+  if (prune) {
+    const syncedRoleIds = new Set(roleIdMap.values());
+    const extraIds = liveLinks
+      .filter(
+        (l) =>
+          syncedRoleIds.has(l.roleId) &&
+          !desired.has(`${l.roleId}:${l.permissionId}`),
+      )
+      .map((l) => l.id);
 
-  await livePrisma.user_details.update({
-    where: {
-      userId: liveUserId,
-    },
-    data: detailsData,
+    for (const part of chunk(extraIds, 500)) {
+      try {
+        const res = await livePrisma.userRolePermission.deleteMany({
+          where: { id: { in: part } },
+        });
+        stats.permissions.linksRemoved += res.count;
+      } catch (err) {
+        addError(errors, "ROLE_PERMISSION_PRUNE", `${part.length} links`, err);
+      }
+    }
+  }
+}
+
+// =======================================================
+// 4. SYNC USERS
+// Returns Map<localUserId, liveUserId> and failed local ids
+// =======================================================
+
+async function syncUsers(localUsers, roleIdMap, failedRoleIds, stats, errors) {
+  stats.total = localUsers.length;
+
+  // One query for all live users instead of 1-2 per user
+  const liveUsers = await livePrisma.user.findMany({
+    select: toSelect(USER_FIELDS),
   });
 
-  stats.detailsUpdated++;
+  const liveById = new Map(liveUsers.map((u) => [u.id, u]));
+  const liveByEmail = new Map(liveUsers.map((u) => [emailKey(u.email), u]));
 
-  console.log(
-    `[USER SYNC] User details updated for ${liveUserId}`,
+  // ---- pass 1: resolve live id for every local user
+  const userIdMap = new Map();
+  const failedLocalIds = new Set();
+  const resolved = []; // { user, live }
+
+  for (const user of localUsers) {
+    const byId = liveById.get(user.id);
+    const byEmail = liveByEmail.get(emailKey(user.email));
+
+    // Same id in live but the email belongs to a different live user -> unsafe
+    if (byId && byEmail && byId.id !== byEmail.id) {
+      failedLocalIds.add(user.id);
+      addError(
+        errors,
+        "USER",
+        user.email,
+        new Error(
+          `Conflict: id ${user.id} and email belong to different LIVE users.`,
+        ),
+      );
+      continue;
+    }
+
+    const live = byId || byEmail || null;
+    userIdMap.set(user.id, live ? live.id : user.id);
+    resolved.push({ user, live });
+  }
+
+  // ---- pass 2: build create / update lists
+  const toCreate = [];
+  const toUpdate = [];
+
+  for (const { user, live } of resolved) {
+    const liveRoleId = roleIdMap.get(user.roleId);
+
+    if (!liveRoleId || failedRoleIds.has(user.roleId)) {
+      failedLocalIds.add(user.id);
+      addError(
+        errors,
+        "USER",
+        user.email,
+        new Error(`Role ${user.roleId} could not be resolved in LIVE.`),
+      );
+      continue;
+    }
+
+    const data = {
+      ...pick(user, USER_FIELDS),
+      email: user.email.trim(),
+      roleId: liveRoleId,
+      invitedByUserId: user.invitedByUserId
+        ? (userIdMap.get(user.invitedByUserId) ?? null)
+        : null,
+    };
+
+    if (!live) {
+      toCreate.push({ id: user.id, ...data }); // password intentionally omitted
+    } else if (hasChanges(data, live)) {
+      toUpdate.push({
+        id: user.id,
+        label: user.email,
+        op: livePrisma.user.update({ where: { id: live.id }, data }),
+      });
+    } else {
+      stats.skipped++;
+    }
+  }
+
+  const c = await batchCreate(
+    livePrisma.user,
+    toCreate,
+    "USER",
+    errors,
+    (r) => r.email,
   );
-};
+  const u = await batchUpdate(toUpdate, "USER", errors);
+
+  stats.created += c.created;
+  stats.updated += u.updated;
+
+  c.failed.forEach((id) => failedLocalIds.add(id));
+  u.failed.forEach((id) => failedLocalIds.add(id));
+  stats.failed = failedLocalIds.size;
+
+  return { userIdMap, failedLocalIds };
+}
 
 // =======================================================
-// POST - SYNC USERS AND USER DETAILS
-// LOCAL TO LIVE
+// 5. SYNC USER DETAILS
 // =======================================================
 
-export async function POST() {
+async function syncUserDetails(localUsers, userIdMap, failedUserIds, stats, errors) {
+  const withDetails = localUsers.filter(
+    (u) => u.user_details && !failedUserIds.has(u.id),
+  );
+
+  stats.total = withDetails.length;
+  if (withDetails.length === 0) return;
+
+  // One query for all live details
+  const liveDetails = await livePrisma.user_details.findMany({
+    select: { userId: true, ...toSelect(DETAIL_FIELDS) },
+  });
+  const liveByUserId = new Map(liveDetails.map((d) => [d.userId, d]));
+
+  const toCreate = [];
+  const toUpdate = [];
+
+  for (const user of withDetails) {
+    const liveUserId = userIdMap.get(user.id);
+    const data = {
+      ...pick(user.user_details, DETAIL_FIELDS),
+      availability: user.user_details.availability ?? "available",
+      publicProfile: user.user_details.publicProfile,
+    };
+    const live = liveByUserId.get(liveUserId);
+
+    if (!live) {
+      toCreate.push({ id: user.user_details.id, userId: liveUserId, ...data });
+    } else if (hasChanges(data, live)) {
+      toUpdate.push({
+        id: user.id,
+        label: user.email,
+        op: livePrisma.user_details.update({
+          where: { userId: liveUserId },
+          data,
+        }),
+      });
+    } else {
+      stats.skipped++;
+    }
+  }
+
+  // Details rows may not have a client-supplied id; strip it if undefined
+  const createRows = toCreate.map((r) =>
+    r.id === undefined ? (({ id, ...rest }) => rest)(r) : r,
+  );
+
+  const c = await batchCreate(
+    livePrisma.user_details,
+    createRows,
+    "USER_DETAILS",
+    errors,
+    (r) => r.userId,
+  );
+  const u = await batchUpdate(toUpdate, "USER_DETAILS", errors);
+
+  stats.created += c.created;
+  stats.updated += u.updated;
+  stats.failed += c.failed.size + u.failed.size;
+}
+
+// =======================================================
+// POST - SYNC (LOCAL -> LIVE)
+// Order: UserPermission -> UserRole -> UserRolePermission -> User -> UserDetails
+//   ?prune=true   remove live role-permission links not present locally
+// =======================================================
+
+export async function POST(request) {
   const startedAt = new Date();
 
-  if (userSyncRunning) {
+  if (syncRunning) {
     return NextResponse.json(
-      {
-        success: false,
-        message: "User sync is already running.",
-        running: true,
-      },
+      { success: false, message: "Sync is already running.", running: true },
       { status: 409 },
     );
   }
 
-  userSyncRunning = true;
+  syncRunning = true;
+
+  const { searchParams } = new URL(request.url);
+  const prune = searchParams.get("prune") === "true";
 
   const stats = {
-    total: 0,
-    created: 0,
-    updated: 0,
-    skipped: 0,
-    failed: 0,
-
-    detailsTotal: 0,
-    detailsCreated: 0,
-    detailsUpdated: 0,
-    detailsSkipped: 0,
-    detailsFailed: 0,
+    roles: counter(),
+    users: counter(),
+    details: counter(),
+    permissions: {
+      ...counter(),
+      linksCreated: 0,
+      linksRemoved: 0,
+    },
   };
-
   const errors = [];
 
   try {
-    // ---------------------------------------------------
-    // CHECK LIVE DATABASE CONFIGURATION
-    // ---------------------------------------------------
-
     if (!process.env.LIVE_DATABASE_URL) {
       throw new Error("LIVE_DATABASE_URL is not configured.");
     }
 
-    // ---------------------------------------------------
-    // CHECK DATABASE CONNECTIONS
-    // ---------------------------------------------------
+    await Promise.all([
+      localPrisma.$queryRaw`SELECT 1`,
+      livePrisma.$queryRaw`SELECT 1`,
+    ]);
 
-    await localPrisma.$queryRaw`SELECT 1`;
-    await livePrisma.$queryRaw`SELECT 1`;
+    // 1. Permissions
+    const { permIdMap, failedPermIds } = await syncPermissions(stats, errors);
 
-    // ---------------------------------------------------
-    // GET LOCAL USERS WITH USER DETAILS
-    // ---------------------------------------------------
+    // 2. Roles (users depend on live role ids)
+    const { roleIdMap, failedLocalIds: failedRoleIds } = await syncRoles(
+      stats.roles,
+      errors,
+    );
 
-    const users = await localPrisma.user.findMany({
-      include: {
+    // 3. Role <-> permission links (needs both of the above)
+    await syncRolePermissions(
+      permIdMap,
+      failedPermIds,
+      roleIdMap,
+      failedRoleIds,
+      stats,
+      errors,
+      prune,
+    );
+
+    // 4. Users (password / sessions / accounts are never copied)
+    const localUsers = await localPrisma.user.findMany({
+      select: {
+        ...toSelect(USER_FIELDS),
         user_details: true,
       },
-      orderBy: {
-        id: "asc",
-      },
+      orderBy: { id: "asc" },
     });
 
-    stats.total = users.length;
+    const { userIdMap, failedLocalIds: failedUserIds } = await syncUsers(
+      localUsers,
+      roleIdMap,
+      failedRoleIds,
+      stats.users,
+      errors,
+    );
 
-    stats.detailsTotal = users.filter(
-      (user) => user.user_details,
-    ).length;
-
-    if (users.length === 0) {
-      return NextResponse.json({
-        success: true,
-        message: "No users found to synchronize.",
-        direction: "LOCAL_TO_LIVE",
-        stats,
-        errors,
-        startedAt,
-        completedAt: new Date(),
-      });
-    }
-
-    // ---------------------------------------------------
-    // PROCESS EACH USER
-    // ---------------------------------------------------
-
-    for (const user of users) {
-      let liveUser = null;
-
-      try {
-        // ===============================================
-        // FIND MATCHING LIVE USER
-        // ===============================================
-
-        liveUser = await findLiveUser(user);
-
-        // ===============================================
-        // GET MATCHING LIVE ROLE ID
-        // ===============================================
-
-        const liveRoleId = await getLiveRoleId(user.roleId);
-
-        // ===============================================
-        // PREPARE USER DATA
-        // ===============================================
-
-        const userData = getUserData(user, liveRoleId);
-
-        // ===============================================
-        // CREATE LIVE USER
-        // ===============================================
-
-        if (!liveUser) {
-          /*
-           * Preserve local ID for newly created users.
-           * Use LIVE role ID instead of LOCAL role ID.
-           * Password is intentionally not copied.
-           */
-
-          const createdUser = await livePrisma.user.create({
-            data: {
-              id: user.id,
-              ...userData,
-            },
-          });
-
-          stats.created++;
-
-          liveUser = createdUser;
-
-          console.log(
-            `[USER SYNC] Created user: ${user.email}`,
-          );
-        } else {
-          // =============================================
-          // CHECK USER CHANGES
-          // =============================================
-
-          const userFields = Object.keys(userData);
-
-          const changed = hasChanges(
-            userData,
-            liveUser,
-            userFields,
-          );
-
-          // =============================================
-          // UPDATE EXISTING USER
-          // =============================================
-
-          if (changed) {
-            liveUser = await livePrisma.user.update({
-              where: {
-                id: liveUser.id,
-              },
-              data: userData,
-            });
-
-            stats.updated++;
-
-            console.log(
-              `[USER SYNC] Updated user: ${user.email}`,
-            );
-          } else {
-            stats.skipped++;
-          }
-        }
-
-        // ===============================================
-        // SYNC USER DETAILS
-        // ===============================================
-
-        if (user.user_details) {
-          try {
-            await syncUserDetails(
-              user.user_details,
-              liveUser.id,
-              stats,
-            );
-          } catch (detailsError) {
-            stats.detailsFailed++;
-
-            errors.push({
-              type: "USER_DETAILS",
-              userId: user.id,
-              email: user.email,
-              error:
-                detailsError?.message ||
-                "Unknown user details sync error.",
-            });
-
-            console.error(
-              `[USER DETAILS SYNC ERROR] ${user.email}:`,
-              detailsError,
-            );
-          }
-        }
-      } catch (userError) {
-        stats.failed++;
-
-        errors.push({
-          type: "USER",
-          id: user.id,
-          email: user.email,
-          error:
-            userError?.message ||
-            "Unknown user sync error.",
-        });
-
-        console.error(
-          `[USER SYNC ERROR] ${user.email}:`,
-          userError,
-        );
-      }
-    }
-
-    // ---------------------------------------------------
-    // BUILD RESULT MESSAGE
-    // ---------------------------------------------------
+    // 5. User details
+    await syncUserDetails(
+      localUsers,
+      userIdMap,
+      failedUserIds,
+      stats.details,
+      errors,
+    );
 
     const totalFailures =
-      stats.failed + stats.detailsFailed;
+      stats.roles.failed +
+      stats.users.failed +
+      stats.details.failed +
+      stats.permissions.failed;
 
-    let message = "User synchronization completed.";
+    const changed =
+      stats.roles.created + stats.roles.updated +
+      stats.users.created + stats.users.updated +
+      stats.details.created + stats.details.updated +
+      stats.permissions.created + stats.permissions.updated +
+      stats.permissions.linksCreated + stats.permissions.linksRemoved;
 
-    if (totalFailures > 0) {
-      message = "User synchronization completed with errors.";
-    } else if (
-      stats.created === 0 &&
-      stats.updated === 0 &&
-      stats.detailsCreated === 0 &&
-      stats.detailsUpdated === 0
-    ) {
-      message =
-        "User synchronization completed. No changes were required.";
-    }
-
-    // ---------------------------------------------------
-    // RESPONSE
-    // ---------------------------------------------------
+    const message =
+      totalFailures > 0
+        ? "Synchronization completed with errors."
+        : changed === 0
+          ? "Synchronization completed. No changes were required."
+          : "Synchronization completed.";
 
     return NextResponse.json(
       {
         success: totalFailures === 0,
         message,
         direction: "LOCAL_TO_LIVE",
-
-        stats: {
-          total: stats.total,
-          created: stats.created,
-          updated: stats.updated,
-          skipped: stats.skipped,
-          failed: stats.failed,
-
-          detailsTotal: stats.detailsTotal,
-          detailsCreated: stats.detailsCreated,
-          detailsUpdated: stats.detailsUpdated,
-          detailsSkipped: stats.detailsSkipped,
-          detailsFailed: stats.detailsFailed,
-        },
-
+        stats,
         errors,
         startedAt,
         completedAt: new Date(),
+        durationMs: Date.now() - startedAt.getTime(),
       },
-      {
-        status: totalFailures > 0 ? 207 : 200,
-      },
+      { status: totalFailures > 0 ? 207 : 200 },
     );
   } catch (error) {
-    console.error("[USER SYNC FATAL ERROR]", error);
+    console.error("[SYNC FATAL ERROR]", error);
 
     return NextResponse.json(
       {
         success: false,
-        message:
-          error?.message || "User synchronization failed.",
+        message: error?.message || "Synchronization failed.",
         direction: "LOCAL_TO_LIVE",
         stats,
         errors,
@@ -536,7 +722,7 @@ export async function POST() {
       { status: 500 },
     );
   } finally {
-    userSyncRunning = false;
+    syncRunning = false;
   }
 }
 
@@ -547,7 +733,7 @@ export async function POST() {
 export async function GET() {
   return NextResponse.json({
     success: true,
-    running: userSyncRunning,
+    running: syncRunning,
     direction: "LOCAL_TO_LIVE",
     environment: process.env.NODE_ENV || "development",
     liveConfigured: Boolean(process.env.LIVE_DATABASE_URL),

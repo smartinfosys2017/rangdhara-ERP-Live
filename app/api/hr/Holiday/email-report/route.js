@@ -99,6 +99,90 @@ function normalizeSelectedIds(input) {
   return [...new Set(input.map((id) => String(id).trim()))];
 }
 
+function formatCustomFieldValue(value) {
+  if (value === null || value === undefined || value === "") {
+    return "";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (Array.isArray(value)) {
+    return value
+      .map((item) =>
+        typeof item === "object" && item !== null
+          ? JSON.stringify(item)
+          : String(item)
+      )
+      .join(", ");
+  }
+
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
+}
+
+// ---------------------------------------------------
+// USER NAMES
+// ---------------------------------------------------
+
+const CREATED_BY_FIELD = "createby";
+const UPDATED_BY_FIELD = "updateby";
+
+function getUserDisplayName(user) {
+  return user?.name || user?.email || "";
+}
+
+async function buildUserNameMap(records) {
+  const ids = [
+    ...new Set(
+      records
+        .flatMap((record) => [
+          record?.[CREATED_BY_FIELD],
+          record?.[UPDATED_BY_FIELD],
+        ])
+        .filter(Boolean)
+        .map(String)
+    ),
+  ];
+
+  if (ids.length === 0) return new Map();
+
+  const userIds = [
+    ...new Set(
+      holidays
+        .flatMap((holiday) => [holiday.createby, holiday.updateby])
+        .filter(Boolean)
+        .map(String)
+    ),
+  ];
+
+  const users = userIds.length
+    ? await prisma.user.findMany({
+      where: {
+        id: {
+          in: userIds,
+        },
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+      },
+    })
+    : [];
+
+  const userMap = new Map(
+    users.map((user) => [
+      String(user.id),
+      getUserDisplayName(user),
+    ])
+  );
+}
+
 // POST /api/hr/Holiday/email-report\
 
 export async function POST(request) {
@@ -309,9 +393,12 @@ export async function POST(request) {
         fromDate: true,
         toDate: true,
         description: true,
+        customFields: true,
         status: true,
         createdAt: true,
+        createby: true,
         updatedAt: true,
+        updateby: true,
       },
     });
 
@@ -325,34 +412,80 @@ export async function POST(request) {
       );
     }
 
+    const userIds = [
+      ...new Set(
+        holidays
+          .flatMap((holiday) => [holiday.createby, holiday.updateby])
+          .filter(Boolean)
+      ),
+    ];
+
+    const users = await prisma.user.findMany({
+      where: {
+        id: {
+          in: userIds,
+        },
+      },
+      select: {
+        id: true,
+        name: true,
+      },
+    });
+
+    const userMap = new Map(
+      users.map((user) => [
+        user.id,
+        user.name ||
+        [user.firstName, user.lastName].filter(Boolean).join(" "),
+      ])
+    );
+
     // 6. Generate Excel attachment when requested
     let attachments = [];
     let fileName = null;
 
     if (attachExcel) {
-      const rows = holidays.map((holiday) => ({
-        ID: holiday.id,
-        "Holiday Name": holiday.name ?? "",
-        "From Date": formatDate(holiday.fromDate),
-        "To Date": formatDate(holiday.toDate),
-        Description: holiday.description ?? "",
-        Status: holiday.status ? "Active" : "Inactive",
-        "Created Date": formatDate(holiday.createdAt),
-        "Updated Date": formatDate(holiday.updatedAt),
-      }));
+      const rows = holidays.map((holiday) => {
+        const customFields =
+          holiday.customFields &&
+            typeof holiday.customFields === "object" &&
+            !Array.isArray(holiday.customFields)
+            ? holiday.customFields
+            : {};
+
+        return {
+          ID: holiday.id,
+          "Holiday Name": holiday.name ?? "",
+          "From Date": formatDate(holiday.fromDate),
+          "To Date": formatDate(holiday.toDate),
+          Description: holiday.description ?? "",
+
+          ...Object.fromEntries(
+            Object.entries(customFields).map(([key, value]) => [
+              key,
+              formatCustomFieldValue(value),
+            ])
+          ),
+
+          Status: holiday.status ? "Active" : "Inactive",
+          "Created Date": formatDate(holiday.createdAt),
+          "Created By": userMap.get(holiday.createby) || "",
+          "Updated Date": formatDate(holiday.updatedAt),
+          "Updated By": userMap.get(holiday.updateby) || "",
+        };
+      });
 
       const worksheet = XLSX.utils.json_to_sheet(rows);
 
-      worksheet["!cols"] = [
-        { wch: 38 },
-        { wch: 28 },
-        { wch: 22 },
-        { wch: 22 },
-        { wch: 45 },
-        { wch: 16 },
-        { wch: 24 },
-        { wch: 24 },
-      ];
+      worksheet["!cols"] = Object.keys(rows[0]).map((key) => ({
+        wch:
+          key === "ID" ? 38 :
+            key === "Description" ? 45 :
+              key.includes("Date") ? 22 :
+                key.includes("By") ? 25 :
+                  key === "Holiday Name" ? 28 :
+                    20,
+      }));
 
       const workbook = XLSX.utils.book_new();
 
@@ -418,11 +551,10 @@ export async function POST(request) {
         </p>
 
         <p>
-          ${
-            attachExcel
-              ? "The Excel report is attached to this email."
-              : "No Excel attachment was requested."
-          }
+          ${attachExcel
+        ? "The Excel report is attached to this email."
+        : "No Excel attachment was requested."
+      }
         </p>
 
         <p>Regards,<br>HR Management Team</p>

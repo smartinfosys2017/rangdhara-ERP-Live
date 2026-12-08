@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { toast } from "sonner";
 import { format } from "date-fns";
-import { Calendar as CalendarIcon, ArrowRight, ArrowLeftRight } from "lucide-react";
+import { Calendar as CalendarIcon, ArrowRight, ArrowLeftRight, ChevronDown, ChevronsUpDown, Check, } from "lucide-react";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 
 import { apiFetch } from "@/lib/api";
@@ -19,6 +19,13 @@ import {
   DialogTitle,
   DialogBody,
 } from "@/components/ui/dialog";
+import {
+  Command,
+  CommandEmpty,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Calendar } from "@/components/ui/calendar";
@@ -480,10 +487,16 @@ function DateTimePicker({
 // PAGINATED SEARCH SELECT
 // --------------------------------------------------
 
+
+// --------------------------------------------------
+// PAGINATED SEARCH SELECT
+// --------------------------------------------------
+
 function PaginatedSearchSelect({
   endpoint,
   value,
   onChange,
+  onSelect,
   placeholder = "Select an option",
   searchPlaceholder = "Search...",
   getLabel,
@@ -494,6 +507,19 @@ function PaginatedSearchSelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState([]);
+  const [chosen, setChosen] = useState(null);
+
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const debouncedQuery = useDebouncedValue(query.trim(), 300);
+
+  // --------------------------------------------------
+  // FILTER OPTIONS
+  // --------------------------------------------------
 
   const filteredOptions = useMemo(() => {
     if (!filterOptions) return options;
@@ -501,92 +527,185 @@ function PaginatedSearchSelect({
     return options.filter(filterOptions);
   }, [options, filterOptions]);
 
+  // --------------------------------------------------
+  // SELECTED OPTION (ADD / EDIT SUPPORT)
+  // --------------------------------------------------
+
   const selectedOption =
     filteredOptions.find(
       (item) => String(item.id) === String(value)
     ) ||
-    (selectedRecord && String(selectedRecord.id) === String(value)
+    (selectedRecord &&
+      String(selectedRecord.id) === String(value)
       ? selectedRecord
-      : undefined);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+      : null) ||
+    (chosen && String(chosen.id) === String(value)
+      ? chosen
+      : null);
 
-  const debouncedQuery = useDebouncedValue(query.trim(), 300);
+  // --------------------------------------------------
+  // BUILD API URL
+  // --------------------------------------------------
 
   const buildUrl = useCallback(
-    (pageNumber) =>
-      `${endpoint}?${new URLSearchParams({
+    (pageNumber) => {
+      const params = new URLSearchParams({
         page: String(pageNumber),
         limit: "100",
         query: debouncedQuery,
         status: "all",
-      })}`,
-    [endpoint, debouncedQuery],
+      });
+
+      const separator = endpoint.includes("?") ? "&" : "?";
+
+      return `${endpoint}${separator}${params.toString()}`;
+    },
+    [endpoint, debouncedQuery]
   );
 
-  // Fetch only while the dropdown is open.
+  // --------------------------------------------------
+  // FETCH OPTIONS
+  // --------------------------------------------------
+
   useEffect(() => {
     if (!open) return;
 
     let cancelled = false;
 
-    (async () => {
+    const fetchOptions = async () => {
       try {
         setLoading(true);
         setPage(1);
+        setTotalPages(1);
         setOptions([]);
 
-        const result = await fetchJson(buildUrl(1), "Failed to load options.");
+        const result = await fetchJson(
+          buildUrl(1),
+          "Failed to load options."
+        );
+
         if (cancelled) return;
 
         setOptions(getArray(result.data));
         setPage(Number(result.pagination?.page) || 1);
-        setTotalPages(Number(result.pagination?.totalPages) || 1);
+        setTotalPages(
+          Number(result.pagination?.totalPages) || 1
+        );
       } catch (error) {
         if (!cancelled) {
           setOptions([]);
           setTotalPages(1);
+
           console.error("DROPDOWN FETCH ERROR:", error);
-          showErrorToast(error.message || "Failed to load options.");
+
+          showErrorToast(
+            error.message || "Failed to load options."
+          );
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
-    })();
+    };
+
+    fetchOptions();
 
     return () => {
       cancelled = true;
     };
   }, [open, buildUrl]);
 
+  // --------------------------------------------------
+  // LOAD MORE OPTIONS
+  // --------------------------------------------------
+
   const loadMore = async () => {
-    if (loading || loadingMore || page >= totalPages) return;
+    if (
+      loading ||
+      loadingMore ||
+      page >= totalPages
+    ) {
+      return;
+    }
 
     const nextPage = page + 1;
 
     try {
       setLoadingMore(true);
 
-      const result = await fetchJson(buildUrl(nextPage), "Failed to load more options.");
+      const result = await fetchJson(
+        buildUrl(nextPage),
+        "Failed to load more options."
+      );
+
       const records = getArray(result.data);
 
       setOptions((previous) => {
-        const ids = new Set(previous.map((item) => String(item.id)));
-        return [...previous, ...records.filter((item) => !ids.has(String(item.id)))];
+        const existingIds = new Set(
+          previous.map((item) => String(item.id))
+        );
+
+        return [
+          ...previous,
+          ...records.filter(
+            (item) =>
+              !existingIds.has(String(item.id))
+          ),
+        ];
       });
 
-      setPage(Number(result.pagination?.page) || nextPage);
-      setTotalPages(Number(result.pagination?.totalPages) || totalPages);
+      setPage(
+        Number(result.pagination?.page) || nextPage
+      );
+
+      setTotalPages(
+        Number(result.pagination?.totalPages) || totalPages
+      );
     } catch (error) {
       console.error("DROPDOWN LOAD MORE ERROR:", error);
-      showErrorToast(error.message || "Failed to load more options.");
+
+      showErrorToast(
+        error.message || "Failed to load more options."
+      );
     } finally {
       setLoadingMore(false);
     }
   };
 
+  // --------------------------------------------------
+  // SELECT OPTION
+  // --------------------------------------------------
+
+  const handleSelect = (option) => {
+    if (!option) return;
+
+    setChosen(option);
+
+    onChange?.(String(option.id));
+    onSelect?.(option);
+
+    setOpen(false);
+    setQuery("");
+  };
+
+  // --------------------------------------------------
+  // CLEAR SELECTION
+  // --------------------------------------------------
+
+  const handleClear = () => {
+    setChosen(null);
+
+    onChange?.("");
+    onSelect?.(null);
+
+    setOpen(false);
+    setQuery("");
+  };
+
+  // --------------------------------------------------
+  // RENDER
+  // --------------------------------------------------
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -597,56 +716,113 @@ function PaginatedSearchSelect({
           disabled={disabled}
           className="w-full justify-between font-normal"
         >
-          <span className="truncate">{selectedOption ? getLabel(selectedOption) : placeholder}</span>
-          <span className="ml-2">⌄</span>
+          <span className="truncate">
+            {selectedOption
+              ? getLabel(selectedOption)
+              : placeholder}
+          </span>
+
+          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
 
-      <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] p-2">
-        <Input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={searchPlaceholder}
-          className="mb-2"
-        />
+      <PopoverContent
+        align="start"
+        className="w-[var(--radix-popover-trigger-width)] p-0"
+      >
+        <Command shouldFilter={false}>
+          {/* SELECTED COUNT */}
+          <div className="flex items-center justify-between border-b px-3 py-2">
+            <span className="text-sm text-muted-foreground">
+              {selectedOption ? "1 selected" : "0 selected"}
+            </span>
 
-        <div
-          className="max-h-56 overflow-y-auto"
-          onScroll={(event) => {
-            const el = event.currentTarget;
-            if (el.scrollTop + el.clientHeight >= el.scrollHeight - 30) loadMore();
-          }}
-        >
-          {loading ? (
-            <p className="py-4 text-center text-sm text-muted-foreground">Loading...</p>
-          ) : filteredOptions.length ? (
-            <>
-              {filteredOptions.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  className={`w-full rounded px-3 py-2 text-left text-sm hover:bg-muted ${String(value) === String(option.id) ? "bg-muted" : ""
-                    }`}
-                  onClick={() => {
-                    onChange(String(option.id), option);
-                    setOpen(false);
-                  }}
-                >
-                  {getLabel(option)}
-                </button>
-              ))}
+            {selectedOption && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs text-destructive hover:text-destructive"
+                onClick={handleClear}
+              >
+                Clear
+              </Button>
+            )}
+          </div>
 
-              {loadingMore && (
-                <p className="py-2 text-center text-xs text-muted-foreground">Loading more...</p>
-              )}
-              {!loadingMore && page >= totalPages && (
-                <p className="py-2 text-center text-xs text-muted-foreground">No more records</p>
-              )}
-            </>
-          ) : (
-            <p className="py-4 text-center text-sm text-muted-foreground">No records found.</p>
-          )}
-        </div>
+          {/* SEARCH */}
+          <CommandInput
+            value={query}
+            onValueChange={setQuery}
+            placeholder={searchPlaceholder}
+          />
+
+          {/* OPTIONS */}
+          <CommandList
+            className="max-h-56 overflow-y-auto"
+            onScroll={(event) => {
+              const element = event.currentTarget;
+
+              if (
+                element.scrollTop +
+                element.clientHeight >=
+                element.scrollHeight - 30
+              ) {
+                loadMore();
+              }
+            }}
+          >
+            {loading ? (
+              <div className="py-6 text-center text-sm text-muted-foreground">
+                Loading...
+              </div>
+            ) : filteredOptions.length > 0 ? (
+              <>
+                {filteredOptions.map((option) => {
+                  const isSelected =
+                    String(value) === String(option.id);
+
+                  return (
+                    <CommandItem
+                      key={option.id}
+                      value={`${option.id}-${getLabel(option)}`}
+                      onSelect={() => handleSelect(option)}
+                      className="cursor-pointer"
+                    >
+                      <Check
+                        className={`mr-2 h-4 w-4 shrink-0 ${isSelected
+                            ? "opacity-100"
+                            : "opacity-0"
+                          }`}
+                      />
+
+                      <span className="truncate">
+                        {getLabel(option)}
+                      </span>
+                    </CommandItem>
+                  );
+                })}
+
+                {loadingMore && (
+                  <div className="py-2 text-center text-xs text-muted-foreground">
+                    Loading more...
+                  </div>
+                )}
+
+                {!loadingMore &&
+                  page >= totalPages && (
+                    <div className="py-2 text-center text-xs text-muted-foreground">
+                      No more records
+                    </div>
+                  )}
+              </>
+            ) : (
+              <CommandEmpty>
+                No records found.
+              </CommandEmpty>
+            )}
+          </CommandList>
+        </Command>
       </PopoverContent>
     </Popover>
   );
@@ -1879,7 +2055,7 @@ export default function IssueReceiptEditDialog({ open, closeDialog, IssueReceipt
 
                 <div className="space-y-2">
                   <Label>
-                    User Role <span className="text-destructive">*</span>
+                    Receipt From User Role <span className="text-destructive">*</span>
                   </Label>
 
                   <Select
@@ -1903,7 +2079,7 @@ export default function IssueReceiptEditDialog({ open, closeDialog, IssueReceipt
 
                 <div className="space-y-2">
                   <Label>
-                    User <span className="text-destructive">*</span>
+                    Receipt From User <span className="text-destructive">*</span>
                   </Label>
 
                   <Select

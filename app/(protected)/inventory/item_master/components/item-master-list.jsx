@@ -1861,7 +1861,7 @@ export default function ItemMasterList() {
         accessorKey: "isDefault",
         id: "isDefault",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Is Default" column={column} visibility />
+          <DataGridColumnHeader title="Default" column={column} visibility />
         ),
         cell: ({ row }) => <span>{getYesNo(row.original.isDefault)}</span>,
         size: 100,
@@ -2192,47 +2192,7 @@ export default function ItemMasterList() {
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {selectedIds.length > 0 && (
-            <div className="">
-              <div className="flex flex-wrap gap-2">
-                {(canManage || canEdit) && (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={bulkLoading}
-                      onClick={() => setActiveDialogOpen(true)}
-                    >
-                      <CheckCircle className="mr-2 size-4" />
-                      {selectedIds.length} Mark Active
-                    </Button>
-
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={bulkLoading}
-                      onClick={() => setInactiveDialogOpen(true)}
-                    >
-                      <XCircle className="mr-2 size-4" />
-                      {selectedIds.length} Mark Inactive
-                    </Button>
-                  </>
-                )}
-
-                {canDelete && (
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    disabled={bulkLoading}
-                    onClick={handleBulkDelete}
-                  >
-                    <Trash2 className="mr-2 size-4" />
-                    {selectedIds.length} Delete Selected
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}<div
+          <div
             className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
             role="status"
             aria-live="polite"
@@ -2277,6 +2237,14 @@ export default function ItemMasterList() {
               Add Item
             </Button>
           )}
+          <DataGridColumnVisibility
+            table={table}
+            trigger={
+              <Button variant="outline">
+                <Settings2 />
+                Columns
+              </Button>
+            } />
           <StoreClientFiltersSheet
             trigger={
               <Button type="button" variant="outline">
@@ -2317,14 +2285,50 @@ export default function ItemMasterList() {
             handleSearch={handleSearch}
             setPagination={setPagination}
           />
-          <DataGridColumnVisibility
-            table={table}
-            trigger={
-              <Button variant="outline">
-                <Settings2 />
-                Columns
-              </Button>
-            } />
+
+        </div>
+        <div className="w-full">
+          {selectedIds.length > 0 && (
+            <div className="">
+              <div className="flex flex-wrap gap-2">
+                {(canManage || canEdit) && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={bulkLoading}
+                      onClick={() => setActiveDialogOpen(true)}
+                    >
+                      <CheckCircle className="mr-2 size-4" />
+                      {selectedIds.length} Mark Active
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={bulkLoading}
+                      onClick={() => setInactiveDialogOpen(true)}
+                    >
+                      <XCircle className="mr-2 size-4" />
+                      {selectedIds.length} Mark Inactive
+                    </Button>
+                  </>
+                )}
+
+                {canDelete && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={bulkLoading}
+                    onClick={handleBulkDelete}
+                  >
+                    <Trash2 className="mr-2 size-4" />
+                    {selectedIds.length} Delete Selected
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </CardHeader >
     );
@@ -2365,9 +2369,10 @@ export default function ItemMasterList() {
           {renderToolbar()}
 
           <CardTable>
-            <ScrollArea>
+            <ScrollArea className="w-full whitespace-nowrap rounded-md">
               <DataGridTable />
-              <ScrollBar orientation="horizontal" />
+              <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+              <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
             </ScrollArea>
           </CardTable>
 
@@ -2382,7 +2387,7 @@ export default function ItemMasterList() {
         open={addDialogOpen}
         closeDialog={() => setAddDialogOpen(false)}
         onSuccess={async (item) => {
-          setAddDialogOpen(false);
+          //setAddDialogOpen(false);
 
           await createItemMasterNotification({
             action: "created",

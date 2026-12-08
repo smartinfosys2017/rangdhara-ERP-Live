@@ -39,11 +39,12 @@ import {
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
+import { Checkbox } from "@/components/ui/checkbox";
 
 import ItemGroupCustomFields, {
   validateRequiredCustomFields,
 } from "../../custom-fields/import-custom-fields";
-
+import { SelectSearch } from "@/components/ui/select-search";
 // =======================================================
 // CONSTANTS
 // =======================================================
@@ -90,12 +91,12 @@ const showErrorToast = (message) => {
 // =======================================================
 // EMPTY FORM
 // =======================================================
-
 const EMPTY_FORM = {
   id: null,
   groupName: "",
   description: "",
   parentId: null,
+  isProduction: false,
   status: "true",
   isDefault: "false",
 };
@@ -211,6 +212,7 @@ export default function ItemGroupEditDialog({
         groupName: ItemGroup.groupName || "",
         description: ItemGroup.description || "",
         parentId: ItemGroup.parentId || null,
+        isProduction: Boolean(ItemGroup.isProduction),
         status: ItemGroup.status ? "true" : "false",
         isDefault: ItemGroup.isDefault ? "true" : "false",
       });
@@ -510,6 +512,7 @@ export default function ItemGroupEditDialog({
       groupName: form.groupName.trim(),
       description: form.description.trim() || null,
       parentId: form.parentId || null,
+      isProduction: form.isProduction,
       status: form.status === "true",
       isDefault: form.isDefault === "true",
       customFields: customFields ?? {},
@@ -581,7 +584,7 @@ export default function ItemGroupEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value) handleClose(); }} >
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
           <DialogTitle>Edit Item Group</DialogTitle>
@@ -591,263 +594,194 @@ export default function ItemGroupEditDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
-          <DialogBody className="space-y-6">
-            {/* GROUP NAME */}
+        <DialogBody className="space-y-6">
+          {/* GROUP NAME */}
 
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Group Name <span className="text-destructive">*</span>
-              </label>
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Group Name <span className="text-destructive">*</span>
+            </label>
 
-              <Input
-                value={form.groupName}
-                placeholder="Enter group name"
-                onChange={(e) => handleChange("groupName", e.target.value)}
+            <Input
+              value={form.groupName}
+              placeholder="Enter group name"
+              onChange={(e) => handleChange("groupName", e.target.value)}
+            />
+
+            {errors.groupName && (
+              <p className="mt-1 text-xs text-destructive">
+                {errors.groupName}
+              </p>
+            )}
+          </div>
+
+          {/* PARENT CATEGORY */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Parent Category
+            </label>
+
+            <SelectSearch
+              options={[
+                {
+                  value: "",
+                  label: "Root (No Parent)",
+                },
+                ...categories.map((category) => ({
+                  value: String(category.id),
+                  label: `${"— ".repeat(category.level || 0)}${category.groupName}`,
+                  disabled: false,
+                })),
+              ]}
+              value={form.parentId ? String(form.parentId) : ""}
+              onValueChange={(value) => {
+                handleParentSelect(value || null);
+              }}
+              placeholder={
+                categoriesLoading
+                  ? "Loading categories..."
+                  : "Root (No Parent)"
+              }
+              searchPlaceholder="Search category..."
+              emptyMessage={
+                categoriesLoading
+                  ? "Loading categories..."
+                  : "No categories found."
+              }
+              disabled={categoriesLoading}
+              triggerClassName="w-full"
+            />
+
+            {loadingMoreCategories && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Loading more categories...
+              </p>
+            )}
+
+            {!hasMoreCategories && categories.length > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                All categories loaded.
+              </p>
+            )}
+
+            {!categoriesLoading && categories.length === 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                No categories available.
+              </p>
+            )}
+
+            {errors.parentId && (
+              <p className="mt-1 text-xs text-destructive">
+                {errors.parentId}
+              </p>
+            )}
+
+            <p className="mt-1 text-xs text-muted-foreground">
+              Search and select a parent category, or select Root if this
+              category should not have a parent.
+            </p>
+          </div>
+
+          {/* IS PRODUCTION */}
+          {/* <div className="flex items-center gap-3">
+              <Checkbox
+                id="isProduction"
+                checked={form.isProduction}
+                onCheckedChange={(checked) =>
+                  handleChange("isProduction", checked === true)
+                }
               />
 
-              {errors.groupName && (
-                <p className="mt-1 text-xs text-destructive">
-                  {errors.groupName}
-                </p>
-              )}
-            </div>
-
-            {/* PARENT CATEGORY */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Parent Category
-              </label>
-
-              <Popover
-                open={parentDropdownOpen}
-                onOpenChange={(value) => {
-                  setParentDropdownOpen(value);
-
-                  if (!value) {
-                    setParentSearch("");
-                  }
-                }}
+              <label
+                htmlFor="isProduction"
+                className="cursor-pointer text-sm font-medium"
               >
-                <PopoverTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    role="combobox"
-                    aria-expanded={parentDropdownOpen}
-                    disabled={categoriesLoading}
-                    className="w-full justify-between font-normal"
-                  >
-                    <span className="truncate">
-                      {categoriesLoading
-                        ? "Loading categories..."
-                        : form.parentId
-                          ? selectedParent?.groupName ||
-                          "Select parent category"
-                          : "Root (No Parent)"}
-                    </span>
+                Is Production Item Group
+              </label>
+            </div> */}
 
-                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                  </Button>
-                </PopoverTrigger>
+          {/* DESCRIPTION */}
 
-                <PopoverContent
-                  align="start"
-                  className="w-[var(--radix-popover-trigger-width)] p-0"
-                >
-                  {/* SEARCH */}
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Description
+            </label>
 
-                  <div className="flex items-center border-b px-3">
-                    <Search className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+            <Textarea
+              rows={4}
+              value={form.description}
+              placeholder="Enter description"
+              onChange={(e) => handleChange("description", e.target.value)}
+            />
+          </div>
 
-                    <Input
-                      value={parentSearch}
-                      onChange={(e) => setParentSearch(e.target.value)}
-                      placeholder="Search category..."
-                      className="h-10 border-0 shadow-none focus-visible:ring-0"
-                    />
-                  </div>
+          {/* STATUS */}
 
-                  {/* SCROLLABLE CATEGORY LIST */}
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Status <span className="text-destructive">*</span>
+            </label>
 
-                  <div
-                    className="max-h-56 overflow-y-auto overscroll-contain"
-                    onScroll={handleCategoryScroll}
-                  >
-                    <div className="p-1">
-                      {/* ROOT CATEGORY */}
+            <Select
+              value={form.status}
+              onValueChange={(value) => handleChange("status", value)}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
 
-                      <button
-                        type="button"
-                        onClick={() => handleParentSelect(null)}
-                        className="flex w-full items-center justify-between rounded-sm px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                      >
-                        <span>Root (No Parent)</span>
+              <SelectContent>
+                <SelectItem value="true">Active</SelectItem>
+                <SelectItem value="false">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
 
-                        {!form.parentId && <Check className="h-4 w-4" />}
-                      </button>
+          {/* DEFAULT */}
 
-                      {/* CATEGORY OPTIONS */}
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Default <span className="text-destructive">*</span>
+            </label>
 
-                      {filteredParentOptions.length > 0 ? (
-                        filteredParentOptions.map((category) => (
-                          <button
-                            key={category.id}
-                            type="button"
-                            onClick={() => handleParentSelect(category.id)}
-                            className="flex w-full items-center justify-between rounded-sm px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                          >
-                            <span
-                              className="truncate"
-                              style={{
-                                paddingLeft: `${category.level * 16}px`,
-                              }}
-                            >
-                              {category.level > 0 && (
-                                <span className="mr-1 text-muted-foreground">
-                                  {Array(category.level).fill("—").join(" ")}
-                                </span>
-                              )}
+            <Select
+              value={form.isDefault}
+              onValueChange={(value) => handleChange("isDefault", value)}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
 
-                              {category.groupName}
-                            </span>
+              <SelectContent>
+                <SelectItem value="true">Yes</SelectItem>
+                <SelectItem value="false">No</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
 
-                            {form.parentId === category.id && (
-                              <Check className="ml-2 h-4 w-4 shrink-0" />
-                            )}
-                          </button>
-                        ))
-                      ) : (
-                        <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                          {categoriesLoading
-                            ? "Loading categories..."
-                            : "No categories found."}
-                        </p>
-                      )}
+          {/* CUSTOM FIELDS */}
 
-                      {/* LOADING MORE */}
+          <div className="space-y-4 border-t pt-5">
+            <div>
+              <h3 className="text-base font-semibold">Custom Fields</h3>
 
-                      {loadingMoreCategories && (
-                        <p className="py-3 text-center text-xs text-muted-foreground">
-                          Loading more categories...
-                        </p>
-                      )}
-
-                      {/* END OF LIST */}
-
-                      {!hasMoreCategories && categories.length > 0 && (
-                        <p className="py-3 text-center text-xs text-muted-foreground">
-                          All categories loaded.
-                        </p>
-                      )}
-
-                      {/* EMPTY STATE */}
-
-                      {!categoriesLoading && categories.length === 0 && (
-                        <p className="px-3 py-4 text-center text-sm text-muted-foreground">
-                          No categories available.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </PopoverContent>
-              </Popover>
-
-              {errors.parentId && (
-                <p className="mt-1 text-xs text-destructive">
-                  {errors.parentId}
-                </p>
-              )}
-
-              <p className="mt-1 text-xs text-muted-foreground">
-                Search and select a parent category, or select Root if this
-                category should not have a parent.
+              <p className="text-sm text-muted-foreground">
+                Additional item group information.
               </p>
             </div>
 
-            {/* DESCRIPTION */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Description
-              </label>
-
-              <Textarea
-                rows={4}
-                value={form.description}
-                placeholder="Enter description"
-                onChange={(e) => handleChange("description", e.target.value)}
-              />
-            </div>
-
-            {/* STATUS */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Status <span className="text-destructive">*</span>
-              </label>
-
-              <Select
-                value={form.status}
-                onValueChange={(value) => handleChange("status", value)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-
-                <SelectContent>
-                  <SelectItem value="true">Active</SelectItem>
-                  <SelectItem value="false">Inactive</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* DEFAULT */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Default Group <span className="text-destructive">*</span>
-              </label>
-
-              <Select
-                value={form.isDefault}
-                onValueChange={(value) => handleChange("isDefault", value)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-
-                <SelectContent>
-                  <SelectItem value="true">Yes</SelectItem>
-                  <SelectItem value="false">No</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* CUSTOM FIELDS */}
-
-            <div className="space-y-4 border-t pt-5">
-              <div>
-                <h3 className="text-base font-semibold">Custom Fields</h3>
-
-                <p className="text-sm text-muted-foreground">
-                  Additional item group information.
-                </p>
-              </div>
-
-              <ItemGroupCustomFields
-                moduleKey="item_group"
-                values={customFields}
-                onChange={setCustomFields}
-                onFieldsLoaded={(loadedFields) => {
-                  setCustomFieldDefinitions(loadedFields);
-                  setCustomFieldsReady(true);
-                }}
-              />
-            </div>
-          </DialogBody>
-        </ScrollArea>
+            <ItemGroupCustomFields
+              moduleKey="item_group"
+              values={customFields}
+              onChange={setCustomFields}
+              onFieldsLoaded={(loadedFields) => {
+                setCustomFieldDefinitions(loadedFields);
+                setCustomFieldsReady(true);
+              }}
+            />
+          </div>
+        </DialogBody>
 
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" onClick={handleClose}>

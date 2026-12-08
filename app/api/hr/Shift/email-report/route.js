@@ -99,6 +99,32 @@ function normalizeSelectedIds(input) {
   return [...new Set(input.map((id) => String(id).trim()))];
 }
 
+function formatCustomFieldValue(value) {
+  if (value === null || value === undefined || value === "") {
+    return "";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (Array.isArray(value)) {
+    return value
+      .map((item) =>
+        typeof item === "object" && item !== null
+          ? JSON.stringify(item)
+          : String(item)
+      )
+      .join(", ");
+  }
+
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
+}
+
 // POST /api/hr/Shift/email-report
 
 export async function POST(request) {
@@ -308,6 +334,9 @@ export async function POST(request) {
         name: true,
         description: true,
         status: true,
+        customFields: true,
+        createby: true,
+        updateby: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -323,30 +352,87 @@ export async function POST(request) {
       );
     }
 
+    // Fetch Created By and Updated By user names
+    const userIds = [
+      ...new Set(
+        shifts
+          .flatMap((shift) => [shift.createby, shift.updateby])
+          .filter(Boolean)
+      ),
+    ];
+
+    const users = await prisma.user.findMany({
+      where: {
+        id: {
+          in: userIds,
+        },
+      },
+      select: {
+        id: true,
+        name: true,
+      },
+    });
+
+    const userMap = new Map(
+      users.map((user) => [user.id, user.name])
+    );
+
+    // 6. Generate Excel attachment when requested
     // 6. Generate Excel attachment when requested
     let attachments = [];
     let fileName = null;
 
     if (attachExcel) {
-      const rows = shifts.map((shift) => ({
-        ID: shift.id,
-        "Shift Name": shift.name ?? "",
-        Description: shift.description ?? "",
-        Status: shift.status ? "Active" : "Inactive",
-        "Created Date": formatDate(shift.createdAt),
-        "Updated Date": formatDate(shift.updatedAt),
-      }));
+      // Collect all unique custom field keys
+      const customFieldKeys = [
+        ...new Set(
+          shifts.flatMap((shift) => {
+            const fields =
+              shift.customFields &&
+                typeof shift.customFields === "object" &&
+                !Array.isArray(shift.customFields)
+                ? shift.customFields
+                : {};
+
+            return Object.keys(fields);
+          })
+        ),
+      ];
+
+      const rows = shifts.map((shift) => {
+        const customFields =
+          shift.customFields &&
+            typeof shift.customFields === "object" &&
+            !Array.isArray(shift.customFields)
+            ? shift.customFields
+            : {};
+
+        return {
+          ID: shift.id,
+          "Shift Name": shift.name ?? "",
+          Description: shift.description ?? "",
+          Status: shift.status ? "Active" : "Inactive",
+
+          // Custom fields immediately after Status
+          ...Object.fromEntries(
+            customFieldKeys.map((key) => [
+              key,
+              formatCustomFieldValue(customFields[key]),
+            ])
+          ),
+
+          "Created Date": formatDate(shift.createdAt),
+          "Created By": userMap.get(shift.createby) || "-",
+          "Updated Date": formatDate(shift.updatedAt),
+          "Updated By": userMap.get(shift.updateby) || "-",
+        };
+      });
 
       const worksheet = XLSX.utils.json_to_sheet(rows);
 
-      worksheet["!cols"] = [
-        { wch: 38 },
-        { wch: 28 },
-        { wch: 45 },
-        { wch: 16 },
-        { wch: 24 },
-        { wch: 24 },
-      ];
+      worksheet["!cols"] = Object.keys(rows[0]).map((key) => ({
+        wch: Math.max(18, Math.min(35, key.length + 5)),
+      }));
 
       const workbook = XLSX.utils.book_new();
 
@@ -412,11 +498,10 @@ export async function POST(request) {
         </p>
 
         <p>
-          ${
-            attachExcel
-              ? "The Excel report is attached to this email."
-              : "No Excel attachment was requested."
-          }
+          ${attachExcel
+        ? "The Excel report is attached to this email."
+        : "No Excel attachment was requested."
+      }
         </p>
 
         <p>Regards,<br>HR Management Team</p>

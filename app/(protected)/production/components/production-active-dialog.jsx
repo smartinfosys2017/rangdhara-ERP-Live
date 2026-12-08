@@ -1,4 +1,3 @@
-
 "use client";
 
 import {
@@ -9,7 +8,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-
 import { Button } from "@/components/ui/button";
 import { CheckCircle } from "lucide-react";
 
@@ -37,7 +35,7 @@ const ProductionActiveDialog = ({
           <DialogDescription>
             Are you sure you want to mark{" "}
             <strong className="text-foreground">
-              {selectedCount} production
+              {selectedCount} production record
               {selectedCount !== 1 ? "s" : ""}
             </strong>{" "}
             as active?

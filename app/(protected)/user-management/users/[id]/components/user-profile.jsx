@@ -20,7 +20,7 @@ const UserProfile = ({
   const [isEditDialogOpen, setEditDialogOpen] = useState(false);
 
   const Loading = () =>
-  <Card>
+    <Card>
       <CardContent>
         <dl className="grid grid-cols-[auto_1fr] text-muted-foreground gap-3 text-sm mb-5">
           <div className="grid grid-cols-subgrid col-span-2 items-baseline">
@@ -85,36 +85,53 @@ const UserProfile = ({
       <Card>
         <CardContent>
           <dl className="grid grid-cols-[auto_1fr] gap-3 text-sm mb-5 [&_dt]:text-muted-foreground">
+
             <div className="grid grid-cols-subgrid col-span-2 items-baseline">
-              <dt className="flex md:w-64">Full name:</dt>
-              <dd>{user.name || 'Not available'}</dd>
+              <dt className="flex md:w-64">First Name:</dt>
+              <dd>{user.firstName || 'Not available'}</dd>
             </div>
+
+            <div className="grid grid-cols-subgrid col-span-2 items-baseline">
+              <dt className="flex md:w-64">Last Name:</dt>
+              <dd>{user.lastName || 'Not available'}</dd>
+            </div>
+
+            <div className="grid grid-cols-subgrid col-span-2 items-baseline">
+              <dt className="flex md:w-64">Country:</dt>
+              <dd>
+                {user.countryName || user.country || 'Not available'}
+              </dd>
+            </div>
+
             <div className="grid grid-cols-subgrid col-span-2 items-baseline">
               <dt>Email address:</dt>
               <dd className="flex items-center gap-2.5">
                 <span>{user.email}</span>
                 {user.emailVerifiedAt ?
-                <Badge variant="secondary" appearance="light">
+                  <Badge variant="secondary" appearance="light">
                     Verified
                   </Badge> :
-
-                <Badge variant="warning" appearance="light">
+                  <Badge variant="warning" appearance="light">
                     Not verified
                   </Badge>
                 }
               </dd>
             </div>
+
+            {/* Role - unchanged */}
             <div className="grid grid-cols-subgrid col-span-2 items-baseline">
               <dt>Role:</dt>
               <dd>
                 <span className="inline-flex items-center gap-1">
                   {user.UserRole?.name}
                   {user.UserRole?.isProtected &&
-                  <Badge variant="outline">System</Badge>
+                    <Badge variant="outline">System</Badge>
                   }
                 </span>
               </dd>
             </div>
+
+            {/* Status - unchanged */}
             <div className="grid grid-cols-subgrid col-span-2 items-baseline">
               <dt>Status:</dt>
               <dd>
@@ -124,27 +141,31 @@ const UserProfile = ({
                     {statusPros.label}
                   </Badge>
                   {user.isTrashed &&
-                  <Badge variant="destructive" appearance="light">
+                    <Badge variant="destructive" appearance="light">
                       Trashed
                     </Badge>
                   }
                 </div>
               </dd>
             </div>
+
+            {/* Last Sign In - unchanged */}
             <div className="grid grid-cols-subgrid col-span-2 items-baseline">
               <dt>Last Sign In:</dt>
               <dd>
                 {user.lastSignInAt ?
-                formatDateTime(new Date(user.lastSignInAt)) :
-                'Never'}
+                  formatDateTime(new Date(user.lastSignInAt)) :
+                  'Never'}
               </dd>
             </div>
+
           </dl>
+
           <Button
             variant="outline"
             disabled={user.role?.isProtected}
-            onClick={() => setEditDialogOpen(true)}>
-
+            onClick={() => setEditDialogOpen(true)}
+          >
             Edit user details
           </Button>
         </CardContent>

@@ -118,7 +118,12 @@ export default function BrandManufacturerAddDialog({
   const [customFields, setCustomFields] = useState({});
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
-
+  const resetForm = () => {
+    setForm({ ...DEFAULT_FORM });
+    setErrors({});
+    setCustomFields({});
+    setManufacturerManuallyEdited(false);
+  };
   // =======================================================
   // UPDATE FIELD
   // =======================================================
@@ -287,7 +292,10 @@ export default function BrandManufacturerAddDialog({
 
       onSuccess?.(result.data);
 
-      handleClose();
+      //handleClose();
+      if (!item) {
+        resetForm();
+      }
     } catch (error) {
       console.error(
         "Brand/Manufacturer CREATE ERROR:",
@@ -325,7 +333,7 @@ export default function BrandManufacturerAddDialog({
 
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value) { handleClose(); } }} >
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
           <DialogTitle>
@@ -341,161 +349,159 @@ export default function BrandManufacturerAddDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
-          <DialogBody className="space-y-6">
+        <DialogBody className="space-y-6">
 
-            {/* BRAND NAME */}
+          {/* BRAND NAME */}
 
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Brand Name{" "}
-                <span className="text-destructive">*</span>
-              </label>
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Brand Name{" "}
+              <span className="text-destructive">*</span>
+            </label>
+
+            <Input
+              value={form.brandName}
+              placeholder="Enter brand name"
+              maxLength={255}
+              onChange={(e) =>
+                handleBrandNameChange(e.target.value)
+              }
+            />
+
+            {errors.brandName && (
+              <p className="mt-1 text-xs text-destructive">
+                {errors.brandName}
+              </p>
+            )}
+          </div>
+
+          {/* MANUFACTURER NAME */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Manufacturer Name{" "}
+              <span className="text-destructive">*</span>
+            </label>
+
+            <Input
+              value={form.manufacturerName}
+              placeholder="Enter manufacturer name"
+              maxLength={255}
+              onChange={(e) =>
+                handleManufacturerNameChange(e.target.value)
+              }
+            />
+
+            {errors.manufacturerName && (
+              <p className="mt-1 text-xs text-destructive">
+                {errors.manufacturerName}
+              </p>
+            )}
+          </div>
+
+          {/* WEBSITE URL - OPTIONAL */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Website URL
+            </label>
+
+            <div className="flex w-full">
+              <span className="inline-flex items-center rounded-l-md border border-r-0 border-input bg-muted px-3 text-sm text-muted-foreground">
+                https://
+              </span>
 
               <Input
-                value={form.brandName}
-                placeholder="Enter brand name"
-                maxLength={255}
+                type="text"
+                value={form.websiteURL.replace(/^https?:\/\//i, "")}
+                placeholder="example.com"
+                maxLength={248}
+                className="rounded-l-none"
                 onChange={(e) =>
-                  handleBrandNameChange(e.target.value)
-                }
-              />
-
-              {errors.brandName && (
-                <p className="mt-1 text-xs text-destructive">
-                  {errors.brandName}
-                </p>
-              )}
-            </div>
-
-            {/* MANUFACTURER NAME */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Manufacturer Name{" "}
-                <span className="text-destructive">*</span>
-              </label>
-
-              <Input
-                value={form.manufacturerName}
-                placeholder="Enter manufacturer name"
-                maxLength={255}
-                onChange={(e) =>
-                  handleManufacturerNameChange(e.target.value)
-                }
-              />
-
-              {errors.manufacturerName && (
-                <p className="mt-1 text-xs text-destructive">
-                  {errors.manufacturerName}
-                </p>
-              )}
-            </div>
-
-            {/* WEBSITE URL - OPTIONAL */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Website URL
-              </label>
-
-              <div className="flex w-full">
-                <span className="inline-flex items-center rounded-l-md border border-r-0 border-input bg-muted px-3 text-sm text-muted-foreground">
-                  https://
-                </span>
-
-                <Input
-                  type="text"
-                  value={form.websiteURL.replace(/^https?:\/\//i, "")}
-                  placeholder="example.com"
-                  maxLength={248}
-                  className="rounded-l-none"
-                  onChange={(e) =>
-                    updateField(
-                      "websiteURL",
-                      `https://${e.target.value.replace(/^https?:\/\//i, "")}`,
-                    )
-                  }
-                />
-              </div>
-
-              {errors.websiteURL && (
-                <p className="mt-1 text-xs text-destructive">
-                  {errors.websiteURL}
-                </p>
-              )}
-            </div>
-
-            {/* DESCRIPTION */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Description
-              </label>
-
-              <Textarea
-                rows={4}
-                placeholder="Enter description"
-                value={form.description}
-                onChange={(e) =>
-                  updateField("description", e.target.value)
+                  updateField(
+                    "websiteURL",
+                    `https://${e.target.value.replace(/^https?:\/\//i, "")}`,
+                  )
                 }
               />
             </div>
 
-            {/* STATUS */}
+            {errors.websiteURL && (
+              <p className="mt-1 text-xs text-destructive">
+                {errors.websiteURL}
+              </p>
+            )}
+          </div>
 
+          {/* DESCRIPTION */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Description
+            </label>
+
+            <Textarea
+              rows={4}
+              placeholder="Enter description"
+              value={form.description}
+              onChange={(e) =>
+                updateField("description", e.target.value)
+              }
+            />
+          </div>
+
+          {/* STATUS */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Status{" "}
+              <span className="text-destructive">*</span>
+            </label>
+
+            <Select
+              value={form.status}
+              onValueChange={(value) =>
+                updateField("status", value)
+              }
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Select status" />
+              </SelectTrigger>
+
+              <SelectContent>
+                <SelectItem value="true">
+                  Active
+                </SelectItem>
+                <SelectItem value="false">
+                  Inactive
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* CUSTOM FIELDS */}
+
+          <div className="space-y-4 border-t pt-5">
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Status{" "}
-                <span className="text-destructive">*</span>
-              </label>
+              <h3 className="text-base font-semibold">
+                Custom Fields
+              </h3>
 
-              <Select
-                value={form.status}
-                onValueChange={(value) =>
-                  updateField("status", value)
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select status" />
-                </SelectTrigger>
-
-                <SelectContent>
-                  <SelectItem value="true">
-                    Active
-                  </SelectItem>
-                  <SelectItem value="false">
-                    Inactive
-                  </SelectItem>
-                </SelectContent>
-              </Select>
+              <p className="text-sm text-muted-foreground">
+                Additional brand/manufacturer information.
+              </p>
             </div>
 
-            {/* CUSTOM FIELDS */}
-
-            <div className="space-y-4 border-t pt-5">
-              <div>
-                <h3 className="text-base font-semibold">
-                  Custom Fields
-                </h3>
-
-                <p className="text-sm text-muted-foreground">
-                  Additional brand/manufacturer information.
-                </p>
-              </div>
-
-              <BrandManufacturerCustomFields
-                moduleKey="brand_manufacturer"
-                values={customFields}
-                onChange={setCustomFields}
-                onFieldsLoaded={(loadedFields) => {
-                  setCustomFieldDefinitions(loadedFields);
-                }}
-              />
-            </div>
-          </DialogBody>
-        </ScrollArea>
+            <BrandManufacturerCustomFields
+              moduleKey="brand_manufacturer"
+              values={customFields}
+              onChange={setCustomFields}
+              onFieldsLoaded={(loadedFields) => {
+                setCustomFieldDefinitions(loadedFields);
+              }}
+            />
+          </div>
+        </DialogBody>
 
         <DialogFooter className="gap-2">
           <Button

@@ -65,7 +65,7 @@ const getCategoryName = (category) => {
 // COMPONENT
 // =======================================================
 
-export default function   AddDialog({
+export default function AddDialog({
     open,
     closeDialog,
     onSuccess,
@@ -462,7 +462,7 @@ export default function   AddDialog({
 
                             <div>
                                 <label className="mb-2 block text-sm font-medium">
-                                    Is Default
+                                    Default
                                 </label>
 
                                 <Select

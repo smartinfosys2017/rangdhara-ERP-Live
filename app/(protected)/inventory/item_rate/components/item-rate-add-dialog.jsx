@@ -731,7 +731,7 @@ export default function ItemRateAddDialog({
       onSuccess?.(result.data);
 
       resetForm();
-      closeDialog?.();
+      //closeDialog?.();
     } catch (error) {
       console.error("CREATE ITEM RATE ERROR:", error);
 
@@ -750,7 +750,7 @@ export default function ItemRateAddDialog({
 
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value && !loading) { closeDialog?.(); } }} >
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
           <DialogTitle>Add Item Rate</DialogTitle>
@@ -760,269 +760,265 @@ export default function ItemRateAddDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
-          <DialogBody className="space-y-6">
 
-            {/* ITEM GROUP MULTISELECT */}
+        <DialogBody className="space-y-6">
 
-            <div className="space-y-2">
-              <Label>
-                Item Group <span className="text-destructive">*</span>
-              </Label>
+          {/* ITEM GROUP MULTISELECT */}
 
-              <MultiSelect
-                options={itemGroupOptions}
-                value={form.ItemGroupids}
-                onValueChange={handleItemGroupsChange}
-                placeholder="Select Item Groups"
-                searchPlaceholder="Search Item Groups..."
-                className="w-full"
-                disabled={loading || dropdownLoading}
-              />
+          <div className="space-y-2">
+            <Label>
+              Item Group <span className="text-destructive">*</span>
+            </Label>
 
-              {errors.ItemGroupids && (
-                <p className="text-sm text-destructive">
-                  {errors.ItemGroupids}
-                </p>
-              )}
-            </div>
+            <MultiSelect
+              options={itemGroupOptions}
+              value={form.ItemGroupids}
+              onValueChange={handleItemGroupsChange}
+              placeholder="Select item groups"
+              searchPlaceholder="Search item groups..."
+              className="w-full"
+              disabled={loading || dropdownLoading}
+            />
 
-            {/* ITEM */}
-
-            <div className="space-y-2">
-              <Label>
-                Item <span className="text-destructive">*</span>
-              </Label>
-
-              <SelectSearch
-                options={itemOptions}
-                value={form.ItemMasterid}
-                onValueChange={handleItemChange}
-                placeholder={
-                  form.ItemGroupids.length
-                    ? "Select Item"
-                    : "Select Item Group first"
-                }
-                searchPlaceholder="Search Items..."
-                emptyMessage="No items found for selected groups."
-                disabled={
-                  loading ||
-                  dropdownLoading ||
-                  !form.ItemGroupids.length
-                }
-              />
-
-              {errors.ItemMasterid && (
-                <p className="text-sm text-destructive">
-                  {errors.ItemMasterid}
-                </p>
-              )}
-            </div>
-
-            {/* BRAND / MANUFACTURER */}
-
-            <div className="space-y-2">
-              <Label>
-                Brand / Manufacturer{" "}
-                <span className="text-destructive">*</span>
-              </Label>
-
-              <SelectSearch
-                options={brandOptions}
-                value={form.BrandManufacturerid}
-                onValueChange={handleBrandChange}
-                placeholder={
-                  form.ItemMasterid
-                    ? "Select Brand / Manufacturer"
-                    : "Select Item first"
-                }
-                searchPlaceholder="Search Brand / Manufacturer..."
-                emptyMessage="No brands are assigned to this item."
-                disabled={
-                  loading ||
-                  dropdownLoading ||
-                  !form.ItemMasterid ||
-                  !brandOptions.length
-                }
-              />
-
-              {errors.BrandManufacturerid && (
-                <p className="text-sm text-destructive">
-                  {errors.BrandManufacturerid}
-                </p>
-              )}
-            </div>
-
-            {/* ITEM CONDITION - AUTOMATIC */}
-
-            <div className="space-y-2">
-              <Label>Item Condition</Label>
-
-              <Input
-                value={getItemConditionLabel(selectedItem, itemConditions)}
-                readOnly
-                disabled
-                placeholder="Automatically set from selected Item"
-              />
-
-              {errors.ItemConditionid && (
-                <p className="text-sm text-destructive">
-                  {errors.ItemConditionid}
-                </p>
-              )}
-            </div>
-
-            {/* APPLICABLE FROM DATE */}
-
-            <div className="space-y-2">
-              <Label>
-                Applicable From Date{" "}
-                <span className="text-destructive">*</span>
-              </Label>
-
-              <ItemRateDatePicker
-                value={form.ApplicableFromDate}
-                onChange={(value) => updateField("ApplicableFromDate", value)}
-                placeholder="Select Applicable From Date"
-                disabled={loading}
-                error={!!errors.ApplicableFromDate}
-              />
-
-              {errors.ApplicableFromDate && (
-                <p className="text-sm text-destructive">
-                  {errors.ApplicableFromDate}
-                </p>
-              )}
-            </div>
-
-            {/* APPLICABLE TO DATE */}
-
-            <div className="space-y-2">
-              <Label>Applicable To Date</Label>
-
-              <ItemRateDatePicker
-                value={form.ApplicableToDate}
-                onChange={(value) => updateField("ApplicableToDate", value)}
-                placeholder="Select Applicable To Date"
-                minDate={form.ApplicableFromDate}
-                disabled={loading}
-                error={!!errors.ApplicableToDate}
-              />
-
-              {errors.ApplicableToDate && (
-                <p className="text-sm text-destructive">
-                  {errors.ApplicableToDate}
-                </p>
-              )}
-
-              <p className="text-xs text-muted-foreground">
-                Leave empty if the rate has no end date.
+            {errors.ItemGroupids && (
+              <p className="text-sm text-destructive">
+                {errors.ItemGroupids}
               </p>
-            </div>
+            )}
+          </div>
 
-            {/* RATE WITH AUTOMATIC UNIT LABEL */}
+          {/* ITEM */}
+          <div className="space-y-2">
+            <Label>
+              Item <span className="text-destructive">*</span>
+            </Label>
 
-            <div className="space-y-2">
-              <Label>
-                Rate (₹) <span className="text-destructive">*</span>
-              </Label>
+            <SelectSearch
+              options={itemOptions}
+              value={String(form.ItemMasterid || "")}
+              onValueChange={handleItemChange}
+              placeholder={
+                form.ItemGroupids.length
+                  ? "Select item"
+                  : "Select item Group first"
+              }
+              searchPlaceholder="Search Items..."
+              emptyMessage="No items found for selected groups."
+              disabled={
+                loading ||
+                dropdownLoading ||
+                !form.ItemGroupids.length
+              }
+            />
 
-              <div className="relative">
-                <Input
-                  type="number"
-                  min="0.01"
-                  step="any"
-                  value={form.Rate}
-                  onChange={(e) =>
-                    updateField("Rate", e.target.value)
-                  }
-                  placeholder="Enter rate"
-                  disabled={loading}
-                  aria-invalid={!!errors.Rate}
-                  className={`${errors.Rate ? "border-destructive" : ""
-                    } ${unitLabel ? "pr-36" : ""}`}
-                />
-
-                {unitLabel && (
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none max-w-[45%] truncate">
-                    {unitLabel}
-                  </span>
-                )}
-              </div>
-
-              {errors.Rate && (
-                <p className="text-sm text-destructive">
-                  {errors.Rate}
-                </p>
-              )}
-
-              {errors.Unitid && (
-                <p className="text-sm text-destructive">
-                  {errors.Unitid}
-                </p>
-              )}
-            </div>
-
-            {/* COMMENTS */}
-
-            <div className="space-y-2">
-              <Label>Comments</Label>
-
-              <Textarea
-                value={form.Comments}
-                maxLength={255}
-                onChange={(e) =>
-                  updateField("Comments", e.target.value)
-                }
-                placeholder="Enter comments"
-                rows={4}
-                disabled={loading}
-                aria-invalid={!!errors.Comments}
-                className={
-                  errors.Comments ? "border-destructive" : ""
-                }
-              />
-
-              {errors.Comments && (
-                <p className="text-sm text-destructive">
-                  {errors.Comments}
-                </p>
-              )}
-
-              <p className="text-xs text-muted-foreground">
-                {form.Comments.length}/255 characters
+            {errors.ItemMasterid && (
+              <p className="text-sm text-destructive">
+                {errors.ItemMasterid}
               </p>
-            </div>
-            {/* CUSTOM FIELDS */}
+            )}
+          </div>
+          {/* BRAND/MANUFACTURER */}
+          <div className="space-y-2">
+            <Label>
+              Brand/Manufacturer <span className="text-destructive">*</span>
+            </Label>
 
-            <div className="space-y-4 border-t pt-5">
-              <div>
-                <h3 className="text-base font-semibold">
-                  Custom Fields
-                </h3>
+            <SelectSearch
+              options={brandOptions}
+              value={String(form.BrandManufacturerid || "")}
+              onValueChange={handleBrandChange}
+              placeholder={
+                form.ItemMasterid
+                  ? "Select brand/manufacturer"
+                  : "Select item first"
+              }
+              searchPlaceholder="Search brand/manufacturer..."
+              emptyMessage="No brands are assigned to this item."
+              disabled={
+                loading ||
+                dropdownLoading ||
+                !form.ItemMasterid ||
+                !brandOptions.length
+              }
+            />
 
-                <p className="text-sm text-muted-foreground">
-                  Additional Item information.
-                </p>
-              </div>
+            {errors.BrandManufacturerid && (
+              <p className="text-sm text-destructive">
+                {errors.BrandManufacturerid}
+              </p>
+            )}
+          </div>
 
-              <ItemRateCustomFields
-                moduleKey="item_rate"
-                values={customFields}
-                onChange={setCustomFields}
-                onFieldsLoaded={(loadedFields) => {
-                  setCustomFieldDefinitions(loadedFields);
-                }}
-              />
-            </div>
-            {dropdownLoading && (
-              <p className="text-center text-sm text-muted-foreground">
-                Loading dropdown options...
+          {/* ITEM CONDITION - AUTOMATIC */}
+
+          <div className="space-y-2">
+            <Label>Item Condition</Label>
+
+            <Input
+              value={getItemConditionLabel(selectedItem, itemConditions)}
+              readOnly
+              disabled
+              placeholder="Automatically set from selected Item"
+            />
+
+            {errors.ItemConditionid && (
+              <p className="text-sm text-destructive">
+                {errors.ItemConditionid}
+              </p>
+            )}
+          </div>
+
+          {/* APPLICABLE FROM DATE */}
+
+          <div className="space-y-2">
+            <Label>
+              Applicable From Date{" "}
+              <span className="text-destructive">*</span>
+            </Label>
+
+            <ItemRateDatePicker
+              value={form.ApplicableFromDate}
+              onChange={(value) => updateField("ApplicableFromDate", value)}
+              placeholder="Select applicable from date"
+              disabled={loading}
+              error={!!errors.ApplicableFromDate}
+            />
+
+            {errors.ApplicableFromDate && (
+              <p className="text-sm text-destructive">
+                {errors.ApplicableFromDate}
+              </p>
+            )}
+          </div>
+
+          {/* APPLICABLE TO DATE */}
+
+          <div className="space-y-2">
+            <Label>Applicable To Date</Label>
+
+            <ItemRateDatePicker
+              value={form.ApplicableToDate}
+              onChange={(value) => updateField("ApplicableToDate", value)}
+              placeholder="Select applicable to date"
+              minDate={form.ApplicableFromDate}
+              disabled={loading}
+              error={!!errors.ApplicableToDate}
+            />
+
+            {errors.ApplicableToDate && (
+              <p className="text-sm text-destructive">
+                {errors.ApplicableToDate}
               </p>
             )}
 
-          </DialogBody>
-        </ScrollArea>
+            <p className="text-xs text-muted-foreground">
+              Leave empty if the rate has no end date.
+            </p>
+          </div>
+
+          {/* RATE WITH AUTOMATIC UNIT LABEL */}
+
+          <div className="space-y-2">
+            <Label>
+              Rate (₹) <span className="text-destructive">*</span>
+            </Label>
+
+            <div className="relative">
+              <Input
+                type="number"
+                min="0.01"
+                step="any"
+                value={form.Rate}
+                onChange={(e) =>
+                  updateField("Rate", e.target.value)
+                }
+                placeholder="Enter rate"
+                disabled={loading}
+                aria-invalid={!!errors.Rate}
+                className={`${errors.Rate ? "border-destructive" : ""
+                  } ${unitLabel ? "pr-36" : ""}`}
+              />
+
+              {unitLabel && (
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none max-w-[45%] truncate">
+                  {unitLabel}
+                </span>
+              )}
+            </div>
+
+            {errors.Rate && (
+              <p className="text-sm text-destructive">
+                {errors.Rate}
+              </p>
+            )}
+
+            {errors.Unitid && (
+              <p className="text-sm text-destructive">
+                {errors.Unitid}
+              </p>
+            )}
+          </div>
+
+          {/* COMMENTS */}
+
+          <div className="space-y-2">
+            <Label>Comments</Label>
+
+            <Textarea
+              value={form.Comments}
+              maxLength={255}
+              onChange={(e) =>
+                updateField("Comments", e.target.value)
+              }
+              placeholder="Enter comments"
+              rows={4}
+              disabled={loading}
+              aria-invalid={!!errors.Comments}
+              className={
+                errors.Comments ? "border-destructive" : ""
+              }
+            />
+
+            {errors.Comments && (
+              <p className="text-sm text-destructive">
+                {errors.Comments}
+              </p>
+            )}
+
+            <p className="text-xs text-muted-foreground">
+              {form.Comments.length}/255 characters
+            </p>
+          </div>
+          {/* CUSTOM FIELDS */}
+
+          <div className="space-y-4 border-t pt-5">
+            <div>
+              <h3 className="text-base font-semibold">
+                Custom Fields
+              </h3>
+
+              <p className="text-sm text-muted-foreground">
+                Additional Item information.
+              </p>
+            </div>
+
+            <ItemRateCustomFields
+              moduleKey="item_rate"
+              values={customFields}
+              onChange={setCustomFields}
+              onFieldsLoaded={(loadedFields) => {
+                setCustomFieldDefinitions(loadedFields);
+              }}
+            />
+          </div>
+          {dropdownLoading && (
+            <p className="text-center text-sm text-muted-foreground">
+              Loading dropdown options...
+            </p>
+          )}
+
+        </DialogBody>
+
 
         <DialogFooter className="gap-2">
           <Button

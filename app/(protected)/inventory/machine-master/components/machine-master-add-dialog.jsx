@@ -75,7 +75,10 @@ const apiFetch = (url, options = {}) =>
     credentials: "same-origin",
     ...options,
   });
-
+const API = {
+  departments: "/api/hr/departments",
+  staff: "/api/production?type=staff",
+};
 // ------------------------------------------------------
 // HELPERS
 // ------------------------------------------------------
@@ -167,9 +170,13 @@ const getItemQuantity = (item) =>
   "1";
 
 const getArrayFromResponse = (json) => {
+  if (Array.isArray(json)) return json;
   if (Array.isArray(json?.data)) return json.data;
+  if (Array.isArray(json?.data?.data)) return json.data.data;
   if (Array.isArray(json?.data?.items)) return json.data.items;
   if (Array.isArray(json?.items)) return json.items;
+  if (Array.isArray(json?.results)) return json.results;
+
   return [];
 };
 
@@ -200,11 +207,12 @@ const initialForm = {
   machineCode: generateMachineCode(),
   machineName: "",
   GroupName: [],
+  departmentIds: [],
+  staffIds: [],
   OperateId: "",
   comment: "",
   status: true,
 };
-
 // ------------------------------------------------------
 // COMPONENT
 // ------------------------------------------------------
@@ -240,6 +248,11 @@ export default function MachineMasterAddDialog({
 
   const [errors, setErrors] = useState({});
   const [submitted, setSubmitted] = useState(false);
+  const [departments, setDepartments] = useState([]);
+  const [staffList, setStaffList] = useState([]);
+
+  const [loadingDepartments, setLoadingDepartments] = useState(false);
+  const [loadingStaff, setLoadingStaff] = useState(false);
 
   const handleItemListKeyDown = (
     e,
@@ -348,6 +361,33 @@ export default function MachineMasterAddDialog({
 
     } finally {
       setLoadingUnits(false);
+    }
+  };
+
+  const loadDepartments = async () => {
+    try {
+      setLoadingDepartments(true);
+
+      const response = await apiFetch(API.departments, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+        },
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || result.success === false) {
+        throw new Error(result.message || "Failed to load departments.");
+      }
+
+      setDepartments(getArrayFromResponse(result));
+    } catch (error) {
+      console.error("LOAD DEPARTMENTS ERROR:", error);
+      setDepartments([]);
+      showErrorToast(error.message || "Unable to load departments.");
+    } finally {
+      setLoadingDepartments(false);
     }
   };
   // ------------------------------------------------------
@@ -498,6 +538,7 @@ export default function MachineMasterAddDialog({
     fetchUsers();
     loadAvailableItems();
     loadUnits();
+    loadDepartments();
   }, [open]);
 
   // ------------------------------------------------------
@@ -529,6 +570,143 @@ export default function MachineMasterAddDialog({
       GroupName: [],
     }));
     setSelectedAvailableIds([]);
+  };
+
+  const departmentKey = form.departmentIds.join(",");
+
+  useEffect(() => {
+    if (!open) return;
+
+    if (!departmentKey) {
+      setStaffList([]);
+
+      setForm((prev) => ({
+        ...prev,
+        staffIds: [],
+      }));
+
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadStaff = async () => {
+      try {
+        setLoadingStaff(true);
+
+        const response = await apiFetch(
+          `${API.staff}&departmentIds=${encodeURIComponent(departmentKey)}`,
+          {
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+            },
+          }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok || result.success === false) {
+          throw new Error(result.message || "Failed to load staff.");
+        }
+
+        if (cancelled) return;
+
+        const list = getArrayFromResponse(result);
+
+        setStaffList(list);
+
+        // Keep only staff belonging to the selected departments.
+        const validIds = new Set(
+          list.map((staff) => String(staff.id))
+        );
+
+        setForm((prev) => ({
+          ...prev,
+          staffIds: prev.staffIds.filter((id) =>
+            validIds.has(String(id))
+          ),
+        }));
+      } catch (error) {
+        if (cancelled) return;
+
+        console.error("LOAD MACHINE STAFF ERROR:", error);
+
+        setStaffList([]);
+
+        setForm((prev) => ({
+          ...prev,
+          staffIds: [],
+        }));
+
+        showErrorToast(error.message || "Unable to load staff.");
+      } finally {
+        if (!cancelled) {
+          setLoadingStaff(false);
+        }
+      }
+    };
+
+    void loadStaff();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, departmentKey]);
+
+  const departmentOptions = useMemo(
+    () =>
+      departments.map((department) => ({
+        label:
+          department.name ||
+          department.departmentName ||
+          `Department #${department.id}`,
+        value: String(department.id),
+      })),
+    [departments]
+  );
+
+  const staffOptions = useMemo(
+    () =>
+      staffList.map((staff) => ({
+        label:
+          `${staff.firstName || ""} ${staff.lastName || ""}`.trim() ||
+          staff.email ||
+          `Staff #${staff.id}`,
+        value: String(staff.id),
+      })),
+    [staffList]
+  );
+
+  const handleDepartmentsChange = (values) => {
+    const selected = Array.isArray(values)
+      ? [...new Set(values.map(String))]
+      : [];
+
+    setForm((prev) => ({
+      ...prev,
+      departmentIds: selected,
+      staffIds: selected.length ? prev.staffIds : [],
+    }));
+
+    setErrors((prev) => ({
+      ...prev,
+      departmentIds: "",
+    }));
+  };
+
+  const handleStaffChange = (values) => {
+    setForm((prev) => ({
+      ...prev,
+      staffIds: Array.isArray(values)
+        ? values.map(String)
+        : [],
+    }));
+
+    setErrors((prev) => ({
+      ...prev,
+      staffIds: "",
+    }));
   };
 
   // ------------------------------------------------------
@@ -943,10 +1121,17 @@ export default function MachineMasterAddDialog({
         machineNumber: form.machineNumber.trim(),
         machineCode: form.machineCode.trim(),
         machineName: form.machineName.trim(),
+
         GroupName: JSON.stringify(selectedGroups),
+
+        // Department and Staff
+        departmentIds: form.departmentIds,
+        staffIds: form.staffIds,
+
         comment: form.comment.trim(),
         status: form.status,
         customFields: customFields ?? {},
+
         itemDetails: selectedItems.map((item) => ({
           itemMasterId: item.itemMasterId,
           SelectedGroupName: item.SelectedGroupName,
@@ -984,7 +1169,7 @@ export default function MachineMasterAddDialog({
       }
 
       resetForm();
-      closeDialog();
+      //closeDialog();
     } catch (error) {
       console.error("CREATE MACHINE ERROR:", error);
       showErrorToast(error.message || "Something went wrong.");
@@ -999,7 +1184,7 @@ export default function MachineMasterAddDialog({
 
   return (
     <Dialog open={open} onOpenChange={closeDialog}>
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[886px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[886px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
         <DialogHeader>
           <DialogTitle>Add Machinery</DialogTitle>
           <DialogDescription>
@@ -1007,7 +1192,6 @@ export default function MachineMasterAddDialog({
             this machine.
           </DialogDescription>
         </DialogHeader>
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
           <form onSubmit={handleSubmit} className="space-y-3">
             <DialogBody className="space-y-6">
               {/* MACHINE INFORMATION */}
@@ -1119,6 +1303,53 @@ export default function MachineMasterAddDialog({
                         <SelectItem value="inactive">No</SelectItem>
                       </SelectContent>
                     </Select>
+                  </div>
+
+                  {/* DEPARTMENTS */}
+
+                  <div className="space-y-2">
+                    <Label>Select Department</Label>
+
+                    <MultiSelect
+                      options={departmentOptions}
+                      value={form.departmentIds}
+                      onValueChange={handleDepartmentsChange}
+                      placeholder={
+                        loadingDepartments
+                          ? "Loading departments..."
+                          : "Select departments"
+                      }
+                      searchPlaceholder="Search departments..."
+                      className="w-full"
+                      disabled={loadingDepartments}
+                    />
+                  </div>
+
+                  {/* STAFF */}
+
+                  <div className="space-y-2">
+                    <Label>Select Staff</Label>
+
+                    <MultiSelect
+                      options={staffOptions}
+                      value={form.staffIds}
+                      onValueChange={handleStaffChange}
+                      placeholder={
+                        !form.departmentIds.length
+                          ? "Select department first"
+                          : loadingStaff
+                            ? "Loading staff..."
+                            : "Select staff"
+                      }
+                      searchPlaceholder="Search staff..."
+                      emptyMessage="No staff found in selected departments."
+                      className="w-full"
+                      disabled={
+                        loadingDepartments ||
+                        loadingStaff ||
+                        !form.departmentIds.length
+                      }
+                    />
                   </div>
                 </div>
 
@@ -1547,7 +1778,6 @@ export default function MachineMasterAddDialog({
               </Button>
             </DialogFooter>
           </form>
-        </ScrollArea>
       </DialogContent>
     </Dialog>
   );

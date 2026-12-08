@@ -259,7 +259,7 @@ export default function QuestionnaireCategoryAddDialog({
 
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Default Group
+                  Default
                 </label>
 
                 <Select

@@ -28,6 +28,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
+import { toast } from "sonner";
+import { apiFetch } from "@/lib/api";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import {
@@ -65,6 +67,7 @@ const DEFAULT_FORM = {
 
   defaultLanguage: "",
   direction: "",
+  positionId: "",
   timezone: "",
 
   emailSignature: "",
@@ -412,6 +415,12 @@ export default function AddStaffDialog({
   const [selectedRoleId, setSelectedRoleId] = useState("");
 
   const [permissions, setPermissions] = useState({});
+  const [departments, setDepartments] = useState([]);
+  const [departmentsLoading, setDepartmentsLoading] = useState(false);
+  const [selectedDepartmentIds, setSelectedDepartmentIds] = useState([]);
+  const [departmentDropdownOpen, setDepartmentDropdownOpen] = useState(false);
+  const [positions, setPositions] = useState([]);
+  const [positionsLoading, setPositionsLoading] = useState(false);
 
   /* =========================================================
      INITIAL ROLE DATA FROM PROP
@@ -520,6 +529,54 @@ export default function AddStaffDialog({
     }
   };
 
+  const fetchDepartments = async () => {
+    try {
+      setDepartmentsLoading(true);
+
+      const response = await fetch("/api/hr/departments?page=1&limit=1000", {
+        method: "GET",
+        cache: "no-store",
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data?.message || data?.error || "Unable to load departments");
+      }
+
+      setDepartments(Array.isArray(data?.data) ? data.data : []);
+    } catch (error) {
+      console.error("GET DEPARTMENTS ERROR:", error);
+      alert(error?.message || "Unable to load departments.");
+    } finally {
+      setDepartmentsLoading(false);
+    }
+  };
+
+  const fetchPositions = async () => {
+    try {
+      setPositionsLoading(true);
+
+      const response = await apiFetch(
+        "/api/hr/Position?page=1&limit=10000&sort=positionName&dir=asc"
+      );
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Unable to load positions");
+      }
+
+      setPositions(Array.isArray(result.data) ? result.data : []);
+    } catch (error) {
+      console.error("GET POSITIONS ERROR:", error);
+      toast.error(error.message || "Unable to load positions");
+      setPositions([]);
+    } finally {
+      setPositionsLoading(false);
+    }
+  };
+
   /* =========================================================
      LOAD FORM
 ========================================================= */
@@ -567,6 +624,9 @@ export default function AddStaffDialog({
         skype: staff.skype ?? "",
 
         defaultLanguage: staff.defaultLanguage ?? "",
+        positionId: staff.positionId
+          ? String(staff.positionId)
+          : "",
 
         direction: staff.direction ?? "",
 
@@ -613,6 +673,12 @@ export default function AddStaffDialog({
         setRoleList([]);
         setRolesLoaded(false);
       }
+
+      const existingDepartmentIds = Array.isArray(staff.departmentIds)
+        ? staff.departmentIds.map(String)
+        : [];
+
+      setSelectedDepartmentIds(existingDepartmentIds);
     } else {
       /* =====================================================
          ADD STAFF
@@ -633,7 +699,10 @@ export default function AddStaffDialog({
       setRoleList([]);
 
       setRolesLoaded(false);
+      setSelectedDepartmentIds([]);
     }
+    fetchDepartments();
+    fetchPositions();
   }, [open, staff]);
 
   /* =========================================================
@@ -829,6 +898,22 @@ export default function AddStaffDialog({
     });
   };
 
+  const toggleDepartment = (departmentId) => {
+    const id = String(departmentId);
+
+    setSelectedDepartmentIds((previous) =>
+      previous.includes(id)
+        ? previous.filter((item) => item !== id)
+        : [...previous, id],
+    );
+  };
+
+  const removeDepartment = (departmentId) => {
+    setSelectedDepartmentIds((previous) =>
+      previous.filter((id) => id !== String(departmentId)),
+    );
+  };
+
   /* =========================================================
      UPDATE FORM
   ========================================================= */
@@ -1004,7 +1089,11 @@ export default function AddStaffDialog({
       formData.append("email", form.email.trim().toLowerCase());
 
       formData.append("phone", form.phone || "");
-
+      formData.append(
+        "departmentIdsJson",
+        JSON.stringify(selectedDepartmentIds),
+      );
+      formData.append("positionId", form.positionId || "");
       /* ===================================================
            HOURLY RATE
         =================================================== */
@@ -1482,6 +1571,69 @@ export default function AddStaffDialog({
                   </div>
 
                   <div className="min-w-0">
+                    <Label>Department</Label>
+                    <Select
+                      value={selectedDepartmentIds[0] || "none"}
+                      onValueChange={(value) =>
+                        setSelectedDepartmentIds(value === "none" ? [] : [value])
+                      }
+                      disabled={departmentsLoading}
+                    >
+                      <SelectTrigger className="mt-2">
+                        <SelectValue
+                          placeholder={
+                            departmentsLoading ? "Loading departments..." : "Select department"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">No Department</SelectItem>
+                        {departments.map((department) => (
+                          <SelectItem key={department.id} value={String(department.id)}>
+                            {department.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* DESIGNATION */}
+                  <div className="min-w-0">
+                    <Label>Designation</Label>
+
+                    <Select
+                      value={form.positionId || "none"}
+                      onValueChange={(value) =>
+                        updateField("positionId", value === "none" ? "" : value)
+                      }
+                      disabled={positionsLoading}
+                    >
+                      <SelectTrigger className="mt-2">
+                        <SelectValue
+                          placeholder={
+                            positionsLoading
+                              ? "Loading designations..."
+                              : "Select designation"
+                          }
+                        />
+                      </SelectTrigger>
+
+                      <SelectContent>
+                        <SelectItem value="none">No Designation</SelectItem>
+
+                        {positions.map((position) => (
+                          <SelectItem
+                            key={position.id}
+                            value={String(position.id)}
+                          >
+                            {position.positionName}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="min-w-0">
                     <Label>Timezone</Label>
                     <Input
                       value={form.timezone}
@@ -1857,7 +2009,7 @@ export default function AddStaffDialog({
                                 {modulePermissions.map((permission) => {
                                   const slug = normalizePermissionSlug(
                                     permission?.slug ??
-                                      permission?.permissionSlug,
+                                    permission?.permissionSlug,
                                   );
 
                                   const checked = Boolean(
@@ -1904,7 +2056,7 @@ export default function AddStaffDialog({
                               {modulePermissions.map((permission) => {
                                 const slug = normalizePermissionSlug(
                                   permission?.slug ??
-                                    permission?.permissionSlug,
+                                  permission?.permissionSlug,
                                 );
 
                                 const checked = Boolean(

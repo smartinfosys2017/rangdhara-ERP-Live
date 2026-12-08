@@ -13,11 +13,13 @@ import {
   FileSpreadsheet,
   Mail,
   Pencil,
+  Info,
   Plus,
   Printer,
   RefreshCw,
   Search,
   Trash2,
+  Settings2,
   X,
   XCircle,
 } from "lucide-react";
@@ -41,6 +43,7 @@ import { DataGrid } from "@/components/ui/data-grid";
 import { DataGridColumnHeader } from "@/components/ui/data-grid-column-header";
 import { DataGridPagination } from "@/components/ui/data-grid-pagination";
 import { DataGridTable } from "@/components/ui/data-grid-table";
+import { DataGridColumnVisibility } from '@/components/ui/data-grid-column-visibility';
 import {
   Dialog,
   DialogContent,
@@ -57,6 +60,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -82,7 +90,134 @@ const formatDate = (value) => {
     ? "-"
     : date.toLocaleDateString();
 };
+const parseCustomFields = (value) => {
+  if (!value) return {};
 
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  return typeof value === "object" && !Array.isArray(value)
+    ? value
+    : {};
+};
+const formatCustomFieldLabel = (key) => {
+  return String(key)
+    .replace(/([A-Z])/g, " $1")
+    .replace(/[_-]/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+};
+
+const formatCustomFieldValue = (value) => {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (Array.isArray(value)) {
+    return value.join(", ");
+  }
+
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
+};
+
+const getShiftCustomFieldKeys = (items = []) => {
+  const keys = new Set();
+
+  items.forEach((shift) => {
+    const customFields = parseCustomFields(shift.customFields);
+
+    Object.keys(customFields).forEach((key) => {
+      keys.add(key);
+    });
+  });
+
+  return Array.from(keys);
+};
+
+const getShiftReportColumns = (customFieldKeys = []) => [
+  { key: "id", label: "ID" },
+  { key: "name", label: "Shift Name" },
+  { key: "inTime", label: "In Time" },
+  { key: "outTime", label: "Out Time" },
+  { key: "crossesMidnight", label: "Overnight" },
+  { key: "graceTime", label: "Grace Time (min)" },
+  { key: "earlyInMinutes", label: "Early In (min)" },
+  { key: "lateOutMinutes", label: "Late Out (min)" },
+  { key: "halfDayMinutes", label: "Half Day (min)" },
+  { key: "fullDayMinutes", label: "Full Day (min)" },
+  { key: "description", label: "Description" },
+  { key: "status", label: "Status" },
+
+  ...customFieldKeys.map((key) => ({
+    key: `customFields.${key}`,
+    label: formatCustomFieldLabel(key),
+  })),
+
+  { key: "createdAt", label: "Created Date" },
+  { key: "createdByName", label: "Created By" },
+  { key: "updatedAt", label: "Updated Date" },
+  { key: "updatedByName", label: "Updated By" },
+];
+
+const getShiftReportValue = (shift, key) => {
+  if (key.startsWith("customFields.")) {
+    const customFieldKey = key.slice("customFields.".length);
+    const customFields = parseCustomFields(shift.customFields);
+
+    return formatCustomFieldValue(customFields[customFieldKey]);
+  }
+
+  switch (key) {
+    case "inTime":
+    case "outTime":
+      return formatTime(shift[key]);
+
+    case "crossesMidnight":
+      return shift.crossesMidnight ? "Yes" : "No";
+
+    case "graceTime":
+    case "earlyInMinutes":
+    case "lateOutMinutes":
+    case "halfDayMinutes":
+    case "fullDayMinutes":
+      return shift[key] ?? 0;
+
+    case "status":
+      return isShiftActive(shift.status) ? "Active" : "Inactive";
+
+    case "createdAt":
+    case "updatedAt":
+      return shift[key]
+        ? new Date(shift[key]).toLocaleString()
+        : "-";
+
+    case "description":
+      return shift.description || "-";
+
+    case "createdByName":
+    case "updatedByName":
+      return shift[key] || "-";
+
+    default:
+      return shift[key] ?? "-";
+  }
+};
 const formatTime = (value) => {
   if (!value) return "-";
 
@@ -212,6 +347,7 @@ export default function ShiftList() {
     },
   ]);
 
+  // Search and filters
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -220,6 +356,8 @@ export default function ShiftList() {
   const [createdTo, setCreatedTo] = useState("");
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
+  const [createdByFilter, setCreatedByFilter] = useState("");
+  const [updatedByFilter, setUpdatedByFilter] = useState("");
 
   /* -----------------------------------------------------
      MULTIPLE SELECTION
@@ -392,6 +530,8 @@ export default function ShiftList() {
         limit: String(limit),
         query: searchQuery,
         status: statusFilter,
+        createdBy: createdByFilter,
+        updatedBy: updatedByFilter,
         createdFrom,
         createdTo,
         updatedFrom,
@@ -402,6 +542,8 @@ export default function ShiftList() {
     [
       searchQuery,
       statusFilter,
+      createdByFilter,
+      updatedByFilter,
       createdFrom,
       createdTo,
       updatedFrom,
@@ -447,6 +589,8 @@ export default function ShiftList() {
       sorting,
       searchQuery,
       statusFilter,
+      createdByFilter,
+      updatedByFilter,
       createdFrom,
       createdTo,
       updatedFrom,
@@ -470,7 +614,23 @@ export default function ShiftList() {
     () => (Array.isArray(data?.data) ? data.data : []),
     [data],
   );
+  // ===================================================
+  // DYNAMIC CUSTOM FIELD KEYS FROM LOCATION API
+  // ===================================================
 
+  const customFieldKeys = useMemo(() => {
+    const keys = new Set();
+
+    shifts.forEach((location) => {
+      const customFields = parseCustomFields(location.customFields);
+
+      Object.keys(customFields).forEach((key) => {
+        keys.add(key);
+      });
+    });
+
+    return Array.from(keys);
+  }, [shifts]);
   /* -----------------------------------------------------
      ROW SELECTION
   ----------------------------------------------------- */
@@ -524,76 +684,121 @@ export default function ShiftList() {
   ----------------------------------------------------- */
 
   const getShiftReportRows = useCallback(async () => {
-    const params = buildListParams({
-      page: 1,
-      limit: 10000,
-    });
+    const limit = 100;
+    let page = 1;
+    let totalPages = 1;
+    const allItems = [];
 
-    if (selectedIds.length > 0) {
-      params.set("query", "");
-      params.set("status", "all");
-      params.set("createdFrom", "");
-      params.set("createdTo", "");
-      params.set("updatedFrom", "");
-      params.set("updatedTo", "");
-    }
+    do {
+      const params = buildListParams({
+        page,
+        limit,
+      });
 
-    const response = await apiFetch(
-      `/api/hr/Shift?${params.toString()}`,
-    );
-
-    const result = await response.json().catch(() => ({}));
-
-    if (!response.ok || result.success === false) {
-      throw new Error(
-        result.message || "Failed to load shifts.",
+      const response = await apiFetch(
+        `/api/hr/Shift?${params.toString()}`
       );
-    }
 
-    const items = Array.isArray(result.data)
-      ? result.data
-      : [];
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.success === false) {
+        throw new Error(
+          result.message || "Failed to load shifts for report."
+        );
+      }
+
+      const items = Array.isArray(result.data)
+        ? result.data
+        : [];
+
+      allItems.push(...items);
+
+      totalPages = Math.max(
+        1,
+        Number(result.pagination?.totalPages) || 1
+      );
+
+      page += 1;
+    } while (page <= totalPages);
 
     if (selectedIds.length === 0) {
-      return items;
+      return allItems;
     }
 
-    const selectedSet = new Set(selectedIds.map(String));
-
-    return items.filter((shift) =>
-      selectedSet.has(String(shift.id)),
+    const selectedSet = new Set(
+      selectedIds.map(String)
     );
-  }, [selectedIds, buildListParams]);
+
+    return allItems.filter((shift) =>
+      selectedSet.has(String(shift.id))
+    );
+  }, [buildListParams, selectedIds]);
 
   /* -----------------------------------------------------
      BUILD EXCEL WORKBOOK
   ----------------------------------------------------- */
 
-  const buildShiftExcel = useCallback((items) => {
-    const rows = items.map((shift) => ({
-      ID: shift.id,
-      "Shift Name": shift.name || "",
-      "In Time": formatTime(shift.inTime),
-      "Out Time": formatTime(shift.outTime),
-      Overnight: shift.crossesMidnight ? "Yes" : "No",
-      "Grace Time (min)": shift.graceTime ?? 0,
-      "Early In (min)": shift.earlyInMinutes ?? 0,
-      "Late Out (min)": shift.lateOutMinutes ?? 0,
-      "Half Day (min)": shift.halfDayMinutes ?? 240,
-      "Full Day (min)": shift.fullDayMinutes ?? 480,
-      Description: shift.description || "",
-      Status: isShiftActive(shift.status)
-        ? "Active"
-        : "Inactive",
-      "Created Date": shift.createdAt
+  const buildShiftExcel = useCallback((items = []) => {
+    const customFieldKeys = getShiftCustomFieldKeys(items);
+
+    const rows = items.map((shift) => {
+      const customFields = parseCustomFields(shift.customFields);
+
+      const row = {
+        ID: shift.id ?? "",
+        "Shift Name": shift.name || "",
+        "In Time": formatTime(shift.inTime),
+        "Out Time": formatTime(shift.outTime),
+        Overnight: shift.crossesMidnight ? "Yes" : "No",
+        "Grace Time (min)": shift.graceTime ?? 0,
+        "Early In (min)": shift.earlyInMinutes ?? 0,
+        "Late Out (min)": shift.lateOutMinutes ?? 0,
+        "Half Day (min)": shift.halfDayMinutes ?? 240,
+        "Full Day (min)": shift.fullDayMinutes ?? 480,
+        Description: shift.description || "",
+        Status: isShiftActive(shift.status) ? "Active" : "Inactive",
+      };
+
+      customFieldKeys.forEach((key) => {
+        row[formatCustomFieldLabel(key)] =
+          formatCustomFieldValue(customFields[key]);
+      });
+
+      row["Created Date"] = shift.createdAt
         ? new Date(shift.createdAt).toLocaleString()
-        : "",
-      "Updated Date": shift.updatedAt
+        : "";
+
+      row["Created By"] = shift.createdByName || "";
+
+      row["Updated Date"] = shift.updatedAt
         ? new Date(shift.updatedAt).toLocaleString()
-        : "",
-    }));
+        : "";
+
+      row["Updated By"] = shift.updatedByName || "";
+
+      return row;
+    });
 
     const worksheet = XLSX.utils.json_to_sheet(rows);
+
+    // Automatically size columns based on their contents.
+    if (rows.length > 0) {
+      const headers = Object.keys(rows[0]);
+
+      worksheet["!cols"] = headers.map((header) => {
+        const maxLength = Math.max(
+          header.length,
+          ...rows.map((row) =>
+            String(row[header] ?? "").length,
+          ),
+        );
+
+        return {
+          wch: Math.min(Math.max(maxLength + 2, 12), 40),
+        };
+      });
+    }
+
     const workbook = XLSX.utils.book_new();
 
     XLSX.utils.book_append_sheet(
@@ -614,17 +819,23 @@ export default function ShiftList() {
       const items = await getShiftReportRows();
 
       if (!items.length) {
-        toast.error("No shifts to export.");
+        toast.error("No shifts available to export.");
         return;
       }
 
+      const workbook = buildShiftExcel(items);
+
       XLSX.writeFile(
-        buildShiftExcel(items),
-        "shifts.xlsx",
+        workbook,
+        `shifts-${new Date().toISOString().slice(0, 10)}.xlsx`,
       );
 
-      toast.success(`${items.length} shift(s) exported.`);
+      toast.success(
+        `${items.length} shift(s) exported successfully.`,
+      );
     } catch (error) {
+      console.error("SHIFT EXPORT ERROR:", error);
+
       toast.error(
         error instanceof Error
           ? error.message
@@ -638,119 +849,234 @@ export default function ShiftList() {
   ----------------------------------------------------- */
 
   const handlePrintShifts = useCallback(async () => {
+    const printWindow = window.open(
+      "",
+      "_blank",
+      "width=1200,height=800",
+    );
+
+    if (!printWindow) {
+      toast.error("Please allow pop-ups to print the report.");
+      return;
+    }
 
     try {
+      printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Shift Report</title>
+          <meta charset="UTF-8" />
+          <style>
+            * {
+              box-sizing: border-box;
+            }
+
+            body {
+              font-family: Arial, sans-serif;
+              padding: 20px;
+              color: #222;
+            }
+
+            h1 {
+              margin: 0 0 8px;
+              font-size: 22px;
+            }
+
+            .report-info {
+              margin-bottom: 18px;
+              font-size: 12px;
+              color: #555;
+            }
+
+            table {
+              width: 100%;
+              border-collapse: collapse;
+            }
+
+            th,
+            td {
+              border: 1px solid #ccc;
+              padding: 6px;
+              text-align: left;
+              font-size: 9px;
+              vertical-align: top;
+              overflow-wrap: anywhere;
+            }
+
+            th {
+              background: #f2f2f2;
+              font-weight: bold;
+            }
+
+            tr {
+              break-inside: avoid;
+            }
+
+            @page {
+              size: landscape;
+              margin: 10mm;
+            }
+
+            @media print {
+              body {
+                padding: 0;
+              }
+
+              thead {
+                display: table-header-group;
+              }
+            }
+          </style>
+        </head>
+        <body>
+          <p>Preparing shift report...</p>
+        </body>
+      </html>
+    `);
+
+      printWindow.document.close();
+
       const items = await getShiftReportRows();
 
       if (!items.length) {
         printWindow.close();
-        toast.error("No shifts to print.");
+        toast.error("No shifts available to print.");
         return;
       }
-      const rows = items
-        .map(
-          (shift) => `
-            <tr>
-              <td>${escapeHtml(shift.id)}</td>
-              <td>${escapeHtml(shift.name || "-")}</td>
-              <td>${escapeHtml(formatTime(shift.inTime))}</td>
-              <td>${escapeHtml(formatTime(shift.outTime))}</td>
-              <td>${shift.crossesMidnight ? "Yes" : "No"}</td>
-              <td>${Number(shift.graceTime ?? 0)} min</td>
-              <td>${isShiftActive(shift.status) ? "Active" : "Inactive"}</td>
-            </tr>
-          `,
-        )
+
+      const customFieldKeys = getShiftCustomFieldKeys(items);
+      const columns = getShiftReportColumns(customFieldKeys);
+
+      const headerHtml = columns
+        .map((column) => `<th>${escapeHtml(column.label)}</th>`)
         .join("");
 
-      const printWindow = window.open(
-        "",
-        "_blank",
-        "width=1200,height=800",
+      const bodyHtml = items
+        .map((shift) => {
+          const cells = columns
+            .map((column) => {
+              const value = getShiftReportValue(shift, column.key);
+
+              return `<td>${escapeHtml(value)}</td>`;
+            })
+            .join("");
+
+          return `<tr>${cells}</tr>`;
+        })
+        .join("");
+
+      const generatedAt = escapeHtml(
+        new Date().toLocaleString(),
       );
 
-      if (!printWindow) {
-        toast.error(
-          "Please allow pop-ups to print the report.",
-        );
-        return;
-      }
+      printWindow.document.open();
 
       printWindow.document.write(`
-        <!DOCTYPE html>
-        <html>
-          <head>
-            <title>Shift Report</title>
-            <meta charset="UTF-8" />
-            <style>
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Shift Report</title>
+          <meta charset="UTF-8" />
+          <style>
+            * {
+              box-sizing: border-box;
+            }
+
+            body {
+              font-family: Arial, sans-serif;
+              padding: 20px;
+              color: #222;
+            }
+
+            h1 {
+              margin: 0 0 8px;
+              font-size: 22px;
+            }
+
+            .report-info {
+              margin-bottom: 18px;
+              font-size: 12px;
+              color: #555;
+            }
+
+            table {
+              width: 100%;
+              border-collapse: collapse;
+            }
+
+            th,
+            td {
+              border: 1px solid #ccc;
+              padding: 6px;
+              text-align: left;
+              font-size: 9px;
+              vertical-align: top;
+              overflow-wrap: anywhere;
+            }
+
+            th {
+              background: #f2f2f2;
+              font-weight: bold;
+            }
+
+            tr {
+              break-inside: avoid;
+            }
+
+            @page {
+              size: landscape;
+              margin: 10mm;
+            }
+
+            @media print {
               body {
-                font-family: Arial, sans-serif;
-                padding: 24px;
-                color: #222;
+                padding: 0;
               }
 
-              table {
-                width: 100%;
-                border-collapse: collapse;
-                margin-top: 20px;
+              thead {
+                display: table-header-group;
               }
+            }
+          </style>
+        </head>
+        <body>
+          <h1>Shift Report</h1>
 
-              th, td {
-                border: 1px solid #ccc;
-                padding: 8px;
-                text-align: left;
-                font-size: 12px;
-              }
-
-              th {
-                background: #f2f2f2;
-              }
-
-              tr {
-                break-inside: avoid;
-              }
-
-              @media print {
-                body {
-                  padding: 0;
-                }
-              }
-            </style>
-          </head>
-          <body>
-            <h1>Shift Report</h1>
-            <p>Generated: ${escapeHtml(
-        new Date().toLocaleString(),
-      )}</p>
+          <div class="report-info">
+            <p>Generated: ${generatedAt}</p>
             <p>Total records: ${items.length}</p>
+          </div>
 
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Shift Name</th>
-                  <th>In Time</th>
-                  <th>Out Time</th>
-                  <th>Overnight</th>
-                  <th>Grace</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>${rows}</tbody>
-            </table>
+          <table>
+            <thead>
+              <tr>${headerHtml}</tr>
+            </thead>
+            <tbody>
+              ${bodyHtml}
+            </tbody>
+          </table>
 
-            <script>
-              window.onload = function () {
-                window.focus();
+          <script>
+            window.onload = function () {
+              window.focus();
+              setTimeout(function () {
                 window.print();
-              };
-            </script>
-          </body>
-        </html>
-      `);
+              }, 300);
+            };
+          </script>
+        </body>
+      </html>
+    `);
 
       printWindow.document.close();
     } catch (error) {
+      console.error("SHIFT PRINT ERROR:", error);
+
+      if (!printWindow.closed) {
+        printWindow.close();
+      }
+
       toast.error(
         error instanceof Error
           ? error.message
@@ -759,6 +1085,16 @@ export default function ShiftList() {
     }
   }, [getShiftReportRows]);
 
+  const handleSearch = useCallback((value) => {
+    setSearchInput(value);
+
+    setPagination((prev) => ({
+      ...prev,
+      pageIndex: 0,
+    }));
+
+    setSearchQuery(value.trim());
+  }, []);
   /* -----------------------------------------------------
      BULK ACTIVE / INACTIVE
   ----------------------------------------------------- */
@@ -1047,119 +1383,109 @@ export default function ShiftList() {
      SEND EMAIL REPORT
   ----------------------------------------------------- */
 
-  const handleSendEmail = useCallback(
-    async (event) => {
+  const handleSendEmail = useCallback(async () => {
+    if (!selectedRecipientEmails.length) {
+      toast.error("Please select at least one recipient.");
+      return;
+    }
 
-      if (!selectedRecipientEmails.length) {
-        toast.error(
-          "Please select at least one recipient.",
-        );
+    if (!emailSubject.trim()) {
+      toast.error("Please enter an email subject.");
+      return;
+    }
+
+    if (!emailMessage.trim()) {
+      toast.error("Please enter an email message.");
+      return;
+    }
+
+    try {
+      setEmailSending(true);
+
+      const shiftsForReport = await getShiftReportRows();
+
+      if (!shiftsForReport.length) {
+        toast.error("No shifts found for the report.");
         return;
       }
 
-      if (!emailSubject.trim()) {
-        toast.error("Please enter an email subject.");
-        return;
-      }
+      let attachment = null;
 
-      try {
-        setEmailSending(true);
+      if (attachExcel) {
+        const workbook = buildShiftExcel(shiftsForReport);
 
-        const shiftsForReport =
-          await getShiftReportRows();
+        const arrayBuffer = XLSX.write(workbook, {
+          bookType: "xlsx",
+          type: "array",
+        });
 
-        if (!shiftsForReport.length) {
-          toast.error("No shifts found for the report.");
-          return;
-        }
+        const bytes = new Uint8Array(arrayBuffer);
+        let binary = "";
 
-        let attachment = null;
-
-        if (attachExcel) {
-          const workbook =
-            buildShiftExcel(shiftsForReport);
-
-          const arrayBuffer = XLSX.write(workbook, {
-            bookType: "xlsx",
-            type: "array",
-          });
-
-          const bytes = new Uint8Array(arrayBuffer);
-          let binary = "";
-
-          for (
-            let offset = 0;
-            offset < bytes.length;
-            offset += 8192
-          ) {
-            binary += String.fromCharCode(
-              ...bytes.subarray(offset, offset + 8192),
-            );
-          }
-
-          attachment = {
-            filename: "shifts.xlsx",
-            content: btoa(binary),
-            contentType:
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-          };
-        }
-
-        const response = await apiFetch(
-          "/api/hr/Shift/email-report",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              recipients: selectedRecipientEmails,
-              subject: emailSubject.trim(),
-              message: emailMessage,
-              shifts: shiftsForReport,
-              attachment,
-            }),
-          },
-        );
-
-        const result = await response
-          .json()
-          .catch(() => ({}));
-
-        if (
-          !response.ok ||
-          result.success === false
-        ) {
-          throw new Error(
-            result.message ||
-            "Failed to send shift report.",
+        for (let offset = 0; offset < bytes.length; offset += 8192) {
+          binary += String.fromCharCode(
+            ...bytes.subarray(offset, offset + 8192)
           );
         }
 
-        toast.success(
-          "Shift report email sent successfully.",
-        );
-
-        setEmailDialogOpen(false);
-      } catch (error) {
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Unable to send shift report.",
-        );
-      } finally {
-        setEmailSending(false);
+        attachment = {
+          filename: "shifts.xlsx",
+          content: btoa(binary),
+          contentType:
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        };
       }
-    },
-    [
-      selectedRecipientEmails,
-      emailSubject,
-      emailMessage,
-      getShiftReportRows,
-      attachExcel,
-      buildShiftExcel,
-    ],
-  );
+
+      const response = await apiFetch(
+        "/api/hr/Shift/email-report",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            recipients: selectedRecipientEmails,
+            subject: emailSubject.trim(),
+            message: emailMessage.trim(),
+            shifts: shiftsForReport,
+            attachment,
+          }),
+        }
+      );
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.success === false) {
+        throw new Error(
+          result.message || "Failed to send shift report."
+        );
+      }
+
+      toast.success(
+        `Shift report sent successfully to ${selectedRecipientEmails.length} recipient(s).`
+      );
+
+      setEmailDialogOpen(false);
+      setSelectedRecipientEmails([]);
+    } catch (error) {
+      console.error("SHIFT EMAIL ERROR:", error);
+
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Unable to send shift report."
+      );
+    } finally {
+      setEmailSending(false);
+    }
+  }, [
+    selectedRecipientEmails,
+    emailSubject,
+    emailMessage,
+    getShiftReportRows,
+    attachExcel,
+    buildShiftExcel,
+  ]);
 
   /* -----------------------------------------------------
      ONLINE / OFFLINE EVENTS
@@ -1228,34 +1554,50 @@ export default function ShiftList() {
 
   // Support the existing shared header buttons by ID.
 
+  /* PRINT / EXPORT / EMAIL BUTTON HANDLERS */
+
   useEffect(() => {
     const handleReportButtonClick = (event) => {
-      if (!(event.target instanceof Element)) return;
+      const target = event.target;
 
-      const button = event.target.closest(
-        "#Print, #Export, #Email"
+      if (!(target instanceof Element)) return;
+
+      const button = target.closest(
+        "#Print, #Export, #Email, [data-report-action]"
       );
 
       if (!button) return;
 
-      // Run these actions only on the Shift page.
       const pathname = window.location.pathname.toLowerCase();
 
-      if (!pathname.includes("/hr/shift")) return;
+      // Support both Shift routes.
+      const isShiftPage =
+        pathname.includes("/hr/shift") ||
+        pathname.includes("/hr/masters/shift");
+
+      if (!isShiftPage) return;
+
+      const action = (
+        button.dataset.reportAction || button.id || ""
+      ).toLowerCase();
+
+      if (!["print", "export", "email"].includes(action)) {
+        return;
+      }
 
       event.preventDefault();
       event.stopPropagation();
 
-      switch (button.id) {
-        case "Print":
+      switch (action) {
+        case "print":
           void handlePrintShifts();
           break;
 
-        case "Export":
+        case "export":
           void handleExportExcel();
           break;
 
-        case "Email":
+        case "email":
           handleOpenEmailDialog();
           break;
 
@@ -1264,12 +1606,14 @@ export default function ShiftList() {
       }
     };
 
-    document.addEventListener("click", handleReportButtonClick);
+    // Capture phase ensures the handler runs before other click handlers.
+    document.addEventListener("click", handleReportButtonClick, true);
 
     return () => {
       document.removeEventListener(
         "click",
-        handleReportButtonClick
+        handleReportButtonClick,
+        true
       );
     };
   }, [
@@ -1277,7 +1621,6 @@ export default function ShiftList() {
     handleExportExcel,
     handleOpenEmailDialog,
   ]);
-
 
   const columns = useMemo(
     () => [
@@ -1319,10 +1662,10 @@ export default function ShiftList() {
       {
         accessorKey: "id",
         id: "id",
-
+        enableHiding: false,
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="#"
+            title="ID"
             column={column}
             visibility
           />
@@ -1354,7 +1697,10 @@ export default function ShiftList() {
             {row.original.name}
           </span>
         ),
-
+        meta: {
+          headerTitle: "Shift Name",
+          skeleton: <Skeleton className="h-7 w-24" />,
+        },
         size: 180,
       },
 
@@ -1413,7 +1759,10 @@ export default function ShiftList() {
               : "No"}
           </span>
         ),
-
+        meta: {
+          headerTitle: "Overnight",
+          skeleton: <Skeleton className="h-7 w-24" />,
+        },
         size: 110,
       },
 
@@ -1532,7 +1881,7 @@ export default function ShiftList() {
           );
         },
 
-        enableSorting: false,
+        enableSorting: true,
         size: 240,
       },
 
@@ -1568,49 +1917,101 @@ export default function ShiftList() {
 
         size: 110,
       },
+      // ===================================================
+      // DYNAMIC CUSTOM FIELDS COLUMNS
+      // ===================================================
+      ...customFieldKeys.map((key) => ({
+        id: `customFields.${key}`,
 
+        accessorFn: (row) => {
+          const customFields = parseCustomFields(row.customFields);
+          return customFields[key];
+        },
+
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title={formatCustomFieldLabel(key)}
+            column={column}
+            visibility
+          />
+        ),
+        meta: {
+          headerTitle: formatCustomFieldLabel(key),
+        },
+        cell: ({ row }) => {
+          const customFields = parseCustomFields(
+            row.original.customFields
+          );
+
+          return (
+            <span
+              className="block max-w-[220px] truncate"
+              title={formatCustomFieldValue(customFields[key])}
+            >
+              {formatCustomFieldValue(customFields[key])}
+            </span>
+          );
+        },
+        size: 180,
+        enableSorting: true,
+      })),
       {
         accessorKey: "createdAt",
         id: "createdAt",
-
         header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Created"
-            column={column}
-            visibility
-          />
+          <DataGridColumnHeader title="Created Date" column={column} visibility />
         ),
-
-        cell: ({ row }) =>
-          formatDate(row.original.createdAt),
-
+        cell: ({ row }) => formatDate(row.original?.createdAt),
         size: 150,
-
+        enableSorting: true,
         meta: {
-          headerTitle: "Created",
+          headerTitle: "Created Date",
           skeleton: <Skeleton className="h-7 w-24" />,
         },
       },
-
+      {
+        accessorKey: "createdByName",
+        id: "createdByName",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Created By" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span>{row.original.createdByName || "-"}</span>
+        ),
+        size: 180,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Created By",
+          skeleton: <Skeleton className="h-7 w-24" />,
+        },
+      },
       {
         accessorKey: "updatedAt",
         id: "updatedAt",
-
         header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Updated"
-            column={column}
-            visibility
-          />
+          <DataGridColumnHeader title="Updated Date" column={column} visibility />
         ),
-
-        cell: ({ row }) =>
-          formatDate(row.original.updatedAt),
-
+        cell: ({ row }) => formatDate(row.original?.updatedAt),
         size: 150,
-
+        enableSorting: true,
         meta: {
-          headerTitle: "Updated",
+          headerTitle: "Updated Date",
+          skeleton: <Skeleton className="h-7 w-24" />,
+        },
+      },
+      {
+        accessorKey: "updatedByName",
+        id: "updatedByName",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Updated By" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span>{row.original.updatedByName || "-"}</span>
+        ),
+        size: 180,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Updated By",
           skeleton: <Skeleton className="h-7 w-24" />,
         },
       },
@@ -1736,6 +2137,7 @@ export default function ShiftList() {
       allCurrentPageSelected,
       toggleCurrentPageSelection,
       toggleRowSelection,
+      customFieldKeys,
       openCopyDialog,
     ],
   );
@@ -1845,61 +2247,54 @@ export default function ShiftList() {
         }}
       >
         <Card>
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 py-5">
+          <CardHeader className="flex-col flex-wrap items-stretch gap-3 py-5 sm:flex-row sm:items-center">
             {/* SEARCH */}
-            <div className="relative w-full sm:w-auto">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2" />
-
-              <Input
-                placeholder="Search shifts"
-                value={searchInput}
-                className="w-full pl-10 sm:w-72"
-                onChange={(event) => {
-                  const value = event.target.value;
-
-                  setSearchInput(value);
-
-                  if (!value.trim()) {
-                    setSearchQuery("");
-
-                    setPagination((previous) => ({
-                      ...previous,
-                      pageIndex: 0,
-                    }));
-                  }
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    setSearchQuery(searchInput.trim());
-
-                    setPagination((previous) => ({
-                      ...previous,
-                      pageIndex: 0,
-                    }));
-                  }
-                }}
-              />
-
-              {searchInput.length > 0 && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                  onClick={() => {
-                    setSearchInput("");
-                    setSearchQuery("");
-
-                    setPagination((previous) => ({
-                      ...previous,
-                      pageIndex: 0,
-                    }));
+            <div className="flex w-full items-center gap-1 sm:w-auto">
+              <div className="relative flex-1 sm:w-full">
+                <form
+                  className="relative flex w-full sm:w-64"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    handleSearch(searchInput);
                   }}
                 >
-                  <X className="size-4" />
-                </button>
-              )}
-            </div>
+                  <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
 
+                  <Input
+                    placeholder="Search shifts"
+                    value={searchInput}
+                    onChange={(event) => setSearchInput(event.target.value)}
+                    className="w-full pl-9 pr-9"
+                    autoComplete="off"
+                  />
+
+                  {searchInput.length > 0 && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                      onClick={() => handleSearch("")}
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </form>
+              </div>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <Info className="size-4" />
+                  </button>
+                </TooltipTrigger>
+
+                <TooltipContent>
+                  <p>Search by shif name, description or custom fields.</p>
+                </TooltipContent>
+              </Tooltip>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               {/* BULK ACTIONS */}
               {(canManage || canEdit) &&
@@ -1993,64 +2388,41 @@ export default function ShiftList() {
                   Add Shift
                 </Button>
               )}
-
+              <DataGridColumnVisibility
+                table={table}
+                trigger={
+                  <Button variant="outline">
+                    <Settings2 />
+                    Columns
+                  </Button>
+                } />
               {/* FILTERS */}
               <StoreClientFiltersSheet
                 trigger={
-                  <Button
-                    type="button"
-                    variant="outline"
-                  >
+                  <Button type="button" variant="outline">
                     <Funnel className="mr-2 size-4" />
                     Filter
                   </Button>
                 }
                 statusFilter={statusFilter}
-                setStatusFilter={(value) => {
-                  setStatusFilter(value);
-
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setStatusFilter={setStatusFilter}
                 createdFrom={createdFrom}
-                setCreatedFrom={(value) => {
-                  setCreatedFrom(value);
-
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setCreatedFrom={setCreatedFrom}
                 createdTo={createdTo}
-                setCreatedTo={(value) => {
-                  setCreatedTo(value);
-
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setCreatedTo={setCreatedTo}
                 updatedFrom={updatedFrom}
-                setUpdatedFrom={(value) => {
-                  setUpdatedFrom(value);
-
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setUpdatedFrom={setUpdatedFrom}
                 updatedTo={updatedTo}
-                setUpdatedTo={(value) => {
-                  setUpdatedTo(value);
-
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setUpdatedTo={setUpdatedTo}
+                createdByFilter={createdByFilter}
+                setCreatedByFilter={setCreatedByFilter}
+                updatedByFilter={updatedByFilter}
+                setUpdatedByFilter={setUpdatedByFilter}
+                searchInput={searchInput}
+                setSearchInput={setSearchInput}
+                handleSearch={handleSearch}
               />
+
             </div>
           </CardHeader>
 

@@ -248,7 +248,7 @@ export default function ProductTypeEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value) { handleClose(); } }}>
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
           <DialogTitle>
@@ -260,131 +260,131 @@ export default function ProductTypeEditDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
-          <DialogBody className="space-y-6">
-            {/* Item Condition */}
 
+        <DialogBody className="space-y-6">
+          {/* Item Condition */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Item Condition<span className="text-destructive">*</span>
+            </label>
+
+            <Input
+              value={form.ProductType}
+
+              placeholder="Enter Item Condition"
+
+              onChange={(e) => handleChange("ProductType", e.target.value)}
+            />
+
+            {errors.ProductType && (
+              <p className="mt-1 text-xs text-destructive">
+                {errors.ProductType}
+              </p>
+            )}
+          </div>
+
+          {/* DESCRIPTION */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Description
+            </label>
+
+            <Textarea
+              name="Description"
+              rows={4}
+              maxLength={255}
+              placeholder="Enter description"
+              value={form.Description}
+              onChange={(e) => updateField("Description", e.target.value)}
+              aria-invalid={!!errors.Description}
+              className={
+                errors.Description
+                  ? "border-destructive focus-visible:ring-destructive"
+                  : ""
+              }
+            />
+
+            {errors.Description && (
+              <p className="mt-1 text-sm text-destructive">
+                {errors.Description}
+              </p>
+            )}
+
+            <p className="mt-1 text-xs text-muted-foreground">
+              {form.Description.length}/255 characters
+            </p>
+          </div>
+
+          {/* STATUS */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">Status <span className="text-destructive">*</span></label>
+
+            <Select
+              value={form.status}
+
+              onValueChange={(value) => handleChange("status", value)}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+
+              <SelectContent>
+                <SelectItem value="true">Active</SelectItem>
+
+                <SelectItem value="false">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* DEFAULT */}
+
+          <div>
+            <label className="mb-2 block text-sm font-medium">
+              Default <span className="text-destructive">*</span>
+            </label>
+
+            <Select
+              value={form.isDefault}
+
+              onValueChange={(value) => handleChange("isDefault", value)}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+
+              <SelectContent>
+                <SelectItem value="true">Yes</SelectItem>
+
+                <SelectItem value="false">No</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {/* CUSTOM FIELDS */}
+
+          <div className="space-y-4 border-t pt-5">
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Item Condition<span className="text-destructive">*</span>
-              </label>
+              <h3 className="text-base font-semibold">Custom Fields</h3>
 
-              <Input
-                value={form.ProductType}
-
-                placeholder="Enter Item Condition"
-
-                onChange={(e) => handleChange("ProductType", e.target.value)}
-              />
-
-              {errors.ProductType && (
-                <p className="mt-1 text-xs text-destructive">
-                  {errors.ProductType}
-                </p>
-              )}
-            </div>
-
-            {/* DESCRIPTION */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Description
-              </label>
-
-              <Textarea
-                name="Description"
-                rows={4}
-                maxLength={255}
-                placeholder="Enter description"
-                value={form.Description}
-                onChange={(e) => updateField("Description", e.target.value)}
-                aria-invalid={!!errors.Description}
-                className={
-                  errors.Description
-                    ? "border-destructive focus-visible:ring-destructive"
-                    : ""
-                }
-              />
-
-              {errors.Description && (
-                <p className="mt-1 text-sm text-destructive">
-                  {errors.Description}
-                </p>
-              )}
-
-              <p className="mt-1 text-xs text-muted-foreground">
-                {form.Description.length}/255 characters
+              <p className="text-sm text-muted-foreground">
+                Additional item condition information.
               </p>
             </div>
 
-            {/* STATUS */}
+            <ProductTypeCustomFields
+              moduleKey="product_type"
+              values={customFields}
+              onChange={setCustomFields}
+              onFieldsLoaded={(loadedFields) => {
+                setCustomFieldDefinitions(loadedFields);
+                setCustomFieldsReady(true);
+              }}
+            />
+          </div>
+        </DialogBody>
 
-            <div>
-              <label className="mb-2 block text-sm font-medium">Status <span className="text-destructive">*</span></label>
-
-              <Select
-                value={form.status}
-
-                onValueChange={(value) => handleChange("status", value)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-
-                <SelectContent>
-                  <SelectItem value="true">Active</SelectItem>
-
-                  <SelectItem value="false">Inactive</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* DEFAULT */}
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Default Item Condition <span className="text-destructive">*</span>
-              </label>
-
-              <Select
-                value={form.isDefault}
-
-                onValueChange={(value) => handleChange("isDefault", value)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-
-                <SelectContent>
-                  <SelectItem value="true">Yes</SelectItem>
-
-                  <SelectItem value="false">No</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {/* CUSTOM FIELDS */}
-
-            <div className="space-y-4 border-t pt-5">
-              <div>
-                <h3 className="text-base font-semibold">Custom Fields</h3>
-
-                <p className="text-sm text-muted-foreground">
-                  Additional item condition information.
-                </p>
-              </div>
-
-              <ProductTypeCustomFields
-                moduleKey="product_type"
-                values={customFields}
-                onChange={setCustomFields}
-                onFieldsLoaded={(loadedFields) => {
-                  setCustomFieldDefinitions(loadedFields);
-                  setCustomFieldsReady(true);
-                }}
-              />
-            </div>
-          </DialogBody>
-        </ScrollArea>
 
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" onClick={handleClose}>

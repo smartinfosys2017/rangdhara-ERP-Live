@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -250,98 +251,96 @@ export default function LocationEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={closeDialog}>
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
           <DialogTitle>Edit Warehouse</DialogTitle>
           <DialogDescription>Update warehouse information.</DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
-          <DialogBody>
-            {/* Warehouse CODE */}
+        <DialogBody className="space-y-6">
+          {/* Warehouse CODE */}
+          <div className="space-y-2">
+            <Label>
+              Warehouse Code <span className="text-destructive">*</span>
+            </Label>
+
+            <Input
+              value={form.locationCode}
+              maxLength={25}
+              readOnly
+              placeholder="Enter warehouse code"
+              onChange={(e) => handleChange("locationCode", e.target.value)}
+            />
+
+            {errors.locationCode && (
+              <p className="mt-1 text-xs text-destructive">
+                {errors.locationCode}
+              </p>
+            )}
+          </div>
+          {/* Warehouse NAME */}
+          <div className="space-y-2">
+            <Label>
+              Warehouse Name <span className="text-destructive">*</span>
+            </Label>
+
+            <Input
+              value={form.locationName}
+              maxLength={255}
+              placeholder="Enter warehouse name"
+              onChange={(e) => handleChange("locationName", e.target.value)}
+            />
+
+            {errors.locationName && (
+              <p className="mt-1 text-xs text-destructive">
+                {errors.locationName}
+              </p>
+            )}
+          </div>
+
+          {/* STATUS */}
+          <div className="space-y-2">
+            <Label>
+              Status <span className="text-destructive">*</span>
+            </Label>
+
+            <Select
+              value={form.status}
+              onValueChange={(value) => handleChange("status", value)}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Select status" />
+              </SelectTrigger>
+
+              <SelectContent>
+                <SelectItem value="true">Active</SelectItem>
+                <SelectItem value="false">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {/* CUSTOM FIELDS */}
+
+          <div className="space-y-4 border-t pt-5">
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Warehouse Code <span className="text-destructive">*</span>
-              </label>
+              <h3 className="text-base font-semibold">Custom Fields</h3>
 
-              <Input
-                value={form.locationCode}
-                maxLength={25}
-                readOnly
-                placeholder="Enter warehouse code"
-                onChange={(e) => handleChange("locationCode", e.target.value)}
-              />
-
-              {errors.locationCode && (
-                <p className="mt-1 text-xs text-destructive">
-                  {errors.locationCode}
-                </p>
-              )}
-            </div>
-            {/* Warehouse NAME */}
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Warehouse Name <span className="text-destructive">*</span>
-              </label>
-
-              <Input
-                value={form.locationName}
-                maxLength={255}
-                placeholder="Enter warehouse name"
-                onChange={(e) => handleChange("locationName", e.target.value)}
-              />
-
-              {errors.locationName && (
-                <p className="mt-1 text-xs text-destructive">
-                  {errors.locationName}
-                </p>
-              )}
+              <p className="text-sm text-muted-foreground">
+                Additional warehouse information.
+              </p>
             </div>
 
-            {/* STATUS */}
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Status <span className="text-destructive">*</span>
-              </label>
-
-              <Select
-                value={form.status}
-                onValueChange={(value) => handleChange("status", value)}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select status" />
-                </SelectTrigger>
-
-                <SelectContent>
-                  <SelectItem value="true">Active</SelectItem>
-                  <SelectItem value="false">Inactive</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {/* CUSTOM FIELDS */}
-
-            <div className="space-y-4 border-t pt-5">
-              <div>
-                <h3 className="text-base font-semibold">Custom Fields</h3>
-
-                <p className="text-sm text-muted-foreground">
-                  Additional warehouse information.
-                </p>
-              </div>
-
-              <LocationCustomFields
-                moduleKey="location"
-                values={customFields}
-                onChange={setCustomFields}
-                onFieldsLoaded={(loadedFields) => {
-                  setCustomFieldDefinitions(loadedFields);
-                  setCustomFieldsReady(true);
-                }}
-              />
-            </div>
-          </DialogBody>
-        </ScrollArea>
+            <LocationCustomFields
+              moduleKey="location"
+              values={customFields}
+              onChange={setCustomFields}
+              onFieldsLoaded={(loadedFields) => {
+                setCustomFieldDefinitions(loadedFields);
+                setCustomFieldsReady(true);
+              }}
+            />
+          </div>
+        </DialogBody>
 
         <DialogFooter className="gap-2">
           <Button
