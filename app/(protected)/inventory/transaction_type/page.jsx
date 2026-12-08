@@ -36,7 +36,7 @@ export default async function Page() {
     <>
       {/* <Container>
         <Toolbar>
-          <ToolbarHeading>
+          <ToolbarHeading> 
              <ToolbarTitle>Transaction Type</ToolbarTitle>
 
             <Breadcrumb>

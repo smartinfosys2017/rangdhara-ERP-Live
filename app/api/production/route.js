@@ -931,25 +931,51 @@ export async function GET(request) {
 
     if (type === "dropdowns") {
       // 1. Fetch Item Groups enabled for Production
-      const productionGroups = await prisma.itemGroup.findMany({
+      // 1. Fetch active Production parent groups.
+      const productionParents = await prisma.itemGroup.findMany({
         where: {
           isProduction: true,
+          parentId: null,
           status: true,
           deletedAt: null,
         },
         select: {
           id: true,
           groupName: true,
+          parentId: true,
         },
       });
 
-      console.log("PRODUCTION GROUPS:", productionGroups);
+      // 2. Fetch direct child groups of Production parents.
+      const productionParentIds = productionParents.map((group) => group.id);
 
-      const productionGroupIds = productionGroups.map(
-        (group) => group.id
-      );
+      const productionChildren = productionParentIds.length
+        ? await prisma.itemGroup.findMany({
+          where: {
+            parentId: {
+              in: productionParentIds,
+            },
+            status: true,
+            deletedAt: null,
+          },
+          select: {
+            id: true,
+            groupName: true,
+            parentId: true,
+          },
+        })
+        : [];
 
-      console.log("PRODUCTION GROUP IDS:", productionGroupIds);
+      // 3. Keep parent groups first, followed by their children.
+      const productionGroups = productionParents.flatMap((parent) => [
+        parent,
+        ...productionChildren.filter(
+          (child) => String(child.parentId) === String(parent.id)
+        ),
+      ]);
+
+      // 4. Include parent and child group IDs for item filtering.
+      const productionGroupIds = productionGroups.map((group) => group.id);
 
       // 2. Fetch dropdown data
       const [items, machines, units, shifts] = await Promise.all([

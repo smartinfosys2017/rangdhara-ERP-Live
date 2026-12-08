@@ -451,12 +451,12 @@ export const MENU_SIDEBAR = [
     children: [
       {
         title: "Production Data",
-        path: "/production",
+        path: "/production-data",
         permission: "production_data.list"
       },
       {
         title: "Production Item",
-        path: "/production_item",
+        path: "/production-item",
         permission: "production_item.list",
       },
     ],
@@ -1304,12 +1304,12 @@ export const MENU_SIDEBAR_COMPACT = [
     children: [
       {
         title: "Production Data",
-        path: "/production",
+        path: "/production-data",
         permission: "production_data.list"
       },
       {
         title: "Production Item",
-        path: "/production_item",
+        path: "/production-item",
         permission: "production_item.list",
       },
     ],

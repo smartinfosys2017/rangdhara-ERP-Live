@@ -1,13 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
-
 import { LoaderCircle } from "lucide-react";
+import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 
 import { Button } from "@/components/ui/button";
-
 import {
   Dialog,
   DialogContent,
@@ -17,11 +15,8 @@ import {
   DialogBody,
   DialogTitle,
 } from "@/components/ui/dialog";
-
 import { Input } from "@/components/ui/input";
-
 import { Textarea } from "@/components/ui/textarea";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -30,8 +25,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
-import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
-import TransactionCustomFields, { validateRequiredCustomFields, } from "../../custom-fields/import-custom-fields";
+
+import TransactionCustomFields, {
+  validateRequiredCustomFields,
+} from "../../custom-fields/import-custom-fields";
 
 const showSuccessToast = (message) => {
   toast.custom(
@@ -65,6 +62,7 @@ const showErrorToast = (message) => {
     { position: "top-center" },
   );
 };
+
 const DEFAULT_FORM = {
   TransactionType: "",
   Description: "",
@@ -78,13 +76,20 @@ export default function TransactionTypeAddDialog({
   closeDialog,
   onSuccess,
 }) {
-  const [form, setForm] = useState(DEFAULT_FORM);
+  const [form, setForm] = useState({ ...DEFAULT_FORM });
   const [errors, setErrors] = useState({});
 
   const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
   const [customFields, setCustomFields] = useState({});
-  const [customFieldsLoading, setCustomFieldsLoading] = useState(false);
   const [customFieldsReady, setCustomFieldsReady] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Called once when custom fields have finished loading.
+  const handleCustomFieldsLoaded = useCallback((loadedFields) => {
+    setCustomFieldDefinitions(loadedFields || []);
+    setCustomFieldsReady(true);
+  }, []);
+
   const updateField = (field, value) => {
     setForm((prev) => ({
       ...prev,
@@ -97,27 +102,20 @@ export default function TransactionTypeAddDialog({
     }));
   };
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-  }, [open]);
-
-
   const validate = () => {
     const newErrors = {};
 
-    const TransactionType = form.TransactionType?.trim() || "";
-    const Description = form.Description?.trim() || "";
+    const transactionType = form.TransactionType?.trim() || "";
+    const description = form.Description?.trim() || "";
 
-    if (!TransactionType) {
+    if (!transactionType) {
       newErrors.TransactionType = "Transaction Type is required.";
-    } else if (TransactionType.length > 255) {
+    } else if (transactionType.length > 255) {
       newErrors.TransactionType =
         "Transaction Type must not exceed 255 characters.";
     }
 
-    if (Description && Description.length > 255) {
+    if (description.length > 255) {
       newErrors.Description = "Description must not exceed 255 characters.";
     }
 
@@ -131,11 +129,22 @@ export default function TransactionTypeAddDialog({
     return true;
   };
 
+  const handleClose = () => {
+    if (saving) return;
+
+    setErrors({});
+    setForm({ ...DEFAULT_FORM });
+    setCustomFields({});
+    setCustomFieldDefinitions([]);
+    setCustomFieldsReady(false);
+
+    closeDialog?.();
+  };
 
   const handleSave = async () => {
-    if (!validate()) {
-      return;
-    }
+    if (saving || !customFieldsReady) return;
+
+    if (!validate()) return;
 
     // Validate only selected required custom fields.
     const missingCustomFields = validateRequiredCustomFields(
@@ -160,6 +169,8 @@ export default function TransactionTypeAddDialog({
     };
 
     try {
+      setSaving(true);
+
       const response = await fetch("/api/inventory/transaction-type", {
         method: "POST",
         headers: {
@@ -180,34 +191,37 @@ export default function TransactionTypeAddDialog({
 
       onSuccess?.(result.data);
 
-      //handleClose();
+      // Close and reset the dialog after successful creation.
+      setErrors({});
+      setForm({ ...DEFAULT_FORM });
+      setCustomFields({});
+      setCustomFieldDefinitions([]);
+      setCustomFieldsReady(false);
+      closeDialog?.();
     } catch (error) {
       console.error("TRANSACTION TYPE CREATE ERROR", error);
 
       showErrorToast(error?.message || "Failed to add Transaction Type.");
+    } finally {
+      setSaving(false);
     }
-  };
-  const handleClose = () => {
-    setErrors({});
-    setForm(DEFAULT_FORM);
-    setCustomFields({});
-    setCustomFieldDefinitions([]);
-    setCustomFieldsReady(false);
-    closeDialog?.();
   };
 
   return (
-    <Dialog open={open} onOpenChange={(value) => { if (!value) { handleClose(); } }} >
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
-
+    <Dialog
+      open={open}
+      onOpenChange={(value) => {
+        if (!value) handleClose();
+      }}
+    >
+      <DialogContent
+        className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-y-auto px-4 sm:px-6 md:px-10"
+        variant="fullscreen"
+      >
         <DialogHeader>
-          <DialogTitle>
-            Add Transaction Type
-          </DialogTitle>
-
+          <DialogTitle>Add Transaction Type</DialogTitle>
           <DialogDescription>Create a new transaction type.</DialogDescription>
         </DialogHeader>
-
 
         <DialogBody className="space-y-6">
           <div>
@@ -227,7 +241,6 @@ export default function TransactionTypeAddDialog({
               </p>
             )}
           </div>
-
 
           <div>
             <label className="mb-2 block text-sm font-medium">
@@ -255,7 +268,6 @@ export default function TransactionTypeAddDialog({
             </p>
           </div>
 
-
           <div>
             <label className="mb-2 block text-sm font-medium">
               Effect On Transaction <span className="text-destructive">*</span>
@@ -273,14 +285,15 @@ export default function TransactionTypeAddDialog({
 
               <SelectContent>
                 <SelectItem value="addition">Addition</SelectItem>
-
                 <SelectItem value="deductions">Deductions</SelectItem>
               </SelectContent>
             </Select>
           </div>
 
           <div>
-            <label className="mb-2 block text-sm font-medium">Status <span className="text-destructive">*</span></label>
+            <label className="mb-2 block text-sm font-medium">
+              Status <span className="text-destructive">*</span>
+            </label>
 
             <Select
               value={form.status}
@@ -292,7 +305,6 @@ export default function TransactionTypeAddDialog({
 
               <SelectContent>
                 <SelectItem value="true">Active</SelectItem>
-
                 <SelectItem value="false">Inactive</SelectItem>
               </SelectContent>
             </Select>
@@ -313,7 +325,6 @@ export default function TransactionTypeAddDialog({
 
               <SelectContent>
                 <SelectItem value="true">Yes</SelectItem>
-
                 <SelectItem value="false">No</SelectItem>
               </SelectContent>
             </Select>
@@ -330,39 +341,29 @@ export default function TransactionTypeAddDialog({
 
             <TransactionCustomFields
               moduleKey="transaction_type"
-              fields={customFieldDefinitions}
               values={customFields}
               onChange={setCustomFields}
-              onFieldsLoaded={(loadedFields) => {
-                setCustomFieldDefinitions(loadedFields);
-                setCustomFieldsReady(true);
-              }}
+              onFieldsLoaded={handleCustomFieldsLoaded}
             />
           </div>
         </DialogBody>
 
-
         <DialogFooter className="gap-2">
-          <Button
-            variant="outline"
-            onClick={handleClose}
-            disabled={customFieldsLoading}
-          >
+          <Button variant="outline" onClick={handleClose} disabled={saving}>
             Close
           </Button>
 
-          <Button onClick={handleSave} disabled={!customFieldsReady}>
-            {!customFieldsReady ? (
+          <Button onClick={handleSave} disabled={!customFieldsReady || saving}>
+            {saving || !customFieldsReady ? (
               <>
                 <LoaderCircle className="mr-2 h-4 w-4 animate-spin" />
-                Loading...
+                {saving ? "Saving..." : "Loading..."}
               </>
             ) : (
               "Save"
             )}
           </Button>
         </DialogFooter>
-
       </DialogContent>
     </Dialog>
   );

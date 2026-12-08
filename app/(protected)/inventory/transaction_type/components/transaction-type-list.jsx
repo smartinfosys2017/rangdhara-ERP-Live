@@ -21,10 +21,11 @@ import {
   X,
   FileSpreadsheet,
   XCircle,
+  ShieldAlert,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-
+import { Badge } from "@/components/ui/badge";
 import { apiFetch } from "@/lib/api";
 import { can } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
@@ -1484,9 +1485,15 @@ const TransactionTypeList = () => {
           />
         ),
         cell: ({ row }) => (
-          <span className="font-medium">
-            {row.original.TransactionType || "-"}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="font-medium">
+              {row.original.TransactionType || "-"}
+            </span>
+            <Badge variant="outline" className="gap-1">
+              <ShieldAlert className="size-3.5 text-destructive" />
+              System
+            </Badge>
+          </div>
         ),
         size: 220,
         enableSorting: true,
@@ -1785,6 +1792,7 @@ const TransactionTypeList = () => {
 
                     <DropdownMenuItem
                       className="text-destructive"
+                      disabled
                       onClick={() => handleDelete(item)}
                     >
                       <Trash2 className="mr-2 size-4" />
