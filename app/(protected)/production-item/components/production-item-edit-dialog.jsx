@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import {
   RiCheckboxCircleFill,
   RiErrorWarningFill,
-  RiRefreshLine,
 } from "@remixicon/react";
 
 import {
@@ -239,7 +238,7 @@ export default function ProductionItemEditDialog({
   const [errors, setErrors] = useState({});
   const [form, setForm] = useState(createInitialForm);
   const [itemGroupsReady, setItemGroupsReady] = useState(false);
-  const [refreshing, setRefreshing] = useState({});
+
   // ====================================================
   // DROPDOWN OPTIONS
   // ====================================================
@@ -260,8 +259,8 @@ export default function ProductionItemEditDialog({
   }));
 
   const machineOptions = machines.map((item) => ({
-    label: `${item.machineName || "-"}${item.machineNumber
-      ? `- ${item.machineNumber}`
+    label: `${item.machineName || "-"}${item.machineCode
+      ? ` (${item.machineCode})`
       : ""
       }`,
     value: String(item.id),
@@ -310,42 +309,7 @@ export default function ProductionItemEditDialog({
       { position: "top-center" },
     );
   }, []);
-  const refreshDropdown = useCallback(async (key, loadFunction) => {
-    try {
-      setRefreshing((prev) => ({
-        ...prev,
-        [key]: true,
-      }));
 
-      await loadFunction();
-
-      showSuccessToast("Dropdown refreshed successfully.");
-    } catch (error) {
-      console.error(`REFRESH ${key} ERROR:`, error);
-      showErrorToast(error?.message || "Failed to refresh dropdown.");
-    } finally {
-      setRefreshing((prev) => ({
-        ...prev,
-        [key]: false,
-      }));
-    }
-  }, [showErrorToast]);
-  const RefreshButton = ({ dropdownKey, loadFunction }) => (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      className="size-8 shrink-0"
-      disabled={loading || refreshing[dropdownKey]}
-      onClick={() => refreshDropdown(dropdownKey, loadFunction)}
-      title="Refresh options"
-    >
-      <RiRefreshLine
-        className={`size-4 ${refreshing[dropdownKey] ? "animate-spin" : ""
-          }`}
-      />
-    </Button>
-  );
   // ====================================================
   // RESET FORM
   // ====================================================
@@ -1018,10 +982,7 @@ export default function ProductionItemEditDialog({
   const renderBrandField = () => (
     <div className="space-y-2">
       <Label>Brand / Manufacturer</Label>
-      <RefreshButton
-        dropdownKey="brands"
-        loadFunction={loadBrandOptions}
-      />
+
       <MultiSelect
         options={brandSelectOptions}
         value={normalizeIds(form.BrandManufacturerids)}
@@ -1093,10 +1054,7 @@ export default function ProductionItemEditDialog({
                 Item Group{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
-                dropdownKey="itemGroups"
-                loadFunction={loadItemGroups}
-              />
+
               <SelectSearch
                 options={itemGroupOptions}
                 value={form.ItemGroupid}
@@ -1210,10 +1168,7 @@ export default function ProductionItemEditDialog({
                 Unit (Abbreviation){" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
-                dropdownKey="units"
-                loadFunction={loadUnits}
-              />
+
               <SelectSearch
                 options={units.map((unit) => ({
                   value: String(unit.id),
@@ -1289,10 +1244,7 @@ export default function ProductionItemEditDialog({
                   <span className="text-destructive"> *</span>
                 )}
               </Label>
-              <RefreshButton
-                dropdownKey="locations"
-                loadFunction={loadLocations}
-              />
+
               <SelectSearch
                 options={locationOptions}
                 value={form.Locationid}
@@ -1327,10 +1279,7 @@ export default function ProductionItemEditDialog({
                   <span className="text-destructive"> *</span>
                 )}
               </Label>
-              <RefreshButton
-                dropdownKey="machines"
-                loadFunction={loadMachines}
-              />
+
               <SelectSearch
                 options={machineOptions}
                 value={form.Machineid}
@@ -1363,10 +1312,7 @@ export default function ProductionItemEditDialog({
                 Item Condition{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
-                dropdownKey="itemCondition"
-                loadFunction={loadItemCondition}
-              />
+
               <SelectSearch
                 options={itemCondition.map((item) => ({
                   value: String(item.id),
@@ -1444,10 +1390,7 @@ export default function ProductionItemEditDialog({
 
             <div>
               <Label>Tax 1</Label>
-              <RefreshButton
-                dropdownKey="taxes"
-                loadFunction={loadTaxes}
-              />
+
               <SelectSearch
                 options={[
                   { value: "none", label: "No Tax" },
@@ -1475,10 +1418,7 @@ export default function ProductionItemEditDialog({
 
             <div>
               <Label>Tax 2</Label>
-              <RefreshButton
-                dropdownKey="taxes"
-                loadFunction={loadTaxes}
-              />
+
               <SelectSearch
                 options={[
                   { value: "none", label: "No Tax" },
