@@ -6,16 +6,16 @@ export const BreakTimeAddSchema = z
       .string()
       .trim()
       .min(1, {
-        message: "Break time name is required.",
+        message: "Rest/Break time name is required.",
       })
       .max(255, {
-        message: "Break time name must not exceed 255 characters.",
+        message: "Rest/Break time name must not exceed 255 characters.",
       }),
 
     fromTime: z
       .string()
       .min(1, {
-        message: "Break start time is required.",
+        message: "Rest/Break start time is required.",
       })
       .regex(/^([01]\d|2[0-3]):[0-5]\d$/, {
         message: "Please enter a valid start time.",
@@ -24,7 +24,7 @@ export const BreakTimeAddSchema = z
     toTime: z
       .string()
       .min(1, {
-        message: "Break end time is required.",
+        message: "Rest/Break end time is required.",
       })
       .regex(/^([01]\d|2[0-3]):[0-5]\d$/, {
         message: "Please enter a valid end time.",
@@ -60,6 +60,6 @@ export const BreakTimeAddSchema = z
     }),
   })
   .refine((data) => data.fromTime !== data.toTime, {
-    message: "Break end time must be different from break start time.",
+    message: "Rest/Break end time must be different from start time.",
     path: ["toTime"],
   });

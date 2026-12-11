@@ -2,9 +2,13 @@
 
 import { generalSettings } from '@/config/general.config';
 import { Container } from '@/components/common/container';
-
+import { useSettings } from '@/providers/settings-provider';
 export function Footer() {
   const currentYear = new Date().getFullYear();
+   const { getOption, settingsLoading } = useSettings();
+
+  const companyName =
+    getOption('company.company_name') || 'Rangdhara Fabrics';
 
   return (
     <footer className="footer">
@@ -17,7 +21,7 @@ export function Footer() {
               target="_blank"
               className="text-secondary-foreground hover:text-primary">
 
-              Rangdhara Fabrics.
+              {companyName}.
             </a>
           </div>
           <nav className="flex order-1 md:order-2 gap-4 font-normal text-sm text-muted-foreground">

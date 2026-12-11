@@ -1,6 +1,6 @@
 "use client";
 
-import { Calendar, CheckCircle, FileText, Layers, XCircle } from "lucide-react";
+import { Calendar, CheckCircle, FileText, Layers, User, XCircle } from "lucide-react";
 
 import {
   Dialog,
@@ -13,21 +13,51 @@ import {
 } from "@/components/ui/dialog";
 
 import { Button } from "@/components/ui/button";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
-// =======================================================
-// FORMAT DATE
-// =======================================================
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { formatDateTime } from "@/lib/helpers";
 
-const formatDate = (value) => {
-  if (!value) {
+const parseCustomFields = (value) => {
+  if (!value) return {};
+
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  return typeof value === "object" && !Array.isArray(value) ? value : {};
+};
+
+const formatCustomFieldLabel = (key) => {
+  return String(key)
+    .replace(/([A-Z])/g, " $1")
+    .replace(/[_-]/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+};
+
+const formatCustomFieldValue = (value) => {
+  if (value === null || value === undefined || value === "") {
     return "-";
   }
 
-  return new Date(value).toLocaleString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (Array.isArray(value)) {
+    return value.length ? value.join(", ") : "-";
+  }
+
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
 };
 
 // =======================================================
@@ -45,6 +75,9 @@ export default function SecurityViewDialog({
     return null;
   }
 
+  const customFields = parseCustomFields(Security.customFields);
+  const customFieldEntries = Object.entries(customFields);
+
   return (
     <Dialog
       open={open}
@@ -59,21 +92,21 @@ export default function SecurityViewDialog({
         <div className="flex flex-col h-full max-h-[90vh] overflow-hidden">
           <DialogHeader>
             <DialogTitle>
-              Security Details
+              Employment Bond/Security Deposit Details
             </DialogTitle>
 
             <DialogDescription>
-              View complete security information.
+              View complete employment bond/security deposit information.
             </DialogDescription>
           </DialogHeader>
           <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
             <DialogBody className="pt-2.5 space-y-6 ">
-              {/* Security Name */}
+              {/* Employment Bond/Security Deposit */}
 
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex items-center gap-2 font-semibold">
                   <Layers className="h-4 w-4" />
-                  Security Name
+                  Employment Bond/Security Deposit
                 </div>
 
                 <p className="text-sm">{Security.securityName || "-"}</p>
@@ -123,7 +156,7 @@ export default function SecurityViewDialog({
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                {/* CREATED */}
+                {/* CREATED DATE */}
 
                 <div className="rounded-lg border p-4">
                   <div className="mb-2 flex items-center gap-2 font-semibold">
@@ -131,10 +164,27 @@ export default function SecurityViewDialog({
                     Created Date
                   </div>
 
-                  <p className="text-sm">{formatDate(Security.createdAt)}</p>
+                  <p className="text-sm">
+                    {Security.createdAt
+                      ? formatDateTime(new Date(Security.createdAt))
+                      : "-"}
+                  </p>
                 </div>
 
-                {/* UPDATED */}
+                {/* CREATED BY */}
+
+                <div className="rounded-lg border p-4">
+                  <div className="mb-2 flex items-center gap-2 font-semibold">
+                    <User className="h-4 w-4" />
+                    Created By
+                  </div>
+
+                  <p className="text-sm">
+                    {Security.createdByName || Security.createdBy?.name || "-"}
+                  </p>
+                </div>
+
+                {/* UPDATED DATE */}
 
                 <div className="rounded-lg border p-4">
                   <div className="mb-2 flex items-center gap-2 font-semibold">
@@ -142,7 +192,24 @@ export default function SecurityViewDialog({
                     Updated Date
                   </div>
 
-                  <p className="text-sm">{formatDate(Security.updatedAt)}</p>
+                  <p className="text-sm">
+                    {Security.updatedAt
+                      ? formatDateTime(new Date(Security.updatedAt))
+                      : "-"}
+                  </p>
+                </div>
+
+                {/* UPDATED BY */}
+
+                <div className="rounded-lg border p-4">
+                  <div className="mb-2 flex items-center gap-2 font-semibold">
+                    <User className="h-4 w-4" />
+                    Updated By
+                  </div>
+
+                  <p className="text-sm">
+                    {Security.updatedByName || Security.updatedBy?.name || "-"}
+                  </p>
                 </div>
               </div>
 
@@ -155,6 +222,34 @@ export default function SecurityViewDialog({
                   {Security.id || "-"}
                 </p>
               </div>
+
+              {/* CUSTOM FIELDS */}
+
+              {customFieldEntries.length > 0 && (
+                <>
+                  <div className="w-full border-t border-border" />
+
+                  <div className="w-full">
+                    <h3 className="mb-4 text-sm font-semibold">
+                      Custom Fields
+                    </h3>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {customFieldEntries.map(([key, value]) => (
+                        <div key={key} className="rounded-lg border p-4">
+                          <div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                            {formatCustomFieldLabel(key)}
+                          </div>
+
+                          <p className="break-words text-sm font-medium">
+                            {formatCustomFieldValue(value)}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
             </DialogBody>
           </ScrollArea>
           <DialogFooter>

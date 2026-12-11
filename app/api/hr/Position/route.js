@@ -35,20 +35,40 @@ const getDateRange = (from, to) => {
     range:
       start || end
         ? {
-          ...(start ? { gte: start } : {}),
-          ...(end
-            ? {
-              lt: new Date(end.getTime() + 24 * 60 * 60 * 1000),
-            }
-            : {}),
-        }
+            ...(start ? { gte: start } : {}),
+            ...(end
+              ? {
+                  lt: new Date(end.getTime() + 24 * 60 * 60 * 1000),
+                }
+              : {}),
+          }
         : undefined,
   };
 };
 
+const parseDepartmentId = (value) => {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : NaN;
+};
+
+const isPlainObject = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const getPositionIds = (body) => [
+  ...new Set(
+    (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : [])
+      .filter(
+        (id) => id !== null && id !== undefined && String(id).trim() !== "",
+      )
+      .map(String),
+  ),
+];
+
 const getPositionWhere = (searchParams) => {
   const query = searchParams.get("query")?.trim() || "";
   const status = searchParams.get("status") || "all";
+  const rawDepartmentId = searchParams.get("departmentId")?.trim() || "";
 
   const createdRange = getDateRange(
     searchParams.get("createdFrom"),
@@ -66,28 +86,43 @@ const getPositionWhere = (searchParams) => {
     };
   }
 
+  const departmentId = parseDepartmentId(rawDepartmentId);
+  if (rawDepartmentId && Number.isNaN(departmentId)) {
+    return { error: "Invalid department filter." };
+  }
+
   return {
     where: {
       deletedAt: null,
 
       ...(query
         ? {
-          OR: [
-            {
-              positionName: {
-                contains: query,
-                mode: "insensitive",
+            OR: [
+              {
+                positionName: {
+                  contains: query,
+                  mode: "insensitive",
+                },
               },
-            },
-            {
-              description: {
-                contains: query,
-                mode: "insensitive",
+              {
+                description: {
+                  contains: query,
+                  mode: "insensitive",
+                },
               },
-            },
-          ],
-        }
+              {
+                department: {
+                  name: {
+                    contains: query,
+                    mode: "insensitive",
+                  },
+                },
+              },
+            ],
+          }
         : {}),
+
+      ...(departmentId ? { departmentId } : {}),
 
       ...(status === "active"
         ? { status: true }
@@ -95,23 +130,14 @@ const getPositionWhere = (searchParams) => {
           ? { status: false }
           : {}),
 
-      ...(createdRange.range
-        ? { createdAt: createdRange.range }
-        : {}),
+      ...(createdRange.range ? { createdAt: createdRange.range } : {}),
 
-      ...(updatedRange.range
-        ? { updatedAt: updatedRange.range }
-        : {}),
+      ...(updatedRange.range ? { updatedAt: updatedRange.range } : {}),
     },
   };
 };
 
-const logPosition = async ({
-  request,
-  event,
-  Position,
-  user,
-}) => {
+const logPosition = async ({ request, event, Position, user }) => {
   if (!Position || !user?.id) return;
 
   await systemLog({
@@ -119,18 +145,44 @@ const logPosition = async ({
     userId: String(user.id),
     entityId: String(Position.id),
     entityType: "hr.position",
-    description: `Position ${event === "create"
+    description: `Job Position/Designation ${
+      event === "create"
         ? "created"
         : event === "update"
           ? "updated"
           : "deleted"
-      }: ${Position.positionName}`,
+    }: ${Position.positionName}`,
     ipAddress: getClientIp(request),
   });
 };
 
+const attachMetadata = async (items) => {
+  const userIds = [
+    ...new Set(
+      items.flatMap((item) => [item.createby, item.updateby]).filter(Boolean),
+    ),
+  ];
+
+  const users = userIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: userIds } },
+        select: { id: true, name: true },
+      })
+    : [];
+
+  const userMap = new Map(users.map((user) => [user.id, user.name]));
+
+  return items.map((item) => ({
+    ...item,
+    departmentName: item.department?.name || "-",
+    createdByName: userMap.get(item.createby) || "-",
+    updatedByName: userMap.get(item.updateby) || "-",
+  }));
+};
+
 // ======================================================
-// GET Position LIST
+// GET JOB POSITION/DESIGNATION LIST
+// Supports search, pagination, sorting, status, department, users, dates, and custom fields.
 // ======================================================
 
 export async function GET(request) {
@@ -159,19 +211,24 @@ export async function GET(request) {
     const sort = searchParams.get("sort") || "createdAt";
     const dir = searchParams.get("dir") === "asc" ? "asc" : "desc";
 
-    // Whitelist valid Prisma sort fields.
     const allowedSortFields = [
       "id",
       "positionName",
+      "departmentId",
+      "department",
       "description",
       "status",
+      "isDefault",
       "createdAt",
       "updatedAt",
     ];
 
-    const sortField = allowedSortFields.includes(sort)
-      ? sort
-      : "createdAt";
+    const sortField = allowedSortFields.includes(sort) ? sort : "createdAt";
+
+    const orderBy =
+      sortField === "department"
+        ? { department: { name: dir } }
+        : { [sortField]: dir };
 
     const filterResult = getPositionWhere(searchParams);
 
@@ -185,23 +242,101 @@ export async function GET(request) {
       );
     }
 
-    const where = filterResult.where;
+    const where = { ...filterResult.where };
+
+    const createdBy = searchParams.get("createdBy")?.trim() || "";
+    if (createdBy) {
+      where.createby = createdBy;
+    }
+
+    const updatedBy = searchParams.get("updatedBy")?.trim() || "";
+    if (updatedBy) {
+      where.updateby = updatedBy;
+    }
+
+    const query = searchParams.get("query")?.trim() || "";
+
+    if (query) {
+      const customFieldMatches = await prisma.$queryRaw`
+        SELECT DISTINCT
+          p."id"::text AS "id"
+        FROM public."position" AS p
+        CROSS JOIN LATERAL jsonb_path_query(
+          p."customFields"::jsonb,
+          '$.**'
+        ) AS json_value(value)
+        WHERE
+          p."deletedAt" IS NULL
+          AND p."customFields" IS NOT NULL
+          AND jsonb_typeof(json_value.value) IN (
+            'string',
+            'number',
+            'boolean'
+          )
+          AND (json_value.value #>> '{}')
+              ILIKE ${`%${query}%`}
+      `;
+
+      const customFieldIds = customFieldMatches.map((item) => item.id);
+
+      where.OR = [
+        {
+          positionName: {
+            contains: query,
+            mode: "insensitive",
+          },
+        },
+        {
+          description: {
+            contains: query,
+            mode: "insensitive",
+          },
+        },
+        {
+          department: {
+            name: {
+              contains: query,
+              mode: "insensitive",
+            },
+          },
+        },
+        ...(customFieldIds.length
+          ? [
+              {
+                id: {
+                  in: customFieldIds,
+                },
+              },
+            ]
+          : []),
+      ];
+    }
 
     const [total, data] = await Promise.all([
       prisma.Position.count({ where }),
 
       prisma.Position.findMany({
         where,
-        orderBy: { [sortField]: dir },
+        orderBy,
         skip: (page - 1) * limit,
         take: limit,
+        include: {
+          department: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+        },
       }),
     ]);
 
+    const formattedData = await attachMetadata(data);
+
     return NextResponse.json({
       success: true,
-      message: "Position fetched successfully.",
-      data,
+      message: "Job Position/Designation fetched successfully.",
+      data: formattedData,
       pagination: {
         total,
         page,
@@ -215,7 +350,7 @@ export async function GET(request) {
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to fetch Position.",
+        message: error.message || "Failed to fetch Job Position/Designation.",
       },
       { status: 500 },
     );
@@ -223,7 +358,7 @@ export async function GET(request) {
 }
 
 // ======================================================
-// CREATE Position
+// CREATE JOB POSITION/DESIGNATION
 // ======================================================
 
 export async function POST(request) {
@@ -233,27 +368,101 @@ export async function POST(request) {
     if (accessError) return accessError;
 
     const body = await request.json();
-    const positionName = body.positionName?.trim();
 
-    if (!positionName) {
+    if (typeof body.positionName !== "string" || !body.positionName.trim()) {
       return NextResponse.json(
         {
           success: false,
-          message: "Position Name is required.",
+          message: "Job Position/Designation is required.",
         },
         { status: 400 },
       );
     }
-    // Position Name length validation
+
+    const positionName = body.positionName.trim();
+
     if (positionName.length > 255) {
       return NextResponse.json(
         {
           success: false,
-          message: "Position name cannot exceed 255 characters.",
+          message: "Job Position/Designation cannot exceed 255 characters.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
+
+    const departmentId = parseDepartmentId(body.departmentId);
+    if (!departmentId || Number.isNaN(departmentId)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Department is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (
+      body.description !== undefined &&
+      body.description !== null &&
+      typeof body.description !== "string"
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Description must be a valid string.",
+        },
+        { status: 400 },
+      );
+    }
+
+    const description = body.description?.trim() || null;
+
+    if (description && description.length > 1000) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Description must not exceed 1000 characters.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (typeof body.status !== "boolean") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Status must be true or false.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (typeof body.isDefault !== "boolean") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Default must be true or false.",
+        },
+        { status: 400 },
+      );
+    }
+
+    let submittedCustomFields = {};
+    if (body.customFields !== undefined) {
+      if (!isPlainObject(body.customFields)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "customFields must be a valid object.",
+          },
+          { status: 400 },
+        );
+      }
+
+      submittedCustomFields = body.customFields;
+    }
+
     const user = await getAuthenticatedUser();
 
     if (!user) {
@@ -265,13 +474,29 @@ export async function POST(request) {
         { status: 401 },
       );
     }
-    // Check duplicate Position name (case-insensitive)
+
+    const department = await prisma.department.findUnique({
+      where: { id: departmentId },
+      select: { id: true, name: true },
+    });
+
+    if (!department) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Selected department was not found.",
+        },
+        { status: 404 },
+      );
+    }
+
     const existingGroup = await prisma.Position.findFirst({
       where: {
         positionName: {
           equals: positionName,
           mode: "insensitive",
         },
+        deletedAt: null,
       },
     });
 
@@ -279,19 +504,47 @@ export async function POST(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "This Position name already exists. Please enter a unique Position name.",
+          message:
+            "This Job Position/Designation name already exists. Please enter a unique name.",
         },
-        { status: 409 }
+        { status: 409 },
       );
     }
-    const Position = await prisma.$transaction(async (tx) => {
-      
+
+    const position = await prisma.$transaction(async (tx) => {
+      if (body.isDefault === true) {
+        await tx.Position.updateMany({
+          where: {
+            isDefault: true,
+            deletedAt: null,
+          },
+          data: {
+            isDefault: false,
+            updateby: user.id,
+            lastSyncAt: new Date(),
+          },
+        });
+      }
+
       return tx.Position.create({
         data: {
           positionName,
-          description: body.description?.trim() || null,
-          status: body.status ?? true,
+          departmentId,
+          description,
+          status: body.status,
+          isDefault: body.isDefault,
+          customFields: submittedCustomFields,
+          createby: user.id,
+          updateby: user.id,
           lastSyncAt: new Date(),
+        },
+        include: {
+          department: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
         },
       });
     });
@@ -299,22 +552,28 @@ export async function POST(request) {
     await logPosition({
       request,
       event: "create",
-      Position,
+      Position: position,
       user,
     });
 
-    return NextResponse.json({
-      success: true,
-      message: "Position created successfully.",
-      data: Position,
-    });
+    const [formatted] = await attachMetadata([position]);
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: "Job Position/Designation created successfully.",
+        data: formatted,
+        sync: true,
+      },
+      { status: 201 },
+    );
   } catch (error) {
     console.error("Position CREATE ERROR", error);
 
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to create Position.",
+        message: error.message || "Failed to create Job Position/Designation.",
       },
       { status: 500 },
     );
@@ -322,7 +581,7 @@ export async function POST(request) {
 }
 
 // ======================================================
-// UPDATE Position
+// UPDATE JOB POSITION/DESIGNATION
 // ======================================================
 
 export async function PUT(request) {
@@ -337,7 +596,97 @@ export async function PUT(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Position ID required.",
+          message: "Job Position/Designation ID is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (body.positionName !== undefined) {
+      if (typeof body.positionName !== "string" || !body.positionName.trim()) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Job Position/Designation is required.",
+          },
+          { status: 400 },
+        );
+      }
+
+      if (body.positionName.trim().length > 255) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Job Position/Designation cannot exceed 255 characters.",
+          },
+          { status: 400 },
+        );
+      }
+    }
+
+    const departmentId = parseDepartmentId(body.departmentId);
+    if (!departmentId || Number.isNaN(departmentId)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Department is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (
+      body.description !== undefined &&
+      body.description !== null &&
+      typeof body.description !== "string"
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Description must be a valid string.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (
+      typeof body.description === "string" &&
+      body.description.trim().length > 1000
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Description must not exceed 1000 characters.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (typeof body.status !== "boolean") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Status must be true or false.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (typeof body.isDefault !== "boolean") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Default must be true or false.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (body.customFields !== undefined && !isPlainObject(body.customFields)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "customFields must be a valid object.",
         },
         { status: 400 },
       );
@@ -366,62 +715,98 @@ export async function PUT(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Position not found.",
+          message: "Job Position/Designation not found.",
         },
         { status: 404 },
       );
     }
-    // Check duplicate name, excluding the current Position
-    const duplicatePosition = await prisma.Position.findFirst({
-      where: {
-        positionName: {
-          equals: body.positionName,
-          mode: "insensitive",
-        },
-        NOT: {
-          id: body.id
-        },
-      },
+
+    const department = await prisma.department.findUnique({
+      where: { id: departmentId },
+      select: { id: true, name: true },
     });
 
-    if (duplicatePosition) {
+    if (!department) {
       return NextResponse.json(
         {
           success: false,
-          message:
-            "This Position name already exists. Please enter a unique Position name.",
+          message: "Selected department was not found.",
         },
-        { status: 409 }
+        { status: 404 },
       );
     }
 
+    if (body.positionName !== undefined) {
+      const duplicatePosition = await prisma.Position.findFirst({
+        where: {
+          positionName: {
+            equals: body.positionName.trim(),
+            mode: "insensitive",
+          },
+          id: { not: body.id },
+          deletedAt: null,
+        },
+      });
+
+      if (duplicatePosition) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              "This Job Position/Designation name already exists. Please enter a unique name.",
+          },
+          { status: 409 },
+        );
+      }
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
-      
+      if (body.isDefault === true) {
+        await tx.Position.updateMany({
+          where: {
+            id: { not: body.id },
+            isDefault: true,
+            deletedAt: null,
+          },
+          data: {
+            isDefault: false,
+            updateby: user.id,
+            lastSyncAt: new Date(),
+          },
+        });
+      }
+
       const updateData = {
+        departmentId,
+        status: body.status,
+        isDefault: body.isDefault,
+        updateby: user.id,
         lastSyncAt: new Date(),
       };
 
       if (body.positionName !== undefined) {
-        const positionName = body.positionName?.trim();
-
-        if (!positionName) {
-          throw new Error("Position name is required.");
-        }
-
-        updateData.positionName = positionName;
+        updateData.positionName = body.positionName.trim();
       }
 
       if (body.description !== undefined) {
         updateData.description = body.description?.trim() || null;
       }
 
-      if (body.status !== undefined) {
-        updateData.status = body.status;
+      if (body.customFields !== undefined) {
+        updateData.customFields = body.customFields;
       }
 
       return tx.Position.update({
         where: { id: body.id },
         data: updateData,
+        include: {
+          department: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+        },
       });
     });
 
@@ -432,10 +817,12 @@ export async function PUT(request) {
       user,
     });
 
+    const [formatted] = await attachMetadata([updated]);
+
     return NextResponse.json({
       success: true,
-      message: "Position updated successfully.",
-      data: updated,
+      message: "Job Position/Designation updated successfully.",
+      data: formatted,
       sync: true,
     });
   } catch (error) {
@@ -444,7 +831,7 @@ export async function PUT(request) {
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to update Position.",
+        message: error.message || "Failed to update Job Position/Designation.",
       },
       { status: 500 },
     );
@@ -452,7 +839,7 @@ export async function PUT(request) {
 }
 
 // ======================================================
-// PATCH Position STATUS
+// PATCH JOB POSITION/DESIGNATION STATUS
 // Supports { id, status } and { ids: [], status }.
 // ======================================================
 
@@ -474,19 +861,13 @@ export async function PATCH(request) {
       );
     }
 
-    const ids = [
-      ...new Set(
-        (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : [])
-          .filter((id) => id !== null && id !== undefined && String(id))
-          .map(String),
-      ),
-    ];
+    const ids = getPositionIds(body);
 
     if (!ids.length) {
       return NextResponse.json(
         {
           success: false,
-          message: "At least one Position ID is required.",
+          message: "At least one Job Position/Designation ID is required.",
         },
         { status: 400 },
       );
@@ -519,7 +900,7 @@ export async function PATCH(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "No active Position were found.",
+          message: "No active Job Position/Designation records were found.",
         },
         { status: 404 },
       );
@@ -532,26 +913,29 @@ export async function PATCH(request) {
       },
       data: {
         status: body.status,
+        updateby: user.id,
         lastSyncAt: new Date(),
       },
     });
 
-    // Record each changed item in the system log.
     for (const item of existingGroups) {
       await systemLog({
         event: "update",
         userId: String(user.id),
         entityId: String(item.id),
         entityType: "hr.position",
-        description: `Position marked ${body.status ? "active" : "inactive"
-          }: ${item.positionName}`,
+        description: `Job Position/Designation marked ${
+          body.status ? "active" : "inactive"
+        }: ${item.positionName}`,
         ipAddress: getClientIp(request),
       });
     }
 
     return NextResponse.json({
       success: true,
-      message: `Position(s) marked ${body.status ? "active" : "inactive"}.`,
+      message: `Job Position/Designation(s) marked ${
+        body.status ? "active" : "inactive"
+      }.`,
       count: updateResult.count,
       sync: true,
     });
@@ -561,7 +945,8 @@ export async function PATCH(request) {
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to update Position status.",
+        message:
+          error.message || "Failed to update Job Position/Designation status.",
       },
       { status: 500 },
     );
@@ -569,7 +954,7 @@ export async function PATCH(request) {
 }
 
 // ======================================================
-// DELETE Position(S) - SOFT DELETE
+// DELETE JOB POSITION/DESIGNATION(S) - SOFT DELETE
 // Supports { id } and { ids: [] }.
 // ======================================================
 
@@ -581,19 +966,13 @@ export async function DELETE(request) {
 
     const body = await request.json();
 
-    const ids = [
-      ...new Set(
-        (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : [])
-          .filter((id) => id !== null && id !== undefined && String(id))
-          .map(String),
-      ),
-    ];
+    const ids = getPositionIds(body);
 
     if (!ids.length) {
       return NextResponse.json(
         {
           success: false,
-          message: "At least one position ID is required.",
+          message: "At least one Job Position/Designation ID is required.",
         },
         { status: 400 },
       );
@@ -626,7 +1005,7 @@ export async function DELETE(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "No active position were found to delete.",
+          message: "No active Job Position/Designation records were found to delete.",
         },
         { status: 404 },
       );
@@ -639,6 +1018,7 @@ export async function DELETE(request) {
       },
       data: {
         deletedAt: new Date(),
+        updateby: user.id,
         lastSyncAt: new Date(),
       },
     });
@@ -649,7 +1029,7 @@ export async function DELETE(request) {
         userId: String(user.id),
         entityId: String(item.id),
         entityType: "hr.position",
-        description: `position deleted: ${item.positionName}`,
+        description: `Job Position/Designation deleted: ${item.positionName}`,
         ipAddress: getClientIp(request),
       });
     }
@@ -658,8 +1038,8 @@ export async function DELETE(request) {
       success: true,
       message:
         deleteResult.count === 1
-          ? "Position deleted successfully."
-          : `${deleteResult.count} Position deleted successfully.`,
+          ? "Job Position/Designation deleted successfully."
+          : `${deleteResult.count} Job Position/Designation(s) deleted successfully.`,
       count: deleteResult.count,
       sync: true,
     });
@@ -669,7 +1049,7 @@ export async function DELETE(request) {
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to delete position.",
+        message: error.message || "Failed to delete Job Position/Designation.",
       },
       { status: 500 },
     );

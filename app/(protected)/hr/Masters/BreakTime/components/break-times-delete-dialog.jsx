@@ -1,4 +1,3 @@
-
 "use client";
 
 import {
@@ -32,20 +31,20 @@ const BreakTimesDeleteDialog = ({
             <span className="flex size-9 items-center justify-center rounded-full bg-destructive/10">
               <Trash2 className="size-5 text-destructive" />
             </span>
-            Delete BreakTimes
+            Delete Rest/Break Times
           </DialogTitle>
 
           <DialogDescription>
             Are you sure you want to delete{" "}
             <strong className="text-foreground">
-              {selectedCount} breaktime
+              {selectedCount} rest/break time
               {selectedCount !== 1 ? "s" : ""}
             </strong>
             ? This action cannot be undone.
           </DialogDescription>
         </DialogHeader>
 
-        <DialogFooter className="gap-2">
+        <DialogFooter className="gap-2 sm:gap-2">
           <Button
             type="button"
             variant="outline"

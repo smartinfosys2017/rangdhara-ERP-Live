@@ -43,7 +43,10 @@ import {
 } from "@/components/ui/select";
 import { parseTime } from "@internationalized/date";
 import { Clock3 } from "lucide-react";
-import { ShiftAddSchema } from "../forms/shift-add-schema";
+import {
+  ShiftAddSchema,
+  computeCrossesMidnight,
+} from "../forms/shift-add-schema";
 import { DateInput, TimeField } from '@/components/ui/datefield';
 import DepartmentCustomFields, {
   validateRequiredCustomFields,
@@ -60,6 +63,7 @@ const DEFAULT_FORM = {
   crossesMidnight: "false",
   description: "",
   status: "true",
+  isDefault: "false",
 };
 
 export default function ShiftEditDialog({
@@ -82,25 +86,44 @@ export default function ShiftEditDialog({
     mode: "onSubmit",
   });
 
+  const inTime = form.watch("inTime");
+  const outTime = form.watch("outTime");
+
+  useEffect(() => {
+    const nextValue = computeCrossesMidnight(inTime, outTime);
+    if (form.getValues("crossesMidnight") !== nextValue) {
+      form.setValue("crossesMidnight", nextValue, {
+        shouldValidate: true,
+      });
+    }
+  }, [inTime, outTime, form]);
+
   // Load existing shift data
   useEffect(() => {
     if (!open) return;
 
+    const nextInTime = String(Shift?.inTime ?? "").slice(0, 5);
+    const nextOutTime = String(Shift?.outTime ?? "").slice(0, 5);
+
     form.reset({
       name: Shift?.name ?? "",
-      inTime: String(Shift?.inTime ?? "").slice(0, 5),
-      outTime: String(Shift?.outTime ?? "").slice(0, 5),
+      inTime: nextInTime,
+      outTime: nextOutTime,
       graceTime: String(Shift?.graceTime ?? 0),
       earlyInMinutes: String(Shift?.earlyInMinutes ?? 0),
       lateOutMinutes: String(Shift?.lateOutMinutes ?? 0),
       halfDayMinutes: String(Shift?.halfDayMinutes ?? 240),
       fullDayMinutes: String(Shift?.fullDayMinutes ?? 480),
-      crossesMidnight: Shift?.crossesMidnight ? "true" : "false",
+      crossesMidnight: computeCrossesMidnight(nextInTime, nextOutTime),
       description: Shift?.description ?? "",
       status:
         Shift?.status === false || Shift?.status === "false"
           ? "false"
           : "true",
+      isDefault:
+        Shift?.isDefault === true || Shift?.isDefault === "true"
+          ? "true"
+          : "false",
     });
 
     setCustomFields(Shift?.customFields ?? {});
@@ -125,9 +148,11 @@ export default function ShiftEditDialog({
         lateOutMinutes: Number(values.lateOutMinutes),
         halfDayMinutes: Number(values.halfDayMinutes),
         fullDayMinutes: Number(values.fullDayMinutes),
-        crossesMidnight: values.crossesMidnight === "true",
+        crossesMidnight:
+          computeCrossesMidnight(values.inTime, values.outTime) === "true",
         description: (values.description ?? "").trim(),
         status: values.status === "true",
+        isDefault: values.isDefault === "true",
         customFields: customFields ?? {},
       };
 
@@ -278,15 +303,22 @@ export default function ShiftEditDialog({
 
                             <TimeField
                               value={field.value ? parseTime(field.value) : null}
-                              onChange={(time) =>
-                                field.onChange(
-                                  time
-                                    ? `${String(time.hour).padStart(2, "0")}:${String(
-                                      time.minute
-                                    ).padStart(2, "0")}`
-                                    : ""
-                                )
-                              }
+                              onChange={(time) => {
+                                const nextInTime = time
+                                  ? `${String(time.hour).padStart(2, "0")}:${String(
+                                    time.minute
+                                  ).padStart(2, "0")}`
+                                  : "";
+                                field.onChange(nextInTime);
+                                form.setValue(
+                                  "crossesMidnight",
+                                  computeCrossesMidnight(
+                                    nextInTime,
+                                    form.getValues("outTime")
+                                  ),
+                                  { shouldValidate: true }
+                                );
+                              }}
                             >
                               <DateInput />
                             </TimeField>
@@ -316,15 +348,22 @@ export default function ShiftEditDialog({
 
                             <TimeField
                               value={field.value ? parseTime(field.value) : null}
-                              onChange={(time) =>
-                                field.onChange(
-                                  time
-                                    ? `${String(time.hour).padStart(2, "0")}:${String(
-                                      time.minute
-                                    ).padStart(2, "0")}`
-                                    : ""
-                                )
-                              }
+                              onChange={(time) => {
+                                const nextOutTime = time
+                                  ? `${String(time.hour).padStart(2, "0")}:${String(
+                                    time.minute
+                                  ).padStart(2, "0")}`
+                                  : "";
+                                field.onChange(nextOutTime);
+                                form.setValue(
+                                  "crossesMidnight",
+                                  computeCrossesMidnight(
+                                    form.getValues("inTime"),
+                                    nextOutTime
+                                  ),
+                                  { shouldValidate: true }
+                                );
+                              }}
                             >
                               <DateInput />
                             </TimeField>
@@ -343,12 +382,9 @@ export default function ShiftEditDialog({
                   name="crossesMidnight"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Overnight Shift</FormLabel>
+                      <FormLabel>Shift Crosses Midnight?</FormLabel>
                       <FormControl>
-                        <Select
-                          value={field.value}
-                          onValueChange={field.onChange}
-                        >
+                        <Select value={field.value} disabled>
                           <SelectTrigger>
                             <SelectValue placeholder="Select option" />
                           </SelectTrigger>
@@ -500,6 +536,32 @@ export default function ShiftEditDialog({
                           <SelectContent>
                             <SelectItem value="true">Active</SelectItem>
                             <SelectItem value="false">Inactive</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {/* Default */}
+                <FormField
+                  control={form.control}
+                  name="isDefault"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Default</FormLabel>
+                      <FormControl>
+                        <Select
+                          value={field.value}
+                          onValueChange={field.onChange}
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder="Select default" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="true">Yes</SelectItem>
+                            <SelectItem value="false">No</SelectItem>
                           </SelectContent>
                         </Select>
                       </FormControl>

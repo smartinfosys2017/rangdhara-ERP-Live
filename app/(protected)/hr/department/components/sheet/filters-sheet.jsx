@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { format, parseISO } from 'date-fns';
-import { CalendarDays, Search, X } from 'lucide-react';
+import { CalendarDays, Info, Search, X } from 'lucide-react';
 
 import { apiFetch } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -33,6 +33,15 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import {
+    ToggleGroup,
+    ToggleGroupItem,
+} from '@/components/ui/toggle-group';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipTrigger,
+} from '@/components/ui/tooltip';
 
 // ======================================================
 // HELPERS
@@ -58,11 +67,39 @@ const toDateString = (date) =>
 // DATE RANGE FILTER
 // ======================================================
 
-const DateRangeFilter = ({ label, date, setDate }) => (
-    <div className="flex flex-col gap-2.5 px-5">
+const FilterLabel = ({ label, tooltip }) => (
+    <div className="flex items-center gap-1.5">
         <span className="text-sm font-medium text-mono">
             {label}
         </span>
+
+        {tooltip && (
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <button
+                        type="button"
+                        className="inline-flex items-center text-muted-foreground hover:text-foreground"
+                        aria-label={`${label} info`}
+                    >
+                        <Info className="size-4" />
+                    </button>
+                </TooltipTrigger>
+
+                <TooltipContent>
+                    <p>{tooltip}</p>
+                </TooltipContent>
+            </Tooltip>
+        )}
+    </div>
+);
+
+// ======================================================
+// DATE RANGE FILTER
+// ======================================================
+
+const DateRangeFilter = ({ label, date, setDate, tooltip }) => (
+    <div className="flex flex-col gap-2.5 px-5">
+        <FilterLabel label={label} tooltip={tooltip} />
 
         <Popover>
             <PopoverTrigger asChild>
@@ -105,11 +142,9 @@ const DateRangeFilter = ({ label, date, setDate }) => (
 // USER FILTER
 // ======================================================
 
-const UserFilter = ({ label, value, onChange, users }) => (
+const UserFilter = ({ label, value, onChange, users, tooltip }) => (
     <div className="flex flex-col gap-2.5 px-5">
-        <span className="text-sm font-medium text-mono">
-            {label}
-        </span>
+        <FilterLabel label={label} tooltip={tooltip} />
 
         <Select
             value={value || 'all'}
@@ -141,11 +176,9 @@ const UserFilter = ({ label, value, onChange, users }) => (
 // TEXT / BOOLEAN / OPTION FILTERS
 // ======================================================
 
-const TextFilter = ({ label, placeholder, value, onChange }) => (
+const TextFilter = ({ label, placeholder, value, onChange, tooltip }) => (
     <div className="flex flex-col gap-2.5 px-5">
-        <span className="text-sm font-medium text-mono">
-            {label}
-        </span>
+        <FilterLabel label={label} tooltip={tooltip} />
 
         <Input
             type="text"
@@ -157,11 +190,9 @@ const TextFilter = ({ label, placeholder, value, onChange }) => (
     </div>
 );
 
-const OptionFilter = ({ label, value, onChange, options, placeholder }) => (
+const OptionFilter = ({ label, value, onChange, options, placeholder, tooltip }) => (
     <div className="flex flex-col gap-2.5 px-5">
-        <span className="text-sm font-medium text-mono">
-            {label}
-        </span>
+        <FilterLabel label={label} tooltip={tooltip} />
 
         <Select
             value={value || 'all'}
@@ -214,6 +245,9 @@ export function StoreClientFiltersSheet({
     staffIdFilter,
     setStaffIdFilter,
 
+    statusFilter,
+    setStatusFilter,
+
     isDefaultFilter,
     setIsDefaultFilter,
 
@@ -263,6 +297,7 @@ export function StoreClientFiltersSheet({
     );
     const [draftRoleId, setDraftRoleId] = useState(roleIdFilter || 'all');
     const [draftStaffId, setDraftStaffId] = useState(staffIdFilter || 'all');
+    const [draftStatus, setDraftStatus] = useState(statusFilter || 'all');
     const [draftIsDefault, setDraftIsDefault] = useState(
         isDefaultFilter || 'all',
     );
@@ -399,6 +434,7 @@ export function StoreClientFiltersSheet({
         setDraftDepartmentWhatsapp(departmentWhatsappFilter || '');
         setDraftRoleId(roleIdFilter || 'all');
         setDraftStaffId(staffIdFilter || 'all');
+        setDraftStatus(statusFilter || 'all');
         setDraftIsDefault(isDefaultFilter || 'all');
         setDraftEnableTicketName(enableNameInTicketSectionFilter || 'all');
 
@@ -415,6 +451,7 @@ export function StoreClientFiltersSheet({
         departmentWhatsappFilter,
         roleIdFilter,
         staffIdFilter,
+        statusFilter,
         isDefaultFilter,
         enableNameInTicketSectionFilter,
         createdFrom,
@@ -437,6 +474,7 @@ export function StoreClientFiltersSheet({
 
         setRoleIdFilter(draftRoleId === 'all' ? '' : draftRoleId);
         setStaffIdFilter(draftStaffId === 'all' ? '' : draftStaffId);
+        setStatusFilter(draftStatus || 'all');
         setIsDefaultFilter(draftIsDefault === 'all' ? '' : draftIsDefault);
         setEnableNameInTicketSectionFilter(
             draftEnableTicketName === 'all' ? '' : draftEnableTicketName,
@@ -456,6 +494,7 @@ export function StoreClientFiltersSheet({
             draftUpdatedBy === 'all' ? '' : draftUpdatedBy,
         );
 
+        handleSearch?.(searchInput || '');
         onFiltersChange?.();
         setOpen(false);
     };
@@ -466,14 +505,16 @@ export function StoreClientFiltersSheet({
 
     const handleSearchSubmit = () => {
         // Parent handleSearch expects a string, not an event.
-        handleSearch(searchInput || '');
+        handleSearch?.(searchInput || '');
         setOpen(false);
     };
 
     const handleClearSearch = () => {
-        setSearchInput('');
-        handleSearch('');
-        setOpen(false);
+        if (handleSearch) {
+            handleSearch('');
+        } else {
+            setSearchInput?.('');
+        }
     };
 
     // ==================================================
@@ -487,6 +528,7 @@ export function StoreClientFiltersSheet({
         setDraftDepartmentWhatsapp('');
         setDraftRoleId('all');
         setDraftStaffId('all');
+        setDraftStatus('all');
         setDraftIsDefault('all');
         setDraftEnableTicketName('all');
 
@@ -496,6 +538,7 @@ export function StoreClientFiltersSheet({
         setDepartmentWhatsappFilter('');
         setRoleIdFilter('');
         setStaffIdFilter('');
+        setStatusFilter('all');
         setIsDefaultFilter('');
         setEnableNameInTicketSectionFilter('');
 
@@ -554,37 +597,85 @@ export function StoreClientFiltersSheet({
                                 Search Department
                             </label>
 
-                            <div className="relative">
-                                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                            <div className="flex items-center gap-2">
+                                <div className="relative flex-1">
+                                    <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
 
-                                <input
-                                    type="text"
-                                    value={searchInput}
-                                    onChange={(event) =>
-                                        setSearchInput(event.target.value)
-                                    }
-                                    onKeyDown={(event) => {
-                                        if (event.key === 'Enter') {
-                                            event.preventDefault();
-                                            handleSearchSubmit();
-                                        }
-                                    }}
-                                    placeholder="Search department"
-                                    className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-9 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                    autoComplete="off"
-                                />
+                                    <input
+                                        type="text"
+                                        value={searchInput || ''}
+                                        onChange={(event) => {
+                                            const value = event.target.value;
+                                            if (handleSearch) {
+                                                handleSearch(value);
+                                            } else {
+                                                setSearchInput?.(value);
+                                            }
+                                        }}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Enter') {
+                                                event.preventDefault();
+                                                handleSearchSubmit();
+                                            }
+                                        }}
+                                        placeholder="Search department"
+                                        className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-9 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                        autoComplete="off"
+                                    />
 
-                                {searchInput.length > 0 && (
-                                    <button
-                                        type="button"
-                                        aria-label="Clear search"
-                                        onClick={handleClearSearch}
-                                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                                    >
-                                        <X className="size-4" />
-                                    </button>
-                                )}
+                                    {(searchInput || '').length > 0 && (
+                                        <button
+                                            type="button"
+                                            aria-label="Clear search"
+                                            onClick={handleClearSearch}
+                                            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                                        >
+                                            <X className="size-4" />
+                                        </button>
+                                    )}
+                                </div>
+
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            className="size-8 shrink-0"
+                                            aria-label="Search department info"
+                                        >
+                                            <Info className="size-4" />
+                                        </Button>
+                                    </TooltipTrigger>
+
+                                    <TooltipContent>
+                                        <p>
+                                            Search by department name, description, email, mobile, WhatsApp, or custom fields.
+                                        </p>
+                                    </TooltipContent>
+                                </Tooltip>
                             </div>
+                        </div>
+
+                        {/* STATUS */}
+                        <div className="space-y-4 px-5 pt-5">
+                            <div className="flex items-center gap-1">
+                                <span className="text-sm font-medium">Status</span>
+                            </div>
+
+                            <ToggleGroup
+                                type="single"
+                                variant="outline"
+                                value={draftStatus}
+                                onValueChange={(value) => {
+                                    if (value) setDraftStatus(value);
+                                }}
+                                className="grid grid-cols-3"
+                            >
+                                <ToggleGroupItem value="all">All</ToggleGroupItem>
+                                <ToggleGroupItem value="active">Active</ToggleGroupItem>
+                                <ToggleGroupItem value="inactive">Inactive</ToggleGroupItem>
+                            </ToggleGroup>
                         </div>
 
                         <div className="my-5 border-b border-border" />

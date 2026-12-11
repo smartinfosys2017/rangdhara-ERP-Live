@@ -157,6 +157,13 @@ export default function ShiftViewDialog({
       ? "true"
       : "false";
 
+  const isDefault =
+    Shift.isDefault === true ||
+      Shift.isDefault === "true" ||
+      Shift.isDefault === 1
+      ? "true"
+      : "false";
+
   return (
     <Dialog
       open={open}
@@ -264,6 +271,20 @@ export default function ShiftViewDialog({
                   <SelectContent>
                     <SelectItem value="true">Active</SelectItem>
                     <SelectItem value="false">Inactive</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* DEFAULT */}
+              <div className="space-y-2">
+                <label className="text-sm font-medium">Default</label>
+                <Select value={isDefault} disabled>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="true">Yes</SelectItem>
+                    <SelectItem value="false">No</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

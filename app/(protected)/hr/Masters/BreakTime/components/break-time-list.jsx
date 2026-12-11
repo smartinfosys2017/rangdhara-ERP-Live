@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import * as XLSX from "xlsx";
@@ -12,12 +12,13 @@ import {
   Eye,
   FileSpreadsheet,
   Funnel,
+  Info,
   Mail,
   Pencil,
   Plus,
-  Printer,
   RefreshCw,
   Search,
+  Settings2,
   Trash2,
   X,
   XCircle,
@@ -42,6 +43,7 @@ import { DataGrid } from "@/components/ui/data-grid";
 import { DataGridColumnHeader } from "@/components/ui/data-grid-column-header";
 import { DataGridPagination } from "@/components/ui/data-grid-pagination";
 import { DataGridTable } from "@/components/ui/data-grid-table";
+import { DataGridColumnVisibility } from "@/components/ui/data-grid-column-visibility";
 import {
   Dialog,
   DialogBody,
@@ -58,8 +60,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
+import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 
 import BreakTimeAddDialog from "./break-time-add-dialog";
 import BreakTimeEditDialog from "./break-time-edit-dialog";
@@ -200,8 +209,8 @@ const createBreakTimeNotification = async ({
         message,
         entityId: breaktimeId ? String(breaktimeId) : null,
         entityType: "breaktime",
-        entityName: breaktimeName || "Break Time",
-        url: "/hr/BreakTime",
+        entityName: breaktimeName || "Rest/Break Time",
+        url: "/hr/Masters/BreakTime",
       }),
     });
 
@@ -217,13 +226,13 @@ const createBreakTimeNotification = async ({
 
     return result;
   } catch (error) {
-    console.error("BREAK TIME NOTIFICATION ERROR:", error);
+    console.error("REST/BREAK TIME NOTIFICATION ERROR:", error);
     return null;
   }
 };
 
 function getBreakTimeName(item) {
-  return item?.name || "Break Time";
+  return item?.name || "Rest/Break Time";
 }
 
 // ------------------------------------------------------
@@ -236,7 +245,7 @@ export default function BreakTimeList() {
 
   const userPermissions = useMemo(
     () => session?.user?.permissions || [],
-    [session]
+    [session],
   );
 
   const canView = can("breaktime.view", userPermissions);
@@ -250,19 +259,37 @@ export default function BreakTimeList() {
     pageSize: 10,
   });
 
+  // Default sorting: Rest/Break Time Name ascending
   const [sorting, setSorting] = useState([
-    { id: "createdAt", desc: true },
+    { id: "name", desc: false },
   ]);
 
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
   // FILTERS
+  const [fromTimeFilter, setFromTimeFilter] = useState("");
+  const [toTimeFilter, setToTimeFilter] = useState("");
+  const [breakTypeFilter, setBreakTypeFilter] = useState("");
+  const [durationMinutesFilter, setDurationMinutesFilter] = useState("");
+  const [isFlexibleFilter, setIsFlexibleFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [createdFrom, setCreatedFrom] = useState("");
   const [createdTo, setCreatedTo] = useState("");
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
+  const [createdByFilter, setCreatedByFilter] = useState("");
+  const [updatedByFilter, setUpdatedByFilter] = useState("");
+
+  const handleSearch = useCallback((value) => {
+    setSearchInput(value);
+    setSearchQuery(value.trim());
+
+    setPagination((previous) => ({
+      ...previous,
+      pageIndex: 0,
+    }));
+  }, []);
 
   // SELECTION AND BULK ACTIONS
   const [selectedIds, setSelectedIds] = useState([]);
@@ -272,6 +299,9 @@ export default function BreakTimeList() {
   const [inactiveDialogOpen, setInactiveDialogOpen] = useState(false);
 
   // DATABASE STATUS
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator === "undefined" ? true : navigator.onLine,
+  );
   const [dbStatus, setDbStatus] = useState({
     env: "local",
     online: false,
@@ -280,6 +310,7 @@ export default function BreakTimeList() {
   const [checkingDb, setCheckingDb] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
+
   // CRUD DIALOGS
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
@@ -295,15 +326,16 @@ export default function BreakTimeList() {
 
   // EMAIL
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
-  const [emailSubject, setEmailSubject] = useState("Break Time Report");
+  const [emailSubject, setEmailSubject] = useState("Rest/Break Time Report");
   const [emailMessage, setEmailMessage] = useState(
-    "Dear Team,\n\nPlease find the Break Time report attached for your review.\n\n"
+    "Dear Team,\n\nPlease find the Rest/Break Time report attached for your review.\n\n",
   );
   const [staffList, setStaffList] = useState([]);
   const [staffLoading, setStaffLoading] = useState(false);
   const [selectedRecipientEmails, setSelectedRecipientEmails] = useState([]);
   const [attachExcel, setAttachExcel] = useState(true);
   const [emailSending, setEmailSending] = useState(false);
+
   const syncHrBreakTime = useCallback(async () => {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       setIsOnline(false);
@@ -325,20 +357,21 @@ export default function BreakTimeList() {
       const result = await response.json();
 
       if (!response.ok || !result.success) {
-        throw new Error(result?.message || "Hr sync failed");
+        throw new Error(result?.message || "HR sync failed");
       }
 
       window.dispatchEvent(new CustomEvent("notifications-refresh"));
       return result;
     } catch (error) {
-      console.error("BreakTime SYNC ERROR", error);
-      toast.error(error.message || "Hr sync failed");
+      console.error("Rest/Break Time SYNC ERROR", error);
+      toast.error(error.message || "HR sync failed");
       return null;
     } finally {
       syncingRef.current = false;
       setSyncing(false);
     }
   }, []);
+
   // ------------------------------------------------------
   // DATABASE STATUS
   // ------------------------------------------------------
@@ -385,18 +418,20 @@ export default function BreakTimeList() {
   }, []);
 
   useEffect(() => {
-    checkDbStatus();
+    void checkDbStatus();
 
-    const interval = setInterval(checkDbStatus, 30000);
+    const interval = setInterval(() => void checkDbStatus(), 30000);
 
     const handleOnline = () => {
-      checkDbStatus();
+      setIsOnline(true);
+      void checkDbStatus();
       queryClient.invalidateQueries({
         queryKey: ["break-time-break-times"],
       });
     };
 
     const handleOffline = () => {
+      setIsOnline(false);
       setDbStatus((previous) => ({
         ...previous,
         online: false,
@@ -420,18 +455,25 @@ export default function BreakTimeList() {
 
   const buildListParams = useCallback(
     ({ page, limit } = {}) => {
-      const sort = sorting?.[0]?.id || "createdAt";
+      const sort = sorting?.[0]?.id || "name";
       const dir = sorting?.[0]?.desc ? "desc" : "asc";
 
       return new URLSearchParams({
         page: String(page ?? pagination.pageIndex + 1),
         limit: String(limit ?? pagination.pageSize),
         query: searchQuery,
+        fromTime: fromTimeFilter,
+        toTime: toTimeFilter,
+        breakType: breakTypeFilter,
+        durationMinutes: durationMinutesFilter,
+        isFlexible: isFlexibleFilter,
         status: statusFilter,
         createdFrom,
         createdTo,
         updatedFrom,
         updatedTo,
+        createdBy: createdByFilter,
+        updatedBy: updatedByFilter,
         sort,
         dir,
       });
@@ -441,16 +483,23 @@ export default function BreakTimeList() {
       pagination.pageSize,
       sorting,
       searchQuery,
+      fromTimeFilter,
+      toTimeFilter,
+      breakTypeFilter,
+      durationMinutesFilter,
+      isFlexibleFilter,
       statusFilter,
       createdFrom,
       createdTo,
       updatedFrom,
       updatedTo,
-    ]
+      createdByFilter,
+      updatedByFilter,
+    ],
   );
 
   // ------------------------------------------------------
-  // FETCH BREAK TIMES
+  // FETCH REST/BREAK TIMES
   // ------------------------------------------------------
 
   const fetchBreakTimes = useCallback(async () => {
@@ -460,7 +509,9 @@ export default function BreakTimeList() {
     const result = await response.json().catch(() => ({}));
 
     if (!response.ok || result.success === false) {
-      throw new Error(result.message || "Failed to load break times.");
+      throw new Error(
+        result.message || "Failed to load rest/break times.",
+      );
     }
 
     return result;
@@ -477,11 +528,18 @@ export default function BreakTimeList() {
       pagination,
       sorting,
       searchQuery,
+      fromTimeFilter,
+      toTimeFilter,
+      breakTypeFilter,
+      durationMinutesFilter,
+      isFlexibleFilter,
       statusFilter,
       createdFrom,
       createdTo,
       updatedFrom,
       updatedTo,
+      createdByFilter,
+      updatedByFilter,
     ],
     queryFn: fetchBreakTimes,
     enabled: sessionStatus === "authenticated" && canView,
@@ -490,14 +548,15 @@ export default function BreakTimeList() {
 
   useEffect(() => {
     if (error) {
-      toast.error(error.message || "Failed to load break times.");
+      toast.error(error.message || "Failed to load rest/break times.");
     }
   }, [error]);
 
   const breakTimes = useMemo(
     () => (Array.isArray(data?.data) ? data.data : []),
-    [data]
+    [data],
   );
+
   const customFieldKeys = useMemo(() => {
     const keys = new Set();
 
@@ -524,74 +583,103 @@ export default function BreakTimeList() {
 
   const currentPageIds = useMemo(
     () => breakTimes.map((item) => String(item.id)),
-    [breakTimes]
+    [breakTimes],
   );
 
   const allCurrentPageSelected =
     currentPageIds.length > 0 &&
     currentPageIds.every((id) => selectedIds.includes(id));
 
-  const someCurrentPageSelected =
-    currentPageIds.some((id) => selectedIds.includes(id));
-
-  const toggleCurrentPageSelection = useCallback(
-    (checked) => {
-      setSelectedIds((previous) => {
-        if (checked) {
-          return [
-            ...new Set([...previous, ...currentPageIds]),
-          ];
-        }
-
+  const toggleCurrentPageSelection = useCallback(() => {
+    setSelectedIds((previous) => {
+      if (allCurrentPageSelected) {
         return previous.filter((id) => !currentPageIds.includes(id));
-      });
-    },
-    [currentPageIds]
-  );
+      }
+
+      return [...new Set([...previous, ...currentPageIds])];
+    });
+  }, [allCurrentPageSelected, currentPageIds]);
 
   const toggleRowSelection = useCallback((id) => {
+    const normalizedId = String(id);
+
     setSelectedIds((previous) =>
-      previous.includes(String(id))
-        ? previous.filter((item) => item !== String(id))
-        : [...previous, String(id)]
+      previous.includes(normalizedId)
+        ? previous.filter((item) => item !== normalizedId)
+        : [...previous, normalizedId],
     );
   }, []);
+
+  // Clear selection when the page or filters change.
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [
+    pagination.pageIndex,
+    pagination.pageSize,
+    searchQuery,
+    fromTimeFilter,
+    toTimeFilter,
+    breakTypeFilter,
+    durationMinutesFilter,
+    isFlexibleFilter,
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+  ]);
 
   // ------------------------------------------------------
   // REPORT DATA
   // ------------------------------------------------------
 
   const getBreakTimeReportRows = useCallback(async () => {
-    const params = buildListParams({
-      page: 1,
-      limit: 10000,
-    });
+    if (selectedIds.length > 0) {
+      const selectedSet = new Set(selectedIds.map(String));
 
-    const response = await apiFetch(
-      `${API_URL}?${params.toString()}`
-    );
-
-    const result = await response.json().catch(() => ({}));
-
-    if (!response.ok || result.success === false) {
-      throw new Error(
-        result.message || "Failed to load the Break Time report."
+      return breakTimes.filter((item) =>
+        selectedSet.has(String(item.id)),
       );
     }
 
-    const items = Array.isArray(result.data) ? result.data : [];
+    const firstParams = buildListParams({ page: 1, limit: 100 });
+    const firstResponse = await apiFetch(
+      `${API_URL}?${firstParams.toString()}`,
+    );
+    const firstResult = await firstResponse.json().catch(() => ({}));
 
-    if (selectedIds.length === 0) {
-      return items;
+    if (!firstResponse.ok || firstResult.success === false) {
+      throw new Error(
+        firstResult.message ||
+          "Failed to load the Rest/Break Time report.",
+      );
     }
 
-    const selectedSet = new Set(selectedIds.map(String));
+    const allItems = [...(firstResult.data || [])];
+    const totalPages = Number(firstResult.pagination?.totalPages || 1);
 
-    return items.filter((item) => selectedSet.has(String(item.id)));
-  }, [buildListParams, selectedIds]);
+    for (let page = 2; page <= totalPages; page += 1) {
+      const params = buildListParams({ page, limit: 100 });
+      const response = await apiFetch(`${API_URL}?${params.toString()}`);
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.success === false) {
+        throw new Error(
+          result.message ||
+            "Failed to load the Rest/Break Time report.",
+        );
+      }
+
+      allItems.push(...(result.data || []));
+    }
+
+    return allItems;
+  }, [buildListParams, selectedIds, breakTimes]);
 
   // ------------------------------------------------------
-  // EXCEL
+  // EXCEL EXPORT
   // ------------------------------------------------------
 
   const buildBreakTimeExcel = useCallback((items) => {
@@ -609,13 +697,16 @@ export default function BreakTimeList() {
 
     const rows = items.map((item) => {
       const customFields = parseCustomFields(item.customFields);
+      const breakType = String(item.breakType || "").toLowerCase();
 
       const row = {
         ID: item.id,
-        "Break Time Name": item.name || "",
+        "Rest/Break Time Name": item.name || "",
         "From Time": formatTime(item.fromTime),
         "To Time": formatTime(item.toTime),
-        "Break Type": item.breakType || "",
+        "Break Type": breakType
+          ? breakType.charAt(0).toUpperCase() + breakType.slice(1)
+          : "",
         "Duration (Minutes)": item.durationMinutes ?? "",
         Flexible: item.isFlexible ? "Yes" : "No",
       };
@@ -627,9 +718,9 @@ export default function BreakTimeList() {
 
       row.Status = isActive(item.status) ? "Active" : "Inactive";
       row["Created Date"] = formatDateTime(item.createdAt);
-      row["Created By"] = item.createby || "-";
+      row["Created By"] = item.createdByName || "-";
       row["Updated Date"] = formatDateTime(item.updatedAt);
-      row["Updated By"] = item.updateby || "-";
+      row["Updated By"] = item.updatedByName || "-";
 
       return row;
     });
@@ -657,7 +748,7 @@ export default function BreakTimeList() {
     XLSX.utils.book_append_sheet(
       workbook,
       worksheet,
-      "Break Times"
+      "Rest-Break Times",
     );
 
     return workbook;
@@ -665,56 +756,47 @@ export default function BreakTimeList() {
 
   const handleExportExcel = useCallback(async () => {
     try {
+      toast.loading("Preparing Excel export...", {
+        id: "breaktime-export",
+      });
+
       const items = await getBreakTimeReportRows();
 
       if (!items.length) {
-        toast.error("No break times to export.");
+        toast.error("No rest/break times available to export.", {
+          id: "breaktime-export",
+        });
         return;
       }
 
       XLSX.writeFile(
         buildBreakTimeExcel(items),
-        "break-times.xlsx"
+        "rest-break-times.xlsx",
       );
 
-      toast.success(`${items.length} break time(s) exported.`);
+      toast.success(`${items.length} rest/break time(s) exported.`, {
+        id: "breaktime-export",
+      });
     } catch (error) {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Excel export failed."
+          : "Excel export failed.",
+        { id: "breaktime-export" },
       );
     }
   }, [getBreakTimeReportRows, buildBreakTimeExcel]);
 
   // ------------------------------------------------------
   // PRINT
-  // Open the popup before awaiting data to avoid popup blocking.
   // ------------------------------------------------------
 
   const handlePrintBreakTimes = useCallback(async () => {
-    const printWindow = window.open(
-      "",
-      "_blank",
-      "width=1200,height=800"
-    );
-
-    if (!printWindow) {
-      toast.error("Please allow pop-ups to print the report.");
-      return;
-    }
-
-    printWindow.document.write(
-      "<!DOCTYPE html><html><head><title>Break Time Report</title></head><body><p>Preparing report...</p></body></html>"
-    );
-    printWindow.document.close();
-
     try {
       const items = await getBreakTimeReportRows();
 
       if (!items.length) {
-        printWindow.close();
-        toast.error("No break times to print.");
+        toast.error("No rest/break times available to print.");
         return;
       }
 
@@ -730,99 +812,136 @@ export default function BreakTimeList() {
 
       const customFieldColumns = Array.from(allCustomFieldKeys);
 
+      const headers = [
+        "ID",
+        "Rest/Break Time Name",
+        "From Time",
+        "To Time",
+        "Break Type",
+        "Duration (Minutes)",
+        "Flexible",
+        ...customFieldColumns.map(formatCustomFieldLabel),
+        "Status",
+        "Created Date",
+        "Created By",
+        "Updated Date",
+        "Updated By",
+      ];
+
       const rows = items
         .map((item) => {
           const customFields = parseCustomFields(item.customFields);
+          const breakType = String(item.breakType || "").toLowerCase();
 
-          const customFieldCells = customFieldColumns
-            .map(
-              (key) => `
-          <td>${escapeHtml(
-                formatCustomFieldValue(customFields[key])
-              )}</td>
-        `
-            )
-            .join("");
+          const values = [
+            item.id,
+            item.name || "-",
+            formatTime(item.fromTime),
+            formatTime(item.toTime),
+            breakType
+              ? breakType.charAt(0).toUpperCase() + breakType.slice(1)
+              : "-",
+            item.durationMinutes ?? "-",
+            item.isFlexible ? "Yes" : "No",
+            ...customFieldColumns.map((key) =>
+              formatCustomFieldValue(customFields[key]),
+            ),
+            isActive(item.status) ? "Active" : "Inactive",
+            formatDate(item.createdAt),
+            item.createdByName || "-",
+            formatDate(item.updatedAt),
+            item.updatedByName || "-",
+          ];
 
           return `
-      <tr>
-        <td>${escapeHtml(item.id)}</td>
-        <td>${escapeHtml(item.name || "-")}</td>
-        <td>${escapeHtml(formatTime(item.fromTime))}</td>
-        <td>${escapeHtml(formatTime(item.toTime))}</td>
-        <td>${escapeHtml(item.breakType || "-")}</td>
-        <td>${escapeHtml(item.durationMinutes ?? "-")}</td>
-        <td>${item.isFlexible ? "Yes" : "No"}</td>
-        ${customFieldCells}
-        <td>${isActive(item.status) ? "Active" : "Inactive"}</td>
-        <td>${escapeHtml(formatDateTime(item.createdAt) || "-")}</td>
-        <td>${escapeHtml(item.createby || "-")}</td>
-        <td>${escapeHtml(formatDateTime(item.updatedAt) || "-")}</td>
-        <td>${escapeHtml(item.updateby || "-")}</td>
-      </tr>
-    `;
+            <tr>
+              ${values
+                .map((value) => `<td>${escapeHtml(value)}</td>`)
+                .join("")}
+            </tr>
+          `;
         })
         .join("");
-      const customHeaders = customKeys
-        .map((key) => `<th>${escapeHtml(formatCustomFieldLabel(key))}</th>`)
-        .join("");
 
-      printWindow.document.open();
+      const printWindow = window.open(
+        "",
+        "_blank",
+        "width=1200,height=800",
+      );
+
+      if (!printWindow) {
+        toast.error("Please allow pop-ups to print the report.");
+        return;
+      }
+
       printWindow.document.write(`
-        <!DOCTYPE html>
+        <!doctype html>
         <html>
           <head>
-            <meta charset="UTF-8" />
-            <title>Break Time Report</title>
+            <title>Rest/Break Time Report</title>
+            <meta charset="utf-8" />
             <style>
               body {
                 font-family: Arial, sans-serif;
                 padding: 24px;
                 color: #222;
               }
-              h1 { margin-bottom: 8px; }
+
+              h1 {
+                font-size: 22px;
+                margin-bottom: 6px;
+              }
+
+              p {
+                color: #555;
+                font-size: 12px;
+              }
+
               table {
                 width: 100%;
                 border-collapse: collapse;
                 margin-top: 20px;
               }
+
               th, td {
                 border: 1px solid #ccc;
                 padding: 8px;
                 text-align: left;
-                font-size: 12px;
+                font-size: 11px;
+                overflow-wrap: anywhere;
               }
-              th { background: #f2f2f2; }
-              tr { break-inside: avoid; }
+
+              th {
+                background: #f2f2f2;
+              }
+
+              tr {
+                break-inside: avoid;
+              }
+
               @media print {
-                body { padding: 0; }
+                body {
+                  padding: 0;
+                }
               }
             </style>
           </head>
           <body>
-            <h1>Break Time Report</h1>
+            <h1>Rest/Break Time Report</h1>
             <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
             <p>Total records: ${items.length}</p>
+
             <table>
               <thead>
-              <tr>
-                <th>ID</th>
-                <th>Name</th>
-                <th>From Time</th>
-                <th>To Time</th>
-                <th>Break Type</th>
-                <th>Duration</th>
-                <th>Flexible</th>
-                ${customHeaders}
-                <th>Status</th>
-                <th>Created Date</th>
-                <th>Created By</th>
-                <th>Updated Date</th>
-                <th>Updated By</th>
-              </tr>
-            </thead>
+                <tr>
+                  ${headers
+                    .map((header) => `<th>${escapeHtml(header)}</th>`)
+                    .join("")}
+                </tr>
+              </thead>
               <tbody>${rows}</tbody>
             </table>
+
             <script>
               window.onload = function () {
                 window.focus();
@@ -832,17 +951,90 @@ export default function BreakTimeList() {
           </body>
         </html>
       `);
+
       printWindow.document.close();
     } catch (error) {
-      printWindow.close();
+      console.error("REST/BREAK TIME PRINT ERROR:", error);
 
       toast.error(
         error instanceof Error
           ? error.message
-          : "Unable to print break times."
+          : "Unable to print rest/break times.",
       );
     }
   }, [getBreakTimeReportRows]);
+
+  // ------------------------------------------------------
+  // SINGLE STATUS TOGGLE
+  // ------------------------------------------------------
+
+  const handleToggleBreakTimeStatus = useCallback(
+    async (item) => {
+      if (!(canManage || canEdit)) {
+        toast.error(
+          "You do not have permission to change rest/break time status.",
+        );
+        return;
+      }
+
+      const nextStatus = !isActive(item.status);
+
+      try {
+        const response = await apiFetch(API_URL, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            id: item.id,
+            status: nextStatus,
+          }),
+        });
+
+        const result = await response.json().catch(() => ({}));
+
+        if (!response.ok || result.success === false) {
+          throw new Error(result.message || "Status update failed.");
+        }
+
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="success" close={false}>
+              <AlertIcon>
+                <RiCheckboxCircleFill />
+              </AlertIcon>
+              <AlertTitle>
+                {`${getBreakTimeName(item)} marked ${
+                  nextStatus ? "active" : "inactive"
+                }`}
+              </AlertTitle>
+            </Alert>
+          ),
+          {
+            id: "breaktime-status",
+            position: "top-center",
+          },
+        );
+
+        await refreshBreakTimes();
+        await syncHrBreakTime();
+      } catch (error) {
+        console.error("REST/BREAK TIME STATUS ERROR:", error);
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="destructive" close={false}>
+              <AlertIcon>
+                <RiErrorWarningFill />
+              </AlertIcon>
+              <AlertTitle>{error.message}</AlertTitle>
+            </Alert>
+          ),
+          { position: "top-center" },
+        );
+      }
+    },
+    [canManage, canEdit, refreshBreakTimes, syncHrBreakTime],
+  );
 
   // ------------------------------------------------------
   // BULK STATUS
@@ -851,150 +1043,182 @@ export default function BreakTimeList() {
   const handleBulkStatus = useCallback(
     async (status) => {
       if (!selectedIds.length) {
-        toast.error("Please select at least one break time.");
+        toast.error("Select at least one rest/break time");
         return;
       }
+
+      if (!(canManage || canEdit)) {
+        toast.error(
+          "You do not have permission to change rest/break time status",
+        );
+        return;
+      }
+
+      const idsToUpdate = [...selectedIds];
 
       try {
         setBulkLoading(true);
 
-        const results = await Promise.all(
-          selectedIds.map(async (id) => {
-            const response = await apiFetch(
-              `${API_URL}/${encodeURIComponent(id)}`,
-              {
-                method: "PATCH",
-                headers: {
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({ status }),
-              }
-            );
+        const response = await apiFetch(API_URL, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            ids: idsToUpdate,
+            status,
+          }),
+        });
 
-            const result = await response.json().catch(() => ({}));
+        const result = await response.json().catch(() => ({}));
 
-            if (!response.ok || result.success === false) {
-              throw new Error(
-                result.message || `Failed to update break time ${id}.`
-              );
-            }
+        if (!response.ok || result.success === false) {
+          throw new Error(result.message || "Bulk status update failed.");
+        }
 
-            return result;
-          })
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="success" close={false}>
+              <AlertIcon>
+                <RiCheckboxCircleFill />
+              </AlertIcon>
+              <AlertTitle>
+                {`${result.count ?? idsToUpdate.length} rest/break time(s) marked ${
+                  status ? "active" : "inactive"
+                }`}
+              </AlertTitle>
+            </Alert>
+          ),
+          {
+            id: "breaktime-status-update",
+            position: "top-center",
+          },
         );
 
-        setSelectedIds([]);
         setActiveDialogOpen(false);
         setInactiveDialogOpen(false);
+        setSelectedIds([]);
 
         await refreshBreakTimes();
         await syncHrBreakTime();
-        await Promise.all(
-          selectedIds.map((id) => {
-            const item = breakTimes.find(
-              (record) => String(record.id) === String(id)
-            );
-
-            return createBreakTimeNotification({
-              action: "updated",
-              title: status
-                ? "Break Time Activated"
-                : "Break Time Deactivated",
-              message: `${getBreakTimeName(item)} marked ${status ? "active" : "inactive"
-                }.`,
-              breaktimeId: id,
-              breaktimeName: item?.name,
-            });
-          })
-        );
-
-        toast.success(
-          `${results.length} break time(s) marked ${status ? "Active" : "Inactive"
-          }.`
-        );
       } catch (error) {
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Unable to update selected break times."
+        console.error("BULK REST/BREAK TIME STATUS ERROR:", error);
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="destructive" close={false}>
+              <AlertIcon>
+                <RiErrorWarningFill />
+              </AlertIcon>
+              <AlertTitle>{error.message}</AlertTitle>
+            </Alert>
+          ),
+          { position: "top-center" },
         );
-
-        await refreshBreakTimes();
       } finally {
         setBulkLoading(false);
       }
     },
-    [selectedIds, refreshBreakTimes, breakTimes, syncHrBreakTime]
+    [selectedIds, canManage, canEdit, refreshBreakTimes, syncHrBreakTime],
   );
 
   // ------------------------------------------------------
   // BULK DELETE
   // ------------------------------------------------------
 
-  const handleBulkDelete = useCallback(async () => {
+  const handleBulkDelete = useCallback(() => {
     if (!selectedIds.length) {
-      toast.error("Please select at least one break time.");
+      toast.error("Select at least one rest/break time");
       return;
     }
+
+    if (!canDelete) {
+      toast.error("You do not have permission to delete rest/break times");
+      return;
+    }
+
+    setBulkDeleteDialogOpen(true);
+  }, [selectedIds, canDelete]);
+
+  const handleConfirmBulkDelete = useCallback(async () => {
+    if (!selectedIds.length || bulkLoading) return;
+
+    const idsToDelete = [...selectedIds];
 
     try {
       setBulkLoading(true);
 
-      const idsToDelete = [...selectedIds];
+      const response = await apiFetch(API_URL, {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ids: idsToDelete,
+        }),
+      });
 
-      const results = await Promise.all(
-        idsToDelete.map(async (id) => {
-          const response = await apiFetch(
-            `${API_URL}/${encodeURIComponent(id)}`,
-            { method: "DELETE" }
-          );
+      const result = await response.json().catch(() => ({}));
 
-          const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.success === false) {
+        throw new Error(result.message || "Bulk delete failed.");
+      }
 
-          if (!response.ok || result.success === false) {
-            throw new Error(
-              result.message || `Failed to delete break time ${id}.`
-            );
-          }
-
-          return result;
-        })
+      toast.custom(
+        () => (
+          <Alert variant="mono" icon="success" close={false}>
+            <AlertIcon>
+              <RiCheckboxCircleFill />
+            </AlertIcon>
+            <AlertTitle>
+              {`${result.count ?? idsToDelete.length} rest/break time(s) deleted`}
+            </AlertTitle>
+          </Alert>
+        ),
+        {
+          id: "breaktime-delete",
+          position: "top-center",
+        },
       );
 
-      setSelectedIds([]);
       setBulkDeleteDialogOpen(false);
+      setSelectedIds([]);
+
+      if (
+        breakTimes.length === idsToDelete.length &&
+        pagination.pageIndex > 0
+      ) {
+        setPagination((previous) => ({
+          ...previous,
+          pageIndex: previous.pageIndex - 1,
+        }));
+      }
 
       await refreshBreakTimes();
       await syncHrBreakTime();
-      await Promise.all(
-        idsToDelete.map((id) => {
-          const item = breakTimes.find(
-            (record) => String(record.id) === String(id)
-          );
-
-          return createBreakTimeNotification({
-            action: "deleted",
-            title: "Break Time Deleted",
-            message: `${getBreakTimeName(item)} has been deleted.`,
-            breaktimeId: id,
-            breaktimeName: item?.name,
-          });
-        })
-      );
-
-      toast.success(`${results.length} break time(s) deleted.`);
     } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Unable to delete selected break times."
+      console.error("BULK REST/BREAK TIME DELETE ERROR:", error);
+      toast.custom(
+        () => (
+          <Alert variant="mono" icon="destructive" close={false}>
+            <AlertIcon>
+              <RiErrorWarningFill />
+            </AlertIcon>
+            <AlertTitle>{error.message}</AlertTitle>
+          </Alert>
+        ),
+        { position: "top-center" },
       );
-
-      await refreshBreakTimes();
     } finally {
       setBulkLoading(false);
     }
-  }, [selectedIds, refreshBreakTimes, breakTimes, syncHrBreakTime]);
+  }, [
+    selectedIds,
+    bulkLoading,
+    breakTimes.length,
+    pagination.pageIndex,
+    refreshBreakTimes,
+    syncHrBreakTime,
+  ]);
 
   // ------------------------------------------------------
   // COPY
@@ -1002,20 +1226,20 @@ export default function BreakTimeList() {
 
   const openCopyDialog = useCallback((item) => {
     setCopySourceBreakTime(item);
-    setCopyBreakTimeName(`${item.name || "Break Time"} Copy`);
+    setCopyBreakTimeName(`${item.name || "Rest/Break Time"} Copy`);
     setCopyDialogOpen(true);
   }, []);
 
   const handleConfirmCopyBreakTime = useCallback(async () => {
     if (!copySourceBreakTime) {
-      toast.error("Please select a break time to copy.");
+      toast.error("Please select a rest/break time to copy.");
       return;
     }
 
     const name = copyBreakTimeName.trim();
 
     if (!name) {
-      toast.error("Please enter a break time name.");
+      toast.error("Please enter a rest/break time name.");
       return;
     }
 
@@ -1027,6 +1251,11 @@ export default function BreakTimeList() {
         createdAt,
         updatedAt,
         deletedAt,
+        createby,
+        updateby,
+        createdByName,
+        updatedByName,
+        lastSyncAt,
         ...sourceData
       } = copySourceBreakTime;
 
@@ -1046,7 +1275,7 @@ export default function BreakTimeList() {
 
       if (!response.ok || result.success === false) {
         throw new Error(
-          result.message || "Failed to copy break time."
+          result.message || "Failed to copy rest/break time.",
         );
       }
 
@@ -1054,8 +1283,8 @@ export default function BreakTimeList() {
 
       await createBreakTimeNotification({
         action: "created",
-        title: "Break Time Copied",
-        message: `${name} has been created from a copied break time.`,
+        title: "Rest/Break Time Copied",
+        message: `${name} has been created from a copied rest/break time.`,
         breaktimeId: newItem?.id,
         breaktimeName: name,
       });
@@ -1066,12 +1295,12 @@ export default function BreakTimeList() {
 
       await refreshBreakTimes();
       await syncHrBreakTime();
-      toast.success("Break time copied successfully.");
+      toast.success("Rest/Break time copied successfully.");
     } catch (error) {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Unable to copy break time."
+          : "Unable to copy rest/break time.",
       );
     } finally {
       setCopyLoading(false);
@@ -1142,111 +1371,118 @@ export default function BreakTimeList() {
       }
     };
 
-    loadStaff();
+    void loadStaff();
 
     return () => {
       cancelled = true;
     };
   }, [emailDialogOpen]);
+
   const handleOpenEmailDialog = useCallback(() => {
     setSelectedRecipientEmails([]);
+    setAttachExcel(true);
+    setEmailSubject("Rest/Break Time Report");
+    setEmailMessage(
+      "Dear Team,\n\nPlease find the Rest/Break Time report attached for your review.\n\n",
+    );
     setEmailDialogOpen(true);
   }, []);
+
   // ------------------------------------------------------
   // SEND EMAIL REPORT
   // ------------------------------------------------------
 
-  const handleSendEmail = useCallback(
-    async (event) => {
+  const handleSendEmail = useCallback(async () => {
+    if (!selectedRecipientEmails.length) {
+      toast.error("Please select at least one recipient.");
+      return;
+    }
 
+    if (!emailSubject.trim()) {
+      toast.error("Please enter an email subject.");
+      return;
+    }
 
-      if (!selectedRecipientEmails.length) {
-        toast.error("Please select at least one recipient.");
-        return;
+    try {
+      setEmailSending(true);
+
+      const filters = {
+        query: searchQuery,
+        fromTime: fromTimeFilter,
+        toTime: toTimeFilter,
+        breakType: breakTypeFilter,
+        durationMinutes: durationMinutesFilter,
+        isFlexible: isFlexibleFilter,
+        status: statusFilter,
+        createdFrom,
+        createdTo,
+        updatedFrom,
+        updatedTo,
+        createdBy: createdByFilter,
+        updatedBy: updatedByFilter,
+      };
+
+      const response = await apiFetch(
+        `${API_URL}/email-report`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            recipients: selectedRecipientEmails,
+            subject: emailSubject.trim(),
+            message: emailMessage,
+            attachExcel,
+            selectedIds,
+            filters,
+          }),
+        },
+      );
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.success === false) {
+        throw new Error(
+          result.message || "Failed to send Rest/Break Time report.",
+        );
       }
 
-      if (!emailSubject.trim()) {
-        toast.error("Please enter an email subject.");
-        return;
-      }
+      toast.success(
+        result.message ||
+          "Rest/Break Time report email sent successfully.",
+      );
 
-      try {
-        setEmailSending(true);
-
-        const params = buildListParams({
-          page: 1,
-          limit: 10000,
-        });
-
-        const filters = {
-          query: searchQuery,
-          status: statusFilter,
-          createdFrom,
-          createdTo,
-          updatedFrom,
-          updatedTo,
-        };
-
-        // Send report criteria to the server. The API creates the Excel
-        // attachment and sends the email.
-        const response = await apiFetch(
-          `${API_URL}/email-report`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              recipients: selectedRecipientEmails,
-              subject: emailSubject.trim(),
-              message: emailMessage,
-              attachExcel,
-              selectedIds,
-              filters,
-            }),
-          }
-        );
-
-        const result = await response.json().catch(() => ({}));
-
-        if (!response.ok || result.success === false) {
-          throw new Error(
-            result.message || "Failed to send Break Time report."
-          );
-        }
-
-        toast.success(
-          result.message || "Break Time report email sent successfully."
-        );
-
-        setEmailDialogOpen(false);
-      } catch (error) {
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Unable to send Break Time report."
-        );
-      } finally {
-        setEmailSending(false);
-      }
-    },
-    [
-      selectedRecipientEmails,
-      emailSubject,
-      emailMessage,
-      attachExcel,
-      selectedIds,
-      buildListParams,
-      searchQuery,
-      statusFilter,
-      createdFrom,
-      createdTo,
-      updatedFrom,
-      updatedTo,
-    ]
-  );
-  // Support the existing shared header buttons by ID.
-
+      setEmailDialogOpen(false);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Unable to send Rest/Break Time report.",
+      );
+    } finally {
+      setEmailSending(false);
+    }
+  }, [
+    selectedRecipientEmails,
+    emailSubject,
+    emailMessage,
+    attachExcel,
+    selectedIds,
+    searchQuery,
+    fromTimeFilter,
+    toTimeFilter,
+    breakTypeFilter,
+    durationMinutesFilter,
+    isFlexibleFilter,
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+  ]);
 
   // Support shared Print, Export, and Email header buttons.
   useEffect(() => {
@@ -1259,7 +1495,11 @@ export default function BreakTimeList() {
 
       const pathname = window.location.pathname.toLowerCase();
 
-      if (!pathname.includes("/hr/breaktime")) return;
+      const isBreakTimePage =
+        pathname.includes("/hr/breaktime") ||
+        pathname.includes("/hr/masters/breaktime");
+
+      if (!isBreakTimePage) return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -1288,7 +1528,7 @@ export default function BreakTimeList() {
       document.removeEventListener(
         "click",
         handleReportButtonClick,
-        true
+        true,
       );
     };
   }, [
@@ -1307,14 +1547,9 @@ export default function BreakTimeList() {
         id: "select",
         header: () => (
           <Checkbox
-            aria-label="Select all break times on this page"
-            checked={
-              allCurrentPageSelected
-                ? true
-                : someCurrentPageSelected
-                  ? "indeterminate"
-                  : false
-            }
+            aria-label="Select all rest/break times on this page"
+            checked={allCurrentPageSelected}
+            onClick={(event) => event.stopPropagation()}
             onCheckedChange={toggleCurrentPageSelection}
             disabled={breakTimes.length === 0 || bulkLoading}
           />
@@ -1325,8 +1560,9 @@ export default function BreakTimeList() {
 
           return (
             <Checkbox
-              aria-label={`Select ${item.name || "Break Time"}`}
+              aria-label={`Select ${item.name || "Rest/Break Time"}`}
               checked={selectedIds.includes(id)}
+              onClick={(event) => event.stopPropagation()}
               disabled={bulkLoading}
               onCheckedChange={() => toggleRowSelection(id)}
             />
@@ -1340,19 +1576,27 @@ export default function BreakTimeList() {
         accessorKey: "id",
         id: "id",
         header: ({ column }) => (
-          <DataGridColumnHeader title="#" column={column} visibility />
+          <DataGridColumnHeader title="ID" column={column} visibility />
         ),
         cell: ({ row }) => (
-          <span>#{String(row.original.id).substring(0, 8)}</span>
+          <span className="font-medium">
+            #{String(row.original.id).substring(0, 8)}
+          </span>
         ),
         size: 120,
+        enableSorting: true,
+        enableHiding: false,
+        meta: {
+          headerTitle: "ID",
+          skeleton: <Skeleton className="h-7 w-16" />,
+        },
       },
       {
         accessorKey: "name",
         id: "name",
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="Break Time Name"
+            title="Rest/Break Time Name"
             column={column}
             visibility
           />
@@ -1360,7 +1604,12 @@ export default function BreakTimeList() {
         cell: ({ row }) => (
           <span className="font-medium">{row.original.name || "-"}</span>
         ),
-        size: 200,
+        size: 220,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Rest/Break Time Name",
+          skeleton: <Skeleton className="h-7 w-40" />,
+        },
       },
       {
         accessorKey: "fromTime",
@@ -1375,6 +1624,11 @@ export default function BreakTimeList() {
           </span>
         ),
         size: 140,
+        enableSorting: true,
+        meta: {
+          headerTitle: "From Time",
+          skeleton: <Skeleton className="h-7 w-24" />,
+        },
       },
       {
         accessorKey: "toTime",
@@ -1389,6 +1643,11 @@ export default function BreakTimeList() {
           </span>
         ),
         size: 140,
+        enableSorting: true,
+        meta: {
+          headerTitle: "To Time",
+          skeleton: <Skeleton className="h-7 w-24" />,
+        },
       },
       {
         accessorKey: "breakType",
@@ -1398,7 +1657,7 @@ export default function BreakTimeList() {
         ),
         cell: ({ row }) => {
           const breakType = String(
-            row.original.breakType || ""
+            row.original.breakType || "",
           ).toLowerCase();
 
           return (
@@ -1418,6 +1677,11 @@ export default function BreakTimeList() {
           );
         },
         size: 130,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Break Type",
+          skeleton: <Skeleton className="h-7 w-20" />,
+        },
       },
       {
         accessorKey: "durationMinutes",
@@ -1439,6 +1703,11 @@ export default function BreakTimeList() {
           );
         },
         size: 120,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Duration",
+          skeleton: <Skeleton className="h-7 w-20" />,
+        },
       },
       {
         accessorKey: "isFlexible",
@@ -1458,7 +1727,13 @@ export default function BreakTimeList() {
           </span>
         ),
         size: 110,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Flexible",
+          skeleton: <Skeleton className="h-7 w-16" />,
+        },
       },
+      // DYNAMIC CUSTOM FIELDS
       ...customFieldKeys.map((key) => ({
         id: `customFields.${key}`,
         accessorFn: (row) => {
@@ -1513,46 +1788,79 @@ export default function BreakTimeList() {
           );
         },
         size: 110,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Status",
+          skeleton: <Skeleton className="h-7 w-16" />,
+        },
       },
       {
         accessorKey: "createdAt",
         id: "createdAt",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Created Date" column={column} visibility />
+          <DataGridColumnHeader
+            title="Created Date"
+            column={column}
+            visibility
+          />
         ),
         cell: ({ row }) => formatDate(row.original.createdAt),
         size: 150,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Created Date",
+          skeleton: <Skeleton className="h-7 w-24" />,
+        },
       },
       {
-        accessorKey: "createby",
-        id: "createby",
+        accessorKey: "createdByName",
+        id: "createdByName",
         header: ({ column }) => (
           <DataGridColumnHeader title="Created By" column={column} visibility />
         ),
         cell: ({ row }) => (
-          <span>{row.original.createby || "-"}</span>
+          <span>{row.original.createdByName || "-"}</span>
         ),
-        size: 160,
+        size: 180,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Created By",
+          skeleton: <Skeleton className="h-7 w-24" />,
+        },
       },
       {
         accessorKey: "updatedAt",
         id: "updatedAt",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Updated Date" column={column} visibility />
+          <DataGridColumnHeader
+            title="Updated Date"
+            column={column}
+            visibility
+          />
         ),
         cell: ({ row }) => formatDate(row.original.updatedAt),
         size: 150,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Updated Date",
+          skeleton: <Skeleton className="h-7 w-24" />,
+        },
       },
       {
-        accessorKey: "updateby",
-        id: "updateby",
+        accessorKey: "updatedByName",
+        id: "updatedByName",
         header: ({ column }) => (
           <DataGridColumnHeader title="Updated By" column={column} visibility />
         ),
         cell: ({ row }) => (
-          <span>{row.original.updateby || "-"}</span>
+          <span>{row.original.updatedByName || "-"}</span>
         ),
-        size: 160,
+        size: 180,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Updated By",
+          skeleton: <Skeleton className="h-7 w-24" />,
+        },
       },
       {
         id: "actions",
@@ -1563,7 +1871,13 @@ export default function BreakTimeList() {
           return (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button type="button" mode="icon" variant="ghost">
+                <Button
+                  type="button"
+                  className="h-7 w-7"
+                  mode="icon"
+                  variant="ghost"
+                  aria-label={`Actions for ${item.name || "Rest/Break Time"}`}
+                >
                   <Ellipsis />
                 </Button>
               </DropdownMenuTrigger>
@@ -1603,25 +1917,14 @@ export default function BreakTimeList() {
                     </DropdownMenuItem>
 
                     <DropdownMenuItem
-                      disabled={bulkLoading}
-                      onClick={() => {
-                        setSelectedIds([String(item.id)]);
-                        setActiveDialogOpen(true);
-                      }}
+                      onClick={() => void handleToggleBreakTimeStatus(item)}
                     >
-                      <CheckCircle className="mr-2 size-4" />
-                      Mark as Active
-                    </DropdownMenuItem>
-
-                    <DropdownMenuItem
-                      disabled={bulkLoading}
-                      onClick={() => {
-                        setSelectedIds([String(item.id)]);
-                        setInactiveDialogOpen(true);
-                      }}
-                    >
-                      <XCircle className="mr-2 size-4" />
-                      Mark as Inactive
+                      {isActive(item.status) ? (
+                        <XCircle className="mr-2 size-4" />
+                      ) : (
+                        <CheckCircle className="mr-2 size-4" />
+                      )}
+                      Mark {isActive(item.status) ? "Inactive" : "Active"}
                     </DropdownMenuItem>
                   </>
                 )}
@@ -1631,7 +1934,7 @@ export default function BreakTimeList() {
                     <DropdownMenuSeparator />
 
                     <DropdownMenuItem
-                      className="text-destructive"
+                      variant="destructive"
                       onClick={() => {
                         setSelectedBreakTime(item);
                         setDeleteDialogOpen(true);
@@ -1646,11 +1949,16 @@ export default function BreakTimeList() {
             </DropdownMenu>
           );
         },
+        size: 75,
+        enableSorting: false,
+        enableResizing: false,
+        meta: {
+          skeleton: <Skeleton className="size-5" />,
+        },
       },
     ],
     [
       allCurrentPageSelected,
-      someCurrentPageSelected,
       toggleCurrentPageSelection,
       toggleRowSelection,
       breakTimes.length,
@@ -1661,8 +1969,9 @@ export default function BreakTimeList() {
       canManage,
       canDelete,
       openCopyDialog,
+      handleToggleBreakTimeStatus,
       customFieldKeys,
-    ]
+    ],
   );
 
   // ------------------------------------------------------
@@ -1673,14 +1982,23 @@ export default function BreakTimeList() {
     data: breakTimes,
     columns,
     pageCount: Math.ceil(
-      (data?.pagination?.total || 0) / pagination.pageSize
+      (data?.pagination?.total || 0) / pagination.pageSize,
     ),
+    getRowId: (row) => String(row.id),
     state: {
       pagination,
       sorting,
     },
     onPaginationChange: setPagination,
-    onSortingChange: setSorting,
+    onSortingChange: (updater) => {
+      setSorting((previous) =>
+        typeof updater === "function" ? updater(previous) : updater,
+      );
+      setPagination((previous) => ({
+        ...previous,
+        pageIndex: 0,
+      }));
+    },
     getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
     manualSorting: true,
@@ -1715,7 +2033,7 @@ export default function BreakTimeList() {
           <div>
             <h3 className="text-lg font-semibold">Access Denied</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              You do not have permission to view break times.
+              You do not have permission to view rest/break times.
             </p>
           </div>
         </CardHeader>
@@ -1744,106 +2062,77 @@ export default function BreakTimeList() {
         }}
       >
         <Card>
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 py-5">
-            <div className="relative w-full sm:w-auto">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2" />
+          <CardHeader className="flex-col flex-wrap items-stretch gap-3 py-5 sm:flex-row sm:items-center">
+            {/* SEARCH */}
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <div className="relative flex-1 sm:w-[250px] sm:flex-none">
+                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
 
-              <Input
-                placeholder="Search break times"
-                value={searchInput}
-                className="w-full pl-10 sm:w-72"
-                onChange={(event) => {
-                  const value = event.target.value;
-
-                  setSearchInput(value);
-
-                  if (!value.trim()) {
-                    setSearchQuery("");
-                    setPagination((previous) => ({
-                      ...previous,
-                      pageIndex: 0,
-                    }));
-                  }
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    setSearchQuery(searchInput.trim());
-                    setPagination((previous) => ({
-                      ...previous,
-                      pageIndex: 0,
-                    }));
-                  }
-                }}
-              />
-
-              {searchInput.length > 0 && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                  onClick={() => {
-                    setSearchInput("");
-                    setSearchQuery("");
-                    setPagination((previous) => ({
-                      ...previous,
-                      pageIndex: 0,
-                    }));
-                  }}
-                >
-                  <X className="size-4" />
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {(canManage || canEdit) && selectedIds.length > 0 && (
-                <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={bulkLoading}
-                    onClick={() => setActiveDialogOpen(true)}
-                  >
-                    <CheckCircle className="mr-2 size-4" />
-                    {selectedIds.length} Mark Active
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={bulkLoading}
-                    onClick={() => setInactiveDialogOpen(true)}
-                  >
-                    <XCircle className="mr-2 size-4" />
-                    {selectedIds.length} Mark Inactive
-                  </Button>
-                </>
-              )}
-
-              {canDelete && selectedIds.length > 0 && (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={bulkLoading}
-                  onClick={() => setBulkDeleteDialogOpen(true)}
-                >
-                  <Trash2 className="mr-2 size-4" />
-                  {selectedIds.length} Delete Selected
-                </Button>
-              )}
-
-              {/* DATABASE STATUS */}
-              <div className="flex items-center gap-2 rounded-lg border px-3 py-1">
-                <span
-                  className={`size-2.5 rounded-full ${dbStatus.online ? "bg-green-500" : "bg-red-500"
-                    }`}
+                <Input
+                  type="text"
+                  placeholder="Search rest/break times"
+                  value={searchInput}
+                  onChange={(event) => handleSearch(event.target.value)}
+                  className="w-full pl-9 pr-9"
+                  autoComplete="off"
                 />
 
-                <span className="text-xs">
+                {searchInput.length > 0 && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                    onClick={() => handleSearch("")}
+                  >
+                    <X className="size-4" />
+                  </button>
+                )}
+              </div>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <Info className="size-4" />
+                  </button>
+                </TooltipTrigger>
+
+                <TooltipContent>
+                  <p>
+                    Search by rest/break time name, from time, to time, break
+                    type, duration, flexible break, or custom fields.
+                  </p>
+                </TooltipContent>
+              </Tooltip>
+            </div>
+
+            {/* ACTIONS */}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {/* DATABASE STATUS */}
+              <div
+                className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
+                role="status"
+                aria-live="polite"
+              >
+                <span
+                  className={`size-2.5 shrink-0 rounded-full ${
+                    dbStatus.loading
+                      ? "animate-pulse bg-yellow-500"
+                      : dbStatus.online && isOnline
+                        ? "bg-green-500"
+                        : "bg-red-500"
+                  }`}
+                />
+
+                <span className="text-xs font-medium">
                   {dbStatus.loading
                     ? "Checking..."
-                    : dbStatus.online
-                      ? String(dbStatus.env).toUpperCase()
+                    : dbStatus.online && isOnline
+                      ? String(dbStatus.env || "Database")
+                          .toLowerCase()
+                          .replace(/\b\w/g, (char) => char.toUpperCase())
                       : "Offline"}
                 </span>
 
@@ -1851,27 +2140,42 @@ export default function BreakTimeList() {
                   type="button"
                   mode="icon"
                   variant="ghost"
+                  size="sm"
                   className="size-7"
                   disabled={checkingDb}
-                  onClick={checkDbStatus}
+                  onClick={() => void checkDbStatus()}
                   aria-label="Refresh database status"
                 >
                   <RefreshCw
-                    className={checkingDb ? "animate-spin" : ""}
+                    className={`size-4 ${checkingDb ? "animate-spin" : ""}`}
                   />
                 </Button>
               </div>
 
+              {/* ADD REST/BREAK TIME */}
               {canManage && (
                 <Button
                   type="button"
+                  disabled={isLoading}
                   onClick={() => setAddDialogOpen(true)}
                 >
                   <Plus className="mr-2 size-4" />
-                  Add Break Time
+                  Add Rest/Break Time
                 </Button>
               )}
 
+              {/* COLUMN VISIBILITY */}
+              <DataGridColumnVisibility
+                table={table}
+                trigger={
+                  <Button type="button" variant="outline">
+                    <Settings2 className="mr-2 size-4" />
+                    Columns
+                  </Button>
+                }
+              />
+
+              {/* FILTERS */}
               <StoreClientFiltersSheet
                 trigger={
                   <Button type="button" variant="outline">
@@ -1879,47 +2183,80 @@ export default function BreakTimeList() {
                     Filter
                   </Button>
                 }
+                fromTimeFilter={fromTimeFilter}
+                setFromTimeFilter={setFromTimeFilter}
+                toTimeFilter={toTimeFilter}
+                setToTimeFilter={setToTimeFilter}
+                breakTypeFilter={breakTypeFilter}
+                setBreakTypeFilter={setBreakTypeFilter}
+                durationMinutesFilter={durationMinutesFilter}
+                setDurationMinutesFilter={setDurationMinutesFilter}
+                isFlexibleFilter={isFlexibleFilter}
+                setIsFlexibleFilter={setIsFlexibleFilter}
                 statusFilter={statusFilter}
-                setStatusFilter={(value) => {
-                  setStatusFilter(value);
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setStatusFilter={setStatusFilter}
                 createdFrom={createdFrom}
-                setCreatedFrom={(value) => {
-                  setCreatedFrom(value);
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setCreatedFrom={setCreatedFrom}
                 createdTo={createdTo}
-                setCreatedTo={(value) => {
-                  setCreatedTo(value);
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setCreatedTo={setCreatedTo}
                 updatedFrom={updatedFrom}
-                setUpdatedFrom={(value) => {
-                  setUpdatedFrom(value);
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setUpdatedFrom={setUpdatedFrom}
                 updatedTo={updatedTo}
-                setUpdatedTo={(value) => {
-                  setUpdatedTo(value);
-                  setPagination((previous) => ({
-                    ...previous,
-                    pageIndex: 0,
-                  }));
-                }}
+                setUpdatedTo={setUpdatedTo}
+                createdByFilter={createdByFilter}
+                setCreatedByFilter={setCreatedByFilter}
+                updatedByFilter={updatedByFilter}
+                setUpdatedByFilter={setUpdatedByFilter}
+                searchInput={searchInput}
+                setSearchInput={setSearchInput}
+                handleSearch={handleSearch}
+                onFiltersChange={() =>
+                  setPagination((previous) => ({ ...previous, pageIndex: 0 }))
+                }
               />
+            </div>
+
+            {/* BULK ACTIONS */}
+            <div className="w-full">
+              {selectedIds.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {(canManage || canEdit) && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={bulkLoading}
+                        onClick={() => setActiveDialogOpen(true)}
+                      >
+                        <CheckCircle className="mr-2 size-4" />
+                        {selectedIds.length} Mark Active
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={bulkLoading}
+                        onClick={() => setInactiveDialogOpen(true)}
+                      >
+                        <XCircle className="mr-2 size-4" />
+                        {selectedIds.length} Mark Inactive
+                      </Button>
+                    </>
+                  )}
+
+                  {canDelete && (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={bulkLoading}
+                      onClick={handleBulkDelete}
+                    >
+                      <Trash2 className="mr-2 size-4" />
+                      {selectedIds.length} Delete Selected
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           </CardHeader>
 
@@ -1945,8 +2282,8 @@ export default function BreakTimeList() {
 
           await createBreakTimeNotification({
             action: "created",
-            title: "Break Time Created",
-            message: `${newItem?.name || "A break time"} has been created.`,
+            title: "Rest/Break Time Created",
+            message: `${newItem?.name || "A rest/break time"} has been created.`,
             breaktimeId: newItem?.id,
             breaktimeName: newItem?.name,
           });
@@ -1977,11 +2314,12 @@ export default function BreakTimeList() {
         onSuccess={async (updatedItem) => {
           await createBreakTimeNotification({
             action: "updated",
-            title: "Break Time Updated",
-            message: `${updatedItem?.name ||
+            title: "Rest/Break Time Updated",
+            message: `${
+              updatedItem?.name ||
               selectedBreakTime?.name ||
-              "Break Time"
-              } has been updated.`,
+              "Rest/Break Time"
+            } has been updated.`,
             breaktimeId: updatedItem?.id || selectedBreakTime?.id,
             breaktimeName: updatedItem?.name || selectedBreakTime?.name,
           });
@@ -2011,8 +2349,8 @@ export default function BreakTimeList() {
 
           await createBreakTimeNotification({
             action: "deleted",
-            title: "Break Time Deleted",
-            message: `${deletedItem?.name || "Break Time"} has been deleted.`,
+            title: "Rest/Break Time Deleted",
+            message: `${deletedItem?.name || "Rest/Break Time"} has been deleted.`,
             breaktimeId: deletedItem?.id,
             breaktimeName: deletedItem?.name,
           });
@@ -2028,7 +2366,7 @@ export default function BreakTimeList() {
         onOpenChange={setActiveDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
-        onConfirm={() => handleBulkStatus(true)}
+        onConfirm={() => void handleBulkStatus(true)}
       />
 
       {/* BULK INACTIVE */}
@@ -2037,7 +2375,7 @@ export default function BreakTimeList() {
         onOpenChange={setInactiveDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
-        onConfirm={() => handleBulkStatus(false)}
+        onConfirm={() => void handleBulkStatus(false)}
       />
 
       {/* BULK DELETE */}
@@ -2046,7 +2384,7 @@ export default function BreakTimeList() {
         onOpenChange={setBulkDeleteDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
-        onConfirm={handleBulkDelete}
+        onConfirm={() => void handleConfirmBulkDelete()}
       />
 
       {/* COPY */}
@@ -2064,9 +2402,9 @@ export default function BreakTimeList() {
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Copy Break Time</DialogTitle>
+            <DialogTitle>Copy Rest/Break Time</DialogTitle>
             <DialogDescription>
-              Create a new break time using the selected record's settings.
+              Create a new rest/break time using the selected record&apos;s settings.
             </DialogDescription>
           </DialogHeader>
 
@@ -2075,14 +2413,14 @@ export default function BreakTimeList() {
               htmlFor="copy-break-time-name"
               className="mb-2 block text-sm font-medium"
             >
-              New Break Time Name
+              New Rest/Break Time Name
             </label>
 
             <Input
               id="copy-break-time-name"
               value={copyBreakTimeName}
               onChange={(event) => setCopyBreakTimeName(event.target.value)}
-              placeholder="Enter break time name"
+              placeholder="Enter rest/break time name"
               maxLength={255}
             />
           </DialogBody>
@@ -2102,7 +2440,7 @@ export default function BreakTimeList() {
               disabled={copyLoading}
               onClick={handleConfirmCopyBreakTime}
             >
-              {copyLoading ? "Copying..." : "Copy Break Time"}
+              {copyLoading ? "Copying..." : "Copy Rest/Break Time"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2119,9 +2457,9 @@ export default function BreakTimeList() {
             }}
           >
             <DialogHeader className="px-6 pt-6 pb-4 shrink-0">
-              <DialogTitle>Email Break Times</DialogTitle>
+              <DialogTitle>Email Rest/Break Times</DialogTitle>
               <DialogDescription>
-                Select recipients and send the break times report.
+                Select recipients and send the rest/break times report.
               </DialogDescription>
             </DialogHeader>
             <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
@@ -2157,7 +2495,7 @@ export default function BreakTimeList() {
                     <div className="flex flex-wrap gap-2">
                       {selectedRecipientEmails.map((email) => {
                         const person = staffList.find(
-                          (staff) => staff.email === email
+                          (staff) => staff.email === email,
                         );
 
                         return (
@@ -2175,7 +2513,7 @@ export default function BreakTimeList() {
                               className="rounded-full text-muted-foreground hover:text-destructive"
                               onClick={() =>
                                 setSelectedRecipientEmails((previous) =>
-                                  previous.filter((item) => item !== email)
+                                  previous.filter((item) => item !== email),
                                 )
                               }
                             >
@@ -2196,7 +2534,7 @@ export default function BreakTimeList() {
                         checked={
                           staffList.length > 0 &&
                           staffList.every((person) =>
-                            selectedRecipientEmails.includes(person.email)
+                            selectedRecipientEmails.includes(person.email),
                           )
                         }
                         disabled={staffLoading || staffList.length === 0}
@@ -2204,17 +2542,17 @@ export default function BreakTimeList() {
                           setSelectedRecipientEmails((previous) =>
                             checked === true
                               ? [
-                                ...new Set([
-                                  ...previous,
-                                  ...staffList.map((person) => person.email),
-                                ]),
-                              ]
+                                  ...new Set([
+                                    ...previous,
+                                    ...staffList.map((person) => person.email),
+                                  ]),
+                                ]
                               : previous.filter(
-                                (email) =>
-                                  !staffList.some(
-                                    (person) => person.email === email
-                                  )
-                              )
+                                  (email) =>
+                                    !staffList.some(
+                                      (person) => person.email === email,
+                                    ),
+                                ),
                           );
                         }}
                       />
@@ -2252,15 +2590,14 @@ export default function BreakTimeList() {
                                     setSelectedRecipientEmails((previous) =>
                                       checked === true
                                         ? [
-                                          ...new Set([
-                                            ...previous,
-                                            person.email,
-                                          ]),
-                                        ]
+                                            ...new Set([
+                                              ...previous,
+                                              person.email,
+                                            ]),
+                                          ]
                                         : previous.filter(
-                                          (email) =>
-                                            email !== person.email
-                                        )
+                                            (email) => email !== person.email,
+                                          ),
                                     );
                                   }}
                                 />
@@ -2303,7 +2640,7 @@ export default function BreakTimeList() {
                     required
                     value={emailSubject}
                     onChange={(event) => setEmailSubject(event.target.value)}
-                    placeholder="Break Times Report"
+                    placeholder="Rest/Break Times Report"
                   />
                 </div>
                 {/* Excel Attachment */}
@@ -2322,7 +2659,7 @@ export default function BreakTimeList() {
                         Add Excel attachment
                       </span>
                       <span className="mt-1 block text-xs text-muted-foreground">
-                        Attach the break time report as an Excel file (.xlsx)
+                        Attach the rest/break time report as an Excel file (.xlsx)
                         to the email.
                       </span>
                     </span>
@@ -2330,7 +2667,6 @@ export default function BreakTimeList() {
                   </label>
                 </div>
                 {/* Email Message */}
-
                 <div className="space-y-2">
                   <label
                     htmlFor="breaktime-message"
@@ -2356,11 +2692,23 @@ export default function BreakTimeList() {
               </DialogBody>
               {/* Footer Actions */}
               <DialogFooter className="gap-2 px-6 pb-2">
-                <Button type="button" variant="outline" onClick={() => setEmailDialogOpen(false)} disabled={emailSending} >
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEmailDialogOpen(false)}
+                  disabled={emailSending}
+                >
                   Cancel
                 </Button>
 
-                <Button type="submit" disabled={emailSending || staffLoading || selectedRecipientEmails.length === 0} >
+                <Button
+                  type="submit"
+                  disabled={
+                    emailSending ||
+                    staffLoading ||
+                    selectedRecipientEmails.length === 0
+                  }
+                >
                   <Mail className="mr-2 size-4" />
                   {emailSending ? "Sending Email..." : "Send Email"}
                 </Button>
@@ -2368,7 +2716,7 @@ export default function BreakTimeList() {
             </ScrollArea>
           </form>
         </DialogContent>
-      </Dialog >
+      </Dialog>
     </>
   );
 }

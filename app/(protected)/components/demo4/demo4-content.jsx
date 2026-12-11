@@ -2,8 +2,13 @@ import { Fragment } from 'react';
 import { CreateTeam } from '@/partials/common/create-team';
 import { toAbsoluteUrl } from '@/lib/helpers';
 import { Highlights, Teams } from '../demo1';
+import { useSettings } from '@/providers/settings-provider';
 
 export function Demo4Content() {
+  const { getOption, settingsLoading } = useSettings();
+
+  const companyName = getOption('company.company_name') || 'Rangdhara Fabrics';
+
   return (
     <div className="grid gap-5 lg:gap-7.5">
       {/* Process Mill Overview */}
@@ -15,18 +20,22 @@ export function Demo4Content() {
                 <img
                   src={toAbsoluteUrl('/media/illustrations/32.svg')}
                   className="dark:hidden max-h-[180px]"
-                  alt="Rangdhara Fabrics process mill"
+                  alt={companyName}
                 />
 
                 <img
                   src={toAbsoluteUrl('/media/illustrations/32-dark.svg')}
                   className="light:hidden max-h-[180px]"
-                  alt="Rangdhara Fabrics process mill"
+                  alt={companyName}
                 />
               </Fragment>
             }
             className="h-full"
-            title="Welcome to Rangdhara Fabrics"
+            title={
+              settingsLoading
+                ? 'Welcome'
+                : `Welcome to ${companyName}`
+            }
             subTitle={
               <Fragment>
                 Manage fabric processing operations, raw material inventory,

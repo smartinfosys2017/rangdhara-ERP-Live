@@ -21,6 +21,7 @@ const MODULE_FIELD_MAP = {
   "break-time": "human_resource",
   holiday: "human_resource",
   position: "human_resource",
+  security: "human_resource",
 
   // PRODUCTION
   production: "production",

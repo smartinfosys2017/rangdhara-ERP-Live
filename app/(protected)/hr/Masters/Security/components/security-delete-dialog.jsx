@@ -42,11 +42,11 @@ export default function SecurityDeleteDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-destructive">
             <Trash2 className="h-5 w-5" />
-            Delete Security
+            Delete Employment Bond/Security Deposit
           </DialogTitle>
 
           <DialogDescription>
-            Are you sure you want to delete this security?
+            Are you sure you want to delete this employment bond/security deposit?
           </DialogDescription>
         </DialogHeader>
 

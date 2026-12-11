@@ -80,6 +80,9 @@ import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 import DepartmentEditDialog from "./department-edit-dialog";
 import DepartmentDeleteDialog from "./department-delete-dialog";
 import DepartmentViewDialog from "./department-view-dialog";
+import DepartmentsActiveDialog from "./departments-active-dialog";
+import DepartmentsInactiveDialog from "./departments-inactive-dialog";
+import DepartmentsDeleteDialog from "./departments-delete-dialog";
 import { StoreClientFiltersSheet } from "./sheet/filters-sheet";
 // =======================================================
 // HELPERS
@@ -193,7 +196,7 @@ const createDepartmentNotification = async ({
             : null,
         entityType: "department",
         entityName: departmentName || "Department",
-        url: "/hr/departments",
+        url: "/hr/department",
       }),
       cache: "no-store",
     });
@@ -262,6 +265,7 @@ const DepartmentList = () => {
   const [departmentWhatsappFilter, setDepartmentWhatsappFilter] = useState("");
   const [roleIdFilter, setRoleIdFilter] = useState("");
   const [staffIdFilter, setStaffIdFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [isDefaultFilter, setIsDefaultFilter] = useState("");
   const [enableNameInTicketSectionFilter, setEnableNameInTicketSectionFilter] =
     useState("");
@@ -297,6 +301,7 @@ const DepartmentList = () => {
   // =====================================================
 
   const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkLoading, setBulkLoading] = useState(false);
   const syncingRef = useRef(false);
   const [syncing, setSyncing] = useState(false);
   // =====================================================
@@ -366,6 +371,14 @@ const DepartmentList = () => {
 
   const [selectedDepartment, setSelectedDepartment] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
+
+  // =====================================================
+  // BULK DIALOGS
+  // =====================================================
+
+  const [activeDialogOpen, setActiveDialogOpen] = useState(false);
+  const [inactiveDialogOpen, setInactiveDialogOpen] = useState(false);
+  const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
 
   // =====================================================
   // REFRESH
@@ -448,6 +461,7 @@ const DepartmentList = () => {
       departmentWhatsapp: departmentWhatsappFilter || "",
       roleId: roleIdFilter || "",
       staffId: staffIdFilter || "",
+      status: statusFilter || "all",
       isDefault: isDefaultFilter || "",
       enableNameInTicketSection: enableNameInTicketSectionFilter || "",
       createdFrom: createdFrom || "",
@@ -482,6 +496,7 @@ const DepartmentList = () => {
     departmentWhatsappFilter,
     roleIdFilter,
     staffIdFilter,
+    statusFilter,
     isDefaultFilter,
     enableNameInTicketSectionFilter,
     createdFrom,
@@ -510,6 +525,7 @@ const DepartmentList = () => {
       departmentWhatsappFilter,
       roleIdFilter,
       staffIdFilter,
+      statusFilter,
       isDefaultFilter,
       enableNameInTicketSectionFilter,
       createdFrom,
@@ -592,6 +608,7 @@ const DepartmentList = () => {
     departmentWhatsappFilter,
     roleIdFilter,
     staffIdFilter,
+    statusFilter,
     isDefaultFilter,
     enableNameInTicketSectionFilter,
     createdFrom,
@@ -630,6 +647,7 @@ const DepartmentList = () => {
         departmentWhatsapp: departmentWhatsappFilter || "",
         roleId: roleIdFilter || "",
         staffId: staffIdFilter || "",
+        status: statusFilter || "all",
         isDefault: isDefaultFilter || "",
         enableNameInTicketSection: enableNameInTicketSectionFilter || "",
         createdFrom: createdFrom || "",
@@ -686,6 +704,7 @@ const DepartmentList = () => {
     departmentWhatsappFilter,
     roleIdFilter,
     staffIdFilter,
+    statusFilter,
     isDefaultFilter,
     enableNameInTicketSectionFilter,
     createdFrom,
@@ -723,6 +742,7 @@ const DepartmentList = () => {
         "Department WhatsApp": department.departmentWhatsapp || "",
         Role: formatDepartmentRoles(department),
         Staff: formatDepartmentStaff(department),
+        Status: department.status !== false ? "Active" : "Inactive",
         Default: department.isDefault ? "Yes" : "No",
         "Show in Ticket Section": department.enableNameInTicketSection
           ? "Yes"
@@ -823,6 +843,7 @@ const DepartmentList = () => {
         "Department WhatsApp",
         "Role",
         "Staff",
+        "Status",
         "Default",
         "Show in Ticket Section",
         ...customFieldColumns.map(formatCustomFieldLabel),
@@ -844,6 +865,7 @@ const DepartmentList = () => {
           department.departmentWhatsapp || "-",
           formatDepartmentRoles(department),
           formatDepartmentStaff(department),
+          department.status !== false ? "Active" : "Inactive",
           department.isDefault ? "Yes" : "No",
           department.enableNameInTicketSection ? "Yes" : "No",
           ...customFieldColumns.map((key) =>
@@ -1057,6 +1079,7 @@ const DepartmentList = () => {
             departmentWhatsapp: departmentWhatsappFilter,
             roleId: roleIdFilter,
             staffId: staffIdFilter,
+            status: statusFilter,
             isDefault: isDefaultFilter,
             enableNameInTicketSection: enableNameInTicketSectionFilter,
             createdFrom,
@@ -1126,6 +1149,7 @@ const DepartmentList = () => {
     departmentWhatsappFilter,
     roleIdFilter,
     staffIdFilter,
+    statusFilter,
     isDefaultFilter,
     enableNameInTicketSectionFilter,
     createdFrom,
@@ -1284,6 +1308,244 @@ const DepartmentList = () => {
   }, [selectedDepartment, refreshDepartments, synchrDepartment]);
 
   // =====================================================
+  // SINGLE DEPARTMENT STATUS
+  // =====================================================
+
+  const handleToggleDepartmentStatus = useCallback(
+    async (department) => {
+      if (!(canManage || canEdit)) {
+        toast.error("You do not have permission to change department status");
+        return;
+      }
+
+      const nextStatus = !(department.status !== false);
+
+      try {
+        const response = await apiFetch("/api/hr/departments", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            id: department.id,
+            status: nextStatus,
+          }),
+        });
+
+        const result = await response.json().catch(() => ({}));
+
+        if (!response.ok || result.success === false) {
+          throw new Error(result.message || "Status update failed.");
+        }
+
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="success" close={false}>
+              <AlertIcon>
+                <RiCheckboxCircleFill />
+              </AlertIcon>
+              <AlertTitle>
+                {`${department.name} marked ${nextStatus ? "active" : "inactive"}`}
+              </AlertTitle>
+            </Alert>
+          ),
+          {
+            id: "department-status",
+            position: "top-center",
+          },
+        );
+
+        await refreshDepartments();
+        await synchrDepartment();
+      } catch (error) {
+        console.error("DEPARTMENT STATUS ERROR:", error);
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="destructive" close={false}>
+              <AlertIcon>
+                <RiErrorWarningFill />
+              </AlertIcon>
+              <AlertTitle>{error.message}</AlertTitle>
+            </Alert>
+          ),
+          { position: "top-center" },
+        );
+      }
+    },
+    [canManage, canEdit, refreshDepartments, synchrDepartment],
+  );
+
+  // =====================================================
+  // BULK STATUS
+  // =====================================================
+
+  const handleBulkStatus = useCallback(
+    async (status) => {
+      if (!selectedIds.length) {
+        toast.error("Select at least one department");
+        return;
+      }
+
+      if (!(canManage || canEdit)) {
+        toast.error("You do not have permission to change department status");
+        return;
+      }
+
+      const idsToUpdate = selectedIds.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+
+      try {
+        setBulkLoading(true);
+
+        const response = await apiFetch("/api/hr/departments", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            ids: idsToUpdate,
+            status,
+          }),
+        });
+
+        const result = await response.json().catch(() => ({}));
+
+        if (!response.ok || result.success === false) {
+          throw new Error(result.message || "Bulk status update failed.");
+        }
+
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="success" close={false}>
+              <AlertIcon>
+                <RiCheckboxCircleFill />
+              </AlertIcon>
+              <AlertTitle>
+                {`${result.count ?? idsToUpdate.length} department(s) marked ${status ? "active" : "inactive"}`}
+              </AlertTitle>
+            </Alert>
+          ),
+          {
+            id: "department-status-update",
+            position: "top-center",
+          },
+        );
+
+        setActiveDialogOpen(false);
+        setInactiveDialogOpen(false);
+        setSelectedIds([]);
+
+        await refreshDepartments();
+        await synchrDepartment();
+      } catch (error) {
+        console.error("BULK DEPARTMENT STATUS ERROR:", error);
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="destructive" close={false}>
+              <AlertIcon>
+                <RiErrorWarningFill />
+              </AlertIcon>
+              <AlertTitle>{error.message}</AlertTitle>
+            </Alert>
+          ),
+          { position: "top-center" },
+        );
+      } finally {
+        setBulkLoading(false);
+      }
+    },
+    [selectedIds, canManage, canEdit, refreshDepartments, synchrDepartment],
+  );
+
+  // =====================================================
+  // BULK DELETE
+  // =====================================================
+
+  const handleBulkDelete = useCallback(() => {
+    if (!selectedIds.length) {
+      toast.error("Select at least one department");
+      return;
+    }
+
+    if (!canDelete) {
+      toast.error("You do not have permission to delete departments");
+      return;
+    }
+
+    setBulkDeleteDialogOpen(true);
+  }, [selectedIds, canDelete]);
+
+  const handleConfirmBulkDelete = useCallback(async () => {
+    if (!selectedIds.length || bulkLoading) return;
+
+    const idsToDelete = selectedIds.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+
+    try {
+      setBulkLoading(true);
+
+      const response = await apiFetch("/api/hr/departments", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ids: idsToDelete,
+        }),
+      });
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.success === false) {
+        throw new Error(result.message || "Bulk delete failed.");
+      }
+
+      toast.custom(
+        () => (
+          <Alert variant="mono" icon="success" close={false}>
+            <AlertIcon>
+              <RiCheckboxCircleFill />
+            </AlertIcon>
+            <AlertTitle>
+              {`${result.count ?? idsToDelete.length} department(s) deleted`}
+            </AlertTitle>
+          </Alert>
+        ),
+        {
+          id: "department-delete",
+          position: "top-center",
+        },
+      );
+
+      setBulkDeleteDialogOpen(false);
+      setSelectedIds([]);
+
+      if (departments.length === idsToDelete.length && pagination.pageIndex > 0) {
+        setPagination((previous) => ({
+          ...previous,
+          pageIndex: previous.pageIndex - 1,
+        }));
+      }
+
+      await refreshDepartments();
+      await synchrDepartment();
+    } catch (error) {
+      console.error("BULK DEPARTMENT DELETE ERROR:", error);
+      toast.custom(
+        () => (
+          <Alert variant="mono" icon="destructive" close={false}>
+            <AlertIcon>
+              <RiErrorWarningFill />
+            </AlertIcon>
+            <AlertTitle>{error.message}</AlertTitle>
+          </Alert>
+        ),
+        { position: "top-center" },
+      );
+    } finally {
+      setBulkLoading(false);
+    }
+  }, [selectedIds, bulkLoading, departments.length, pagination.pageIndex, refreshDepartments, synchrDepartment]);
+
+  // =====================================================
   // ONLINE / OFFLINE EVENTS
   // =====================================================
 
@@ -1363,7 +1625,7 @@ const DepartmentList = () => {
             checked={allCurrentPageSelected}
             onClick={(event) => event.stopPropagation()}
             onCheckedChange={() => toggleCurrentPageSelection()}
-            disabled={!departments.length}
+            disabled={!departments.length || bulkLoading}
           />
         ),
 
@@ -1377,6 +1639,7 @@ const DepartmentList = () => {
               checked={selectedIds.includes(id)}
               onClick={(event) => event.stopPropagation()}
               onCheckedChange={() => toggleRowSelection(id)}
+              disabled={bulkLoading}
             />
           );
         },
@@ -1629,6 +1892,40 @@ const DepartmentList = () => {
         meta: {
           headerTitle: "Staff",
           skeleton: <Skeleton className="h-7 w-36" />,
+        },
+      },
+
+      // STATUS
+      {
+        accessorKey: "status",
+        id: "status",
+
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Status"
+            column={column}
+            visibility
+          />
+        ),
+
+        cell: ({ row }) => (
+          <span
+            className={
+              row.original.status !== false
+                ? "font-medium text-green-600"
+                : "font-medium text-red-600"
+            }
+          >
+            {row.original.status !== false ? "Active" : "Inactive"}
+          </span>
+        ),
+
+        size: 110,
+        enableSorting: true,
+
+        meta: {
+          headerTitle: "Status",
+          skeleton: <Skeleton className="h-7 w-16" />,
         },
       },
 
@@ -1888,6 +2185,19 @@ const DepartmentList = () => {
                   </DropdownMenuItem>
                 )}
 
+                {(canManage || canEdit) && (
+                  <DropdownMenuItem
+                    onClick={() => void handleToggleDepartmentStatus(department)}
+                  >
+                    {department.status !== false ? (
+                      <XCircle className="mr-2 size-4" />
+                    ) : (
+                      <CheckCircle className="mr-2 size-4" />
+                    )}
+                    Mark {department.status !== false ? "Inactive" : "Active"}
+                  </DropdownMenuItem>
+                )}
+
                 {canDelete && (
                   <>
                     <DropdownMenuSeparator />
@@ -1919,12 +2229,15 @@ const DepartmentList = () => {
       allCurrentPageSelected,
       departments,
       selectedIds,
+      bulkLoading,
       customFieldKeys,
       toggleCurrentPageSelection,
       toggleRowSelection,
       canView,
       canEdit,
+      canManage,
       canDelete,
+      handleToggleDepartmentStatus,
       handleDelete,
     ],
   );
@@ -2011,13 +2324,6 @@ const DepartmentList = () => {
 
         {/* ACTIONS */}
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {/* SELECTED COUNT */}
-          {selectedIds.length > 0 && (
-            <div className="rounded-md border bg-muted/30 px-3 py-2 text-sm">
-              {selectedIds.length} selected
-            </div>
-          )}
-
           {/* DATABASE STATUS */}
           <div
             className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
@@ -2103,6 +2409,8 @@ const DepartmentList = () => {
             setRoleIdFilter={setRoleIdFilter}
             staffIdFilter={staffIdFilter}
             setStaffIdFilter={setStaffIdFilter}
+            statusFilter={statusFilter}
+            setStatusFilter={setStatusFilter}
             isDefaultFilter={isDefaultFilter}
             setIsDefaultFilter={setIsDefaultFilter}
             enableNameInTicketSectionFilter={enableNameInTicketSectionFilter}
@@ -2129,6 +2437,49 @@ const DepartmentList = () => {
             }
           />
           
+        </div>
+
+        {/* BULK ACTIONS */}
+        <div className="w-full">
+          {selectedIds.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {(canManage || canEdit) && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={bulkLoading}
+                    onClick={() => setActiveDialogOpen(true)}
+                  >
+                    <CheckCircle className="mr-2 size-4" />
+                    {selectedIds.length} Mark Active
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={bulkLoading}
+                    onClick={() => setInactiveDialogOpen(true)}
+                  >
+                    <XCircle className="mr-2 size-4" />
+                    {selectedIds.length} Mark Inactive
+                  </Button>
+                </>
+              )}
+
+              {canDelete && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={bulkLoading}
+                  onClick={handleBulkDelete}
+                >
+                  <Trash2 className="mr-2 size-4" />
+                  {selectedIds.length} Delete Selected
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       </CardHeader>
     );
@@ -2288,6 +2639,34 @@ const DepartmentList = () => {
           }}
         />
       )}
+
+      {/* =================================================
+          BULK ACTIVE / INACTIVE / DELETE
+      ================================================= */}
+
+      <DepartmentsActiveDialog
+        open={activeDialogOpen}
+        onOpenChange={setActiveDialogOpen}
+        selectedCount={selectedIds.length}
+        loading={bulkLoading}
+        onConfirm={() => void handleBulkStatus(true)}
+      />
+
+      <DepartmentsInactiveDialog
+        open={inactiveDialogOpen}
+        onOpenChange={setInactiveDialogOpen}
+        selectedCount={selectedIds.length}
+        loading={bulkLoading}
+        onConfirm={() => void handleBulkStatus(false)}
+      />
+
+      <DepartmentsDeleteDialog
+        open={bulkDeleteDialogOpen}
+        onOpenChange={setBulkDeleteDialogOpen}
+        selectedCount={selectedIds.length}
+        loading={bulkLoading}
+        onConfirm={() => void handleConfirmBulkDelete()}
+      />
 
       {/* Email report dialog */}
       <Dialog open={emailDialogOpen} onOpenChange={setEmailDialogOpen}>

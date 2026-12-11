@@ -356,14 +356,16 @@ model Department {
   departmentMobile   String?
   departmentWhatsapp String?
 
-  roles    UserRole[]
-  staffIds String[]    @default([])
-  staff    StaffUser[]
+  roles     UserRole[]
+  staffIds  String[]    @default([])
+  staff     StaffUser[]
+  positions Position[]
 
   enableNameInTicketSection Boolean  @default(false)
   ticketManagementManagers  String[] @default([])
   mapTicketType             String[] @default([])
 
+  status       Boolean   @default(true)
   isDefault    Boolean   @default(false)
   createby     String?
   updateby     String?
@@ -675,6 +677,7 @@ model ItemGroup {
   groupName    String    @db.VarChar(255)
   description  String?
   isProduction Boolean   @default(false)
+  isDocument   Boolean   @default(false)
   status       Boolean   @default(true)
   isDefault    Boolean   @default(false)
   parentId     String?
@@ -1060,6 +1063,7 @@ model BreakTime {
   updatedAt       DateTime  @updatedAt
   deletedAt       DateTime?
   lastSyncAt      DateTime?
+  customFields    Json?     @default("{}")
 
   @@index([name])
   @@index([status])
@@ -1081,6 +1085,7 @@ model Shift {
   halfDayMinutes  Int          @default(240)
   fullDayMinutes  Int          @default(480)
   status          Boolean      @default(true)
+  isDefault       Boolean      @default(false)
   createby        String?
   updateby        String?
   createdAt       DateTime     @default(now())
@@ -1102,6 +1107,7 @@ model Security {
   description  String?
   status       Boolean   @default(true)
   isDefault    Boolean   @default(false)
+  customFields Json?     @default("{}")
   createby     String?
   updateby     String?
   createdAt    DateTime  @default(now())
@@ -1113,17 +1119,22 @@ model Security {
 }
 
 model Position {
-  id           String    @id @default(uuid())
-  positionName String    @db.VarChar(255)
+  id           String      @id @default(uuid())
+  positionName String      @db.VarChar(255)
+  departmentId Int?
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   description  String?
-  status       Boolean   @default(true)
+  status       Boolean     @default(true)
+  isDefault    Boolean     @default(false)
+  customFields Json?       @default("{}")
   createby     String?
   updateby     String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
   deletedAt    DateTime?
   lastSyncAt   DateTime?
 
+  @@index([departmentId])
   @@map("position")
 }
 
@@ -1791,7 +1802,7 @@ model Production {
   createby           String?
   updateby           String?
   createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  updatedAt          DateTime?
   deletedAt          DateTime?
   lastSyncAt         DateTime?
 
@@ -1830,33 +1841,91 @@ model CustomFieldModuleSelection {
 }
 
 model Document {
-  id                  String    @id @default(uuid())
-  isCategory          Boolean   @default(false)
-  parentId            String?
-  categoryId          String?
-  documentTitle       String    @db.VarChar(255)
-  documentNumber      String?   @db.VarChar(100)
-  documentDescription String?   @db.Text
-  issueDate           DateTime?
-  validUntil          DateTime?
-  attachments         Json?     @default("[]")
-  customFields        Json?     @default("{}")
-  tags                String[]  @default([])
-  status              Boolean   @default(true)
-  isDefault           Boolean   @default(false)
-  createby            String?
-  updateby            String?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
-  deletedAt           DateTime?
-  lastSyncAt          DateTime?
+  id         String  @id @default(uuid())
+  isCategory Boolean @default(false)
+  parentId   String?
+  categoryId String?
+
+  documentTitle       String  @db.VarChar(255)
+  documentUrl         String? @db.Text
+  documentDescription String? @db.Text
+
+  customFields Json?    @default("{}")
+  tags         String[] @default([])
+  status       Boolean  @default(true)
+
+  versions DocumentVersion[]
+
+  isDefault  Boolean   @default(false)
+  createby   String?
+  updateby   String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime?
+  deletedAt  DateTime?
+  lastSyncAt DateTime?
 
   @@index([parentId])
   @@index([categoryId])
   @@index([documentTitle])
-  @@index([documentNumber])
   @@index([isCategory])
   @@index([status])
   @@index([deletedAt])
   @@map("documents")
+}
+
+model DocumentVersion {
+  id String @id @default(uuid())
+
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  versionNumber Int
+
+  documentNumber      String  @db.VarChar(100)
+  documentUrl         String? @db.Text
+  documentDescription String? @db.Text
+
+  issueDate  DateTime?
+  validUntil DateTime?
+  isLifetime Boolean   @default(false)
+
+  attachments Json    @default("[]")
+  isCurrent   Boolean @default(false)
+
+  createby   String?
+  updateby   String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime?
+  deletedAt  DateTime?
+  lastSyncAt DateTime?
+
+  @@unique([documentId, versionNumber])
+  @@index([documentId])
+  @@index([documentNumber])
+  @@index([isCurrent])
+  @@index([deletedAt])
+  @@map("document_versions")
+}
+
+model Report {
+  id            String    @id @default(uuid())
+  name          String    @db.VarChar(255)
+  description   String?   @db.Text
+  moduleName    String    @db.VarChar(255) // e.g., "Unit", "Production", "Inventory"
+  filterOptions Json      @default("{}") // Stores { dateFrom, dateTo, status, createby, etc. }
+  columns       Json?     @default("[]") // Optional: stores visible columns & order ["unitName", "status"]
+  sortBy        Json?     @default("{}") // Optional: stores default sorting { "field": "createdAt", "order": "desc" }
+  isPublic      Boolean   @default(false) // True = shared with all ERP users; False = personal template
+  isDefault     Boolean   @default(false) // Auto-load this template when opening the module report
+  status        Boolean   @default(true) // Matches your Unit model (active/archived template)
+  createby      String?
+  updateby      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+  lastSyncAt    DateTime?
+
+  @@index([moduleName, createby])
+  @@index([deletedAt])
+  @@map("Report")
 }

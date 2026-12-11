@@ -61,6 +61,7 @@ export async function PATCH(request, { params }) {
       where: { id },
       data: {
         status: body.status,
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       },
     });
@@ -136,6 +137,9 @@ export async function DELETE(request, { params }) {
       where: { id },
       data: {
         deletedAt: new Date(),
+        status: false,
+        isDefault: false,
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       },
     });

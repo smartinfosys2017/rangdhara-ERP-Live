@@ -121,6 +121,14 @@ export function StoreClientFiltersSheet({
   trigger,
   statusFilter,
   setStatusFilter,
+  fromDateFrom,
+  setFromDateFrom,
+  fromDateTo,
+  setFromDateTo,
+  toDateFrom,
+  setToDateFrom,
+  toDateTo,
+  setToDateTo,
   createdFrom,
   setCreatedFrom,
   createdTo,
@@ -136,11 +144,20 @@ export function StoreClientFiltersSheet({
   searchInput,
   setSearchInput,
   handleSearch,
+  onFiltersChange,
 }) {
   const [open, setOpen] = useState(false);
   const [users, setUsers] = useState([]);
 
   const [draftStatus, setDraftStatus] = useState(statusFilter || 'all');
+
+  const [fromDateRange, setFromDateRange] = useState(
+    () => toDateRange(fromDateFrom, fromDateTo),
+  );
+
+  const [toDateRangeState, setToDateRangeState] = useState(
+    () => toDateRange(toDateFrom, toDateTo),
+  );
 
   const [createdDate, setCreatedDate] = useState(
     () => toDateRange(createdFrom, createdTo),
@@ -194,6 +211,8 @@ export function StoreClientFiltersSheet({
     if (!open) return;
 
     setDraftStatus(statusFilter || 'all');
+    setFromDateRange(toDateRange(fromDateFrom, fromDateTo));
+    setToDateRangeState(toDateRange(toDateFrom, toDateTo));
     setCreatedDate(toDateRange(createdFrom, createdTo));
     setUpdatedDate(toDateRange(updatedFrom, updatedTo));
     setDraftCreatedBy(createdByFilter || 'all');
@@ -201,6 +220,10 @@ export function StoreClientFiltersSheet({
   }, [
     open,
     statusFilter,
+    fromDateFrom,
+    fromDateTo,
+    toDateFrom,
+    toDateTo,
     createdFrom,
     createdTo,
     updatedFrom,
@@ -211,12 +234,18 @@ export function StoreClientFiltersSheet({
 
   const handleReset = () => {
     setDraftStatus('all');
+    setFromDateRange({ from: undefined, to: undefined });
+    setToDateRangeState({ from: undefined, to: undefined });
     setCreatedDate({ from: undefined, to: undefined });
     setUpdatedDate({ from: undefined, to: undefined });
     setDraftCreatedBy('all');
     setDraftUpdatedBy('all');
 
     setStatusFilter('all');
+    setFromDateFrom?.('');
+    setFromDateTo?.('');
+    setToDateFrom?.('');
+    setToDateTo?.('');
     setCreatedFrom('');
     setCreatedTo('');
     setUpdatedFrom('');
@@ -224,12 +253,23 @@ export function StoreClientFiltersSheet({
     setCreatedByFilter('');
     setUpdatedByFilter('');
 
-    handleSearch?.('');
+    if (handleSearch) {
+      handleSearch('');
+    } else {
+      setSearchInput?.('');
+    }
+    onFiltersChange?.();
     setOpen(false);
   };
 
   const handleApply = () => {
     setStatusFilter(draftStatus || 'all');
+
+    setFromDateFrom?.(toDateString(fromDateRange?.from));
+    setFromDateTo?.(toDateString(fromDateRange?.to));
+
+    setToDateFrom?.(toDateString(toDateRangeState?.from));
+    setToDateTo?.(toDateString(toDateRangeState?.to));
 
     setCreatedFrom(toDateString(createdDate?.from));
     setCreatedTo(toDateString(createdDate?.to));
@@ -245,7 +285,22 @@ export function StoreClientFiltersSheet({
       draftUpdatedBy === 'all' ? '' : draftUpdatedBy,
     );
 
+    handleSearch?.(searchInput || '');
+    onFiltersChange?.();
     setOpen(false);
+  };
+
+  const handleSearchSubmit = () => {
+    handleSearch?.(searchInput || '');
+    setOpen(false);
+  };
+
+  const handleClearSearch = () => {
+    if (handleSearch) {
+      handleSearch('');
+    } else {
+      setSearchInput?.('');
+    }
   };
 
   return (
@@ -261,40 +316,67 @@ export function StoreClientFiltersSheet({
           <ScrollArea className="h-[calc(100dvh-11.5rem)]">
             {/* SEARCH */}
             <div className="px-5 pt-5">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <label className="mb-2 block text-sm font-medium">
+                Search Holiday
+              </label>
 
-                <input
-                  type="text"
-                  value={searchInput}
-                  onChange={(event) =>
-                    setSearchInput?.(event.target.value)
-                  }
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      handleSearch?.(event.currentTarget.value);
-                      setOpen(false);
-                    }
-                  }}
-                  placeholder="Search holiday"
-                  className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-9 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  autoComplete="off"
-                />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
 
-                {searchInput.length > 0 && (
-                  <button
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => {
-                      handleSearch?.('');
-                      setOpen(false);
+                  <input
+                    type="text"
+                    value={searchInput || ''}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (handleSearch) {
+                        handleSearch(value);
+                      } else {
+                        setSearchInput?.(value);
+                      }
                     }}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="size-4" />
-                  </button>
-                )}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        handleSearchSubmit();
+                      }
+                    }}
+                    placeholder="Search holiday"
+                    className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-9 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    autoComplete="off"
+                  />
+
+                  {(searchInput || '').length > 0 && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={handleClearSearch}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </div>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-8 shrink-0"
+                      aria-label="Search holiday info"
+                    >
+                      <Info className="size-4" />
+                    </Button>
+                  </TooltipTrigger>
+
+                  <TooltipContent>
+                    <p>
+                      Search by holiday name, from date, to date, description, or custom fields.
+                    </p>
+                  </TooltipContent>
+                </Tooltip>
               </div>
             </div>
 
@@ -302,16 +384,6 @@ export function StoreClientFiltersSheet({
             <div className="space-y-4 px-5 pt-5">
               <div className="flex items-center gap-1">
                 <span className="text-sm font-medium">Status</span>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Info className="size-4 text-muted-foreground" />
-                  </TooltipTrigger>
-
-                  <TooltipContent>
-                    <p>Filter holiday by status.</p>
-                  </TooltipContent>
-                </Tooltip>
               </div>
 
               <ToggleGroup
@@ -327,6 +399,23 @@ export function StoreClientFiltersSheet({
                 <ToggleGroupItem value="active">Active</ToggleGroupItem>
                 <ToggleGroupItem value="inactive">Inactive</ToggleGroupItem>
               </ToggleGroup>
+            </div>
+
+            <div className="my-5 border-b border-border" />
+
+            {/* HOLIDAY DATE FILTERS */}
+            <div className="space-y-5 pb-5">
+              <DateRangeFilter
+                label="From Date"
+                date={fromDateRange}
+                setDate={setFromDateRange}
+              />
+
+              <DateRangeFilter
+                label="To Date"
+                date={toDateRangeState}
+                setDate={setToDateRangeState}
+              />
             </div>
 
             <div className="my-5 border-b border-border" />

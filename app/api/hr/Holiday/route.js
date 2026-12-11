@@ -95,12 +95,22 @@ const getDateRange = (from, to) => {
   };
 };
 
-const getHolidayWhere = (searchParams) => {
+const getHolidayWhere = async (searchParams) => {
   const query = searchParams.get("query")?.trim() || "";
   const status = searchParams.get("status") || "all";
 
   const createdBy = searchParams.get("createdBy")?.trim() || "";
   const updatedBy = searchParams.get("updatedBy")?.trim() || "";
+
+  const fromDateRange = getDateRange(
+    searchParams.get("fromDateFrom"),
+    searchParams.get("fromDateTo")
+  );
+
+  const toDateRange = getDateRange(
+    searchParams.get("toDateFrom"),
+    searchParams.get("toDateTo")
+  );
 
   const createdRange = getDateRange(
     searchParams.get("createdFrom"),
@@ -112,10 +122,57 @@ const getHolidayWhere = (searchParams) => {
     searchParams.get("updatedTo")
   );
 
-  if (createdRange.error || updatedRange.error) {
+  if (
+    fromDateRange.error ||
+    toDateRange.error ||
+    createdRange.error ||
+    updatedRange.error
+  ) {
     return {
-      error: createdRange.error || updatedRange.error,
+      error:
+        fromDateRange.error ||
+        toDateRange.error ||
+        createdRange.error ||
+        updatedRange.error,
     };
+  }
+
+  let matchingQueryIds = [];
+
+  if (query) {
+    const pattern = `%${query}%`;
+
+    const matchingRows = await prisma.$queryRaw`
+      SELECT h."id"
+      FROM "Holiday" AS h
+      WHERE h."deletedAt" IS NULL
+        AND (
+          TO_CHAR(h."fromDate", 'YYYY-MM-DD') ILIKE ${pattern}
+          OR TO_CHAR(h."fromDate", 'DD/MM/YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."fromDate", 'FMDD/FMMM/YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."fromDate", 'MM/DD/YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."fromDate", 'FMMM/FMDD/YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."fromDate", 'DD-MM-YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."fromDate", 'MM-DD-YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."fromDate", 'DD Mon YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."fromDate", 'Mon DD, YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."toDate", 'YYYY-MM-DD') ILIKE ${pattern}
+          OR TO_CHAR(h."toDate", 'DD/MM/YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."toDate", 'FMDD/FMMM/YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."toDate", 'MM/DD/YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."toDate", 'FMMM/FMDD/YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."toDate", 'DD-MM-YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."toDate", 'MM-DD-YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."toDate", 'DD Mon YYYY') ILIKE ${pattern}
+          OR TO_CHAR(h."toDate", 'Mon DD, YYYY') ILIKE ${pattern}
+          OR (
+            h."customFields" IS NOT NULL
+            AND CAST(h."customFields" AS TEXT) ILIKE ${pattern}
+          )
+        )
+    `;
+
+    matchingQueryIds = matchingRows.map((row) => row.id);
   }
 
   return {
@@ -137,11 +194,15 @@ const getHolidayWhere = (searchParams) => {
                 mode: "insensitive",
               },
             },
-            {
-              customFields: {
-                string_contains: query,
-              },
-            },
+            ...(matchingQueryIds.length > 0
+              ? [
+                {
+                  id: {
+                    in: matchingQueryIds,
+                  },
+                },
+              ]
+              : []),
           ],
         }
         : {}),
@@ -151,6 +212,14 @@ const getHolidayWhere = (searchParams) => {
         : status === "inactive" || status === "false"
           ? { status: false }
           : {}),
+
+      ...(fromDateRange.range
+        ? { fromDate: fromDateRange.range }
+        : {}),
+
+      ...(toDateRange.range
+        ? { toDate: toDateRange.range }
+        : {}),
 
       ...(createdRange.range
         ? { createdAt: createdRange.range }
@@ -314,7 +383,7 @@ export async function GET(request) {
       ? sort
       : "createdAt";
 
-    const filterResult = getHolidayWhere(searchParams);
+    const filterResult = await getHolidayWhere(searchParams);
 
     if (filterResult.error) {
       return NextResponse.json(

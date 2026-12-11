@@ -1377,7 +1377,7 @@ export default function MachineMasterEditDialog({
                   Machine Information
                 </h3>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>
                       Machine Code <span className="text-red-500">*</span>
@@ -1618,7 +1618,7 @@ export default function MachineMasterEditDialog({
 
                 {/* TWO COLUMN ITEM SELECTION */}
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
                   {/* AVAILABLE ITEMS */}
 
                   <div className="border rounded-lg p-2 space-y-3 min-w-0">

@@ -31,7 +31,6 @@ async function syncCustomers({ sourceDb, targetDb, sourceName, targetName }) {
     },
   });
 
-  console.log(`[CUSTOMER SYNC] ${sourceName} records:`, customers.length);
 
   let created = 0;
   let updated = 0;
@@ -43,10 +42,7 @@ async function syncCustomers({ sourceDb, targetDb, sourceName, targetName }) {
 
   for (const customer of customers) {
     try {
-      console.log(
-        `[CUSTOMER SYNC] ${sourceName} → ${targetName}:`,
-        customer.email,
-      );
+     
 
       // =================================================
       // VALIDATION
@@ -210,7 +206,7 @@ async function syncCustomers({ sourceDb, targetDb, sourceName, targetName }) {
       failed++;
 
       console.error(
-        `[CUSTOMER SYNC] Failed ${sourceName} → ${targetName}:`,
+        `[CUSTOMER SYNC] Failed ${sourceName} - ${targetName}:`,
         customer.email,
         customerError,
       );
@@ -312,7 +308,7 @@ async function syncCustomFields({
       }
 
       console.log(
-        `[CUSTOM FIELD SYNC] ${sourceName} → ${targetName}:`,
+        `[CUSTOM FIELD SYNC] ${sourceName} - ${targetName}:`,
         field.name,
         fieldId,
       );
@@ -455,7 +451,7 @@ async function syncCustomFields({
       failed++;
 
       console.error(
-        `[CUSTOM FIELD SYNC] Failed ${sourceName} → ${targetName}:`,
+        `[CUSTOM FIELD SYNC] Failed ${sourceName} - ${targetName}:`,
         field?.name,
         fieldError,
       );
@@ -593,7 +589,7 @@ async function syncCountries({ sourceDb, targetDb, sourceName, targetName }) {
   for (const country of countries) {
     try {
       console.log(
-        `[COUNTRY SYNC] ${sourceName} → ${targetName}:`,
+        `[COUNTRY SYNC] ${sourceName} - ${targetName}:`,
         country.name,
         country.id,
       );
@@ -843,7 +839,7 @@ async function syncCountries({ sourceDb, targetDb, sourceName, targetName }) {
       failed++;
 
       console.error(
-        `[COUNTRY SYNC] Failed ${sourceName} → ${targetName}:`,
+        `[COUNTRY SYNC] Failed ${sourceName} - ${targetName}:`,
         country?.name,
         countryError,
       );
@@ -883,11 +879,11 @@ async function syncCountries({ sourceDb, targetDb, sourceName, targetName }) {
 // POST - TWO WAY SYNC
 // =====================================================
 //
-// LOCAL → LIVE
+// LOCAL - LIVE
 //   CustomerSync
 //   CustomField
 //
-// LIVE → LOCAL
+// LIVE - LOCAL
 //   CustomerSync
 //   CustomField
 //
@@ -895,10 +891,6 @@ async function syncCountries({ sourceDb, targetDb, sourceName, targetName }) {
 
 export async function POST() {
   try {
-    console.log("");
-    console.log("======================================");
-    console.log("[SYNC] TWO-WAY SYNC STARTED");
-    console.log("======================================");
 
     // =====================================================
     // CHECK DATABASE CONNECTIONS
@@ -906,11 +898,7 @@ export async function POST() {
 
     await localDb.$queryRaw`SELECT 1`;
 
-    console.log("[SYNC] Local DB connected");
-
     await liveDb.$queryRaw`SELECT 1`;
-
-    console.log("[SYNC] Live DB connected");
 
     // =====================================================
     // INITIAL COUNTS
@@ -927,26 +915,6 @@ export async function POST() {
     const localCountryBefore = await localDb.country.count();
 
     const liveCountryBefore = await liveDb.country.count();
-
-    console.log("[SYNC] Local customers before:", localCustomerBefore);
-
-    console.log("[SYNC] Live customers before:", liveCustomerBefore);
-
-    console.log("[SYNC] Local custom fields before:", localCustomFieldBefore);
-
-    console.log("[SYNC] Live custom fields before:", liveCustomFieldBefore);
-
-    console.log("[SYNC] Local countries before:", localCountryBefore);
-
-    console.log("[SYNC] Live countries before:", liveCountryBefore);
-
-    // =====================================================
-    // STEP 1
-    // LOCAL → LIVE
-    // =====================================================
-
-    console.log("");
-    console.log("========== LOCAL → LIVE ==========");
 
     // -----------------------------------------------------
     // CUSTOMERS
@@ -980,14 +948,6 @@ export async function POST() {
       sourceName: "LOCAL",
       targetName: "LIVE",
     });
-
-    // =====================================================
-    // STEP 2
-    // LIVE → LOCAL
-    // =====================================================
-
-    console.log("");
-    console.log("========== LIVE → LOCAL ==========");
 
     // -----------------------------------------------------
     // CUSTOMERS
@@ -1038,129 +998,6 @@ export async function POST() {
 
     const liveCountryAfter = await liveDb.country.count();
 
-    console.log("");
-    console.log("======================================");
-    console.log("[SYNC] TWO-WAY SYNC COMPLETED");
-    console.log("======================================");
-
-    console.log("[SYNC] Local customers after:", localCustomerAfter);
-
-    console.log("[SYNC] Live customers after:", liveCustomerAfter);
-
-    console.log("[SYNC] Local custom fields after:", localCustomFieldAfter);
-
-    console.log("[SYNC] Live custom fields after:", liveCustomFieldAfter);
-
-    console.log("[SYNC] Local countries after:", localCountryAfter);
-
-    console.log("[SYNC] Live countries after:", liveCountryAfter);
-
-    // =====================================================
-    // CUSTOMER LOGS
-    // =====================================================
-
-    console.log("");
-    console.log("---------- CUSTOMER SYNC ----------");
-
-    console.log("[SYNC] Local → Live created:", localCustomersToLive.created);
-
-    console.log("[SYNC] Local → Live updated:", localCustomersToLive.updated);
-
-    console.log("[SYNC] Local → Live deleted:", localCustomersToLive.deleted);
-
-    console.log("[SYNC] Local → Live skipped:", localCustomersToLive.skipped);
-
-    console.log("[SYNC] Local → Live failed:", localCustomersToLive.failed);
-
-    console.log("[SYNC] Live → Local created:", liveCustomersToLocal.created);
-
-    console.log("[SYNC] Live → Local updated:", liveCustomersToLocal.updated);
-
-    console.log("[SYNC] Live → Local deleted:", liveCustomersToLocal.deleted);
-
-    console.log("[SYNC] Live → Local skipped:", liveCustomersToLocal.skipped);
-
-    console.log("[SYNC] Live → Local failed:", liveCustomersToLocal.failed);
-
-    // =====================================================
-    // CUSTOM FIELD LOGS
-    // =====================================================
-
-    console.log("");
-    console.log("-------- CUSTOM FIELD SYNC --------");
-
-    console.log(
-      "[SYNC] Local → Live created:",
-      localCustomFieldsToLive.created,
-    );
-
-    console.log(
-      "[SYNC] Local → Live updated:",
-      localCustomFieldsToLive.updated,
-    );
-
-    console.log(
-      "[SYNC] Local → Live deleted:",
-      localCustomFieldsToLive.deleted,
-    );
-
-    console.log(
-      "[SYNC] Local → Live skipped:",
-      localCustomFieldsToLive.skipped,
-    );
-
-    console.log("[SYNC] Local → Live failed:", localCustomFieldsToLive.failed);
-
-    console.log(
-      "[SYNC] Live → Local created:",
-      liveCustomFieldsToLocal.created,
-    );
-
-    console.log(
-      "[SYNC] Live → Local updated:",
-      liveCustomFieldsToLocal.updated,
-    );
-
-    console.log(
-      "[SYNC] Live → Local deleted:",
-      liveCustomFieldsToLocal.deleted,
-    );
-
-    console.log(
-      "[SYNC] Live → Local skipped:",
-      liveCustomFieldsToLocal.skipped,
-    );
-
-    console.log("[SYNC] Live → Local failed:", liveCustomFieldsToLocal.failed);
-
-    // =====================================================
-    // COUNTRY LOGS
-    // =====================================================
-
-    console.log("");
-    console.log("---------- COUNTRY SYNC ----------");
-
-    console.log("[SYNC] Local → Live created:", localCountriesToLive.created);
-
-    console.log("[SYNC] Local → Live updated:", localCountriesToLive.updated);
-
-    console.log("[SYNC] Local → Live deleted:", localCountriesToLive.deleted);
-
-    console.log("[SYNC] Local → Live skipped:", localCountriesToLive.skipped);
-
-    console.log("[SYNC] Local → Live failed:", localCountriesToLive.failed);
-
-    console.log("[SYNC] Live → Local created:", liveCountriesToLocal.created);
-
-    console.log("[SYNC] Live → Local updated:", liveCountriesToLocal.updated);
-
-    console.log("[SYNC] Live → Local deleted:", liveCountriesToLocal.deleted);
-
-    console.log("[SYNC] Live → Local skipped:", liveCountriesToLocal.skipped);
-
-    console.log("[SYNC] Live → Local failed:", liveCountriesToLocal.failed);
-
-    console.log("======================================");
 
     // =====================================================
     // ALL ERRORS
@@ -1257,7 +1094,7 @@ export async function POST() {
       },
 
       // ===================================================
-      // LOCAL → LIVE
+      // LOCAL - LIVE
       // ===================================================
 
       localToLive: {
@@ -1305,7 +1142,7 @@ export async function POST() {
       },
 
       // ===================================================
-      // LIVE → LOCAL
+      // LIVE - LOCAL
       // ===================================================
 
       liveToLocal: {
@@ -1359,14 +1196,12 @@ export async function POST() {
       errors,
     });
   } catch (error) {
-    console.error("");
-    console.error("======================================");
+    console.error("");    
     console.error("[SYNC ERROR]");
     console.error("MESSAGE:", error?.message);
     console.error("CODE:", error?.code);
     console.error("META:", error?.meta);
     console.error("STACK:", error?.stack);
-    console.error("======================================");
 
     return NextResponse.json(
       {

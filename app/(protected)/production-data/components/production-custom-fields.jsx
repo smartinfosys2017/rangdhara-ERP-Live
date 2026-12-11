@@ -147,6 +147,7 @@ export default function ProductionCustomFields({
   disabled = false,
   layout = "default",
   allowFieldSelection = true,
+  showLabels = true,
 }) {
   const [fields, setFields] = useState([]);
   const [globalSelectedFields, setGlobalSelectedFields] = useState([]);
@@ -172,11 +173,27 @@ export default function ProductionCustomFields({
     }));
   }, [fields, globalRequiredFields]);
 
-useEffect(() => {
-  if (!loading && selectionLoaded) {
-    onFieldsLoaded?.(configuredFields);
-  }
-}, [loading, selectionLoaded, configuredFields, onFieldsLoaded]);
+  const selectedFieldSlugs = useMemo(() => {
+    return [...new Set(globalSelectedFields)].filter((slug) =>
+      fields.some((field) => field.slug === slug)
+    );
+  }, [globalSelectedFields, fields]);
+
+  useEffect(() => {
+    if (!loading && selectionLoaded) {
+      const selectedDefinitions = configuredFields.filter(
+        (field) => selectedFieldSlugs.includes(field.slug)
+      );
+
+      onFieldsLoaded?.(selectedDefinitions);
+    }
+  }, [
+    loading,
+    selectionLoaded,
+    configuredFields,
+    selectedFieldSlugs,
+    onFieldsLoaded,
+  ]);
   /*
    * Load field definitions and module-specific global selection.
    */
@@ -272,21 +289,6 @@ useEffect(() => {
       mounted = false;
     };
   }, [normalizedModuleKey, providedFields]);
-
-  /*
-   * Preselect:
-   * 1. Globally selected fields for this module.
-   * 2. Fields already saved on this particular record.
-   *
-   * Existing record fields are retained even if they are no longer
-   * globally selected.
-   */
-  const selectedFieldSlugs = useMemo(() => {
-
-    return [...new Set(globalSelectedFields)].filter((slug) =>
-      fields.some((field) => field.slug === slug),
-    );
-  }, [globalSelectedFields, fields]);
 
   const fieldOptions = useMemo(
     () =>
@@ -503,6 +505,14 @@ useEffect(() => {
                   key={field.id}
                   className="w-[180px] shrink-0 space-y-1.5"
                 >
+                  {showLabels && (
+                    <label className="block text-xs font-medium">
+                      {field.name || field.label || field.slug}
+                      {globalRequiredFields.includes(field.slug) && (
+                        <span className="ml-1 text-destructive">*</span>
+                      )}
+                    </label>
+                  )}
                   <CustomFieldInput
                     field={{
                       ...field,
@@ -523,6 +533,7 @@ useEffect(() => {
                       handleValueChange(field.slug, newValue)
                     }
                     disabled={disabled || field.disabled}
+                    showLabel={showLabels}
                   />
                 </div>
               ))}
@@ -611,6 +622,7 @@ useEffect(() => {
                           handleValueChange(field.slug, newValue)
                         }
                         disabled={disabled || field.disabled}
+                        showLabel={showLabels}
                       />
                     </div>
                   );

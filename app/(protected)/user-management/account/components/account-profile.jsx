@@ -19,6 +19,8 @@ import {
   Check,
   Copy,
   LoaderCircleIcon,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 import { apiFetch } from "@/lib/api";
@@ -58,7 +60,14 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 
 import {
@@ -70,7 +79,6 @@ import {
 
 import { AccountProfileSchema } from "../forms/account-profile-schema";
 import { useAccount } from "./account-context";
-
 export default function AccountDetails() {
   const queryClient = useQueryClient();
 
@@ -86,14 +94,13 @@ export default function AccountDetails() {
 
   const { copyToClipboard } = useCopyToClipboard();
 
-  const [avatarExistingPreview, setAvatarExistingPreview] =
-    useState(null);
+  const [avatarExistingPreview, setAvatarExistingPreview] = useState(null);
 
-  const [avatarAttachedPreview, setAvatarAttachedPreview] =
-    useState(null);
+  const [avatarAttachedPreview, setAvatarAttachedPreview] = useState(null);
 
   const [showCopied, setShowCopied] = useState(false);
-
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const avatarFileRef = useRef(null);
 
   const safeUser = user ?? {};
@@ -138,6 +145,8 @@ export default function AccountDetails() {
       lastName: "",
       country: "",
       email: "",
+      password: "",
+      confirmPassword: "",
       avatarFile: null,
       avatarAction: "",
     },
@@ -156,6 +165,8 @@ export default function AccountDetails() {
       lastName: user.lastName || "",
       country: user.country || "",
       email: user.email || "",
+      password: "",
+      confirmPassword: "",
       avatarFile: null,
       avatarAction: "",
     });
@@ -186,6 +197,8 @@ export default function AccountDetails() {
       formData.append("lastName", values.lastName || "");
       formData.append("country", values.country || "");
       formData.append("email", values.email || "");
+      formData.append("password", values.password || "");
+      formData.append("confirmPassword", values.confirmPassword || "");
       formData.append(
         "avatarAction",
         values.avatarAction || ""
@@ -364,6 +377,8 @@ export default function AccountDetails() {
       lastName: user?.lastName || "",
       country: user?.country || "",
       email: user?.email || "",
+      password: "",
+      confirmPassword: "",
       avatarFile: null,
       avatarAction: "",
     });
@@ -495,7 +510,7 @@ export default function AccountDetails() {
               name="firstName"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>First Name</FormLabel>
+                  <FormLabel>First Name <span className="text-destructive">*</span></FormLabel>
                   <FormControl>
                     <Input
                       placeholder="Enter first name"
@@ -513,7 +528,7 @@ export default function AccountDetails() {
               name="lastName"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Last Name</FormLabel>
+                  <FormLabel>Last Name <span className="text-destructive">*</span></FormLabel>
                   <FormControl>
                     <Input
                       placeholder="Enter last name"
@@ -531,7 +546,7 @@ export default function AccountDetails() {
               name="country"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Country</FormLabel>
+                  <FormLabel>Country <span className="text-destructive">*</span></FormLabel>
                   <FormControl>
                     <select
                       {...field}
@@ -558,7 +573,24 @@ export default function AccountDetails() {
                 </FormItem>
               )}
             />
+            {/* Role - Read Only */}
+            <FormItem>
+              <FormLabel>Role</FormLabel>
 
+              <div className="flex items-center gap-2">
+                <Input
+                  value={user?.role?.name || "Not available"}
+                  readOnly
+                  disabled
+                />
+
+                {user?.UserRole?.isProtected && (
+                  <Badge variant="secondary">
+                    System
+                  </Badge>
+                )}
+              </div>
+            </FormItem>
             {/* Email */}
             <FormField
               control={form.control}
@@ -566,7 +598,7 @@ export default function AccountDetails() {
               render={({ field }) => (
                 <FormItem>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <FormLabel>Email Address</FormLabel>
+                    <FormLabel>Email Address<span className="text-destructive">*</span></FormLabel>
 
                     <Badge
                       variant="outline"
@@ -599,25 +631,87 @@ export default function AccountDetails() {
                 </FormItem>
               )}
             />
-
-            {/* Role - Read Only */}
-            <FormItem>
-              <FormLabel>Role</FormLabel>
-
-              <div className="flex items-center gap-2">
-                <Input
-                  value={user?.role?.name || "Not available"}
-                  readOnly
-                  disabled
-                />
-
-                {user?.UserRole?.isProtected && (
-                  <Badge variant="secondary">
-                    System
-                  </Badge>
+            {/* Password and Confirm Password */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <FormField
+                control={form.control}
+                name="password"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>New Password</FormLabel>
+                    <FormControl>
+                      <div className="relative">
+                        <Input
+                          type={showPassword ? "text" : "password"}
+                          placeholder="Enter new password"
+                          autoComplete="new-password"
+                          className="pr-10"
+                          {...field}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
                 )}
-              </div>
-            </FormItem>
+              />
+
+              <FormField
+                control={form.control}
+                name="confirmPassword"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Confirm New Password</FormLabel>
+                    <FormControl>
+                      <div className="relative">
+                        <Input
+                          type={showConfirmPassword ? "text" : "password"}
+                          placeholder="Confirm new password"
+                          autoComplete="new-password"
+                          className="pr-10"
+                          {...field}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPassword((prev) => !prev)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                          aria-label={
+                            showConfirmPassword
+                              ? "Hide confirm password"
+                              : "Show confirm password"
+                          }
+                        >
+                          {showConfirmPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Leave both password fields blank if you don't want to change the
+              current password. A new password must contain at least 8
+              characters, one uppercase letter, one lowercase letter, one
+              number, and one special character.
+            </p>
+
 
             {/* Status - Read Only */}
             <FormItem>

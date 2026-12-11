@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   RiCheckboxCircleFill,
   RiErrorWarningFill,
+  RiRefreshLine,
 } from "@remixicon/react";
 
 import {
@@ -238,7 +239,7 @@ export default function ProductionItemEditDialog({
   const [errors, setErrors] = useState({});
   const [form, setForm] = useState(createInitialForm);
   const [itemGroupsReady, setItemGroupsReady] = useState(false);
-
+  const [refreshing, setRefreshing] = useState({});
   // ====================================================
   // DROPDOWN OPTIONS
   // ====================================================
@@ -259,8 +260,8 @@ export default function ProductionItemEditDialog({
   }));
 
   const machineOptions = machines.map((item) => ({
-    label: `${item.machineName || "-"}${item.machineCode
-      ? ` (${item.machineCode})`
+    label: `${item.machineName || "-"}${item.machineNumber
+      ? `- ${item.machineNumber}`
       : ""
       }`,
     value: String(item.id),
@@ -309,7 +310,42 @@ export default function ProductionItemEditDialog({
       { position: "top-center" },
     );
   }, []);
+  const refreshDropdown = useCallback(async (key, loadFunction) => {
+    try {
+      setRefreshing((prev) => ({
+        ...prev,
+        [key]: true,
+      }));
 
+      await loadFunction();
+
+      showSuccessToast("Dropdown refreshed successfully.");
+    } catch (error) {
+      console.error(`REFRESH ${key} ERROR:`, error);
+      showErrorToast(error?.message || "Failed to refresh dropdown.");
+    } finally {
+      setRefreshing((prev) => ({
+        ...prev,
+        [key]: false,
+      }));
+    }
+  }, [showErrorToast]);
+  const RefreshButton = ({ dropdownKey, loadFunction }) => (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-8 shrink-0"
+      disabled={loading || refreshing[dropdownKey]}
+      onClick={() => refreshDropdown(dropdownKey, loadFunction)}
+      title="Refresh options"
+    >
+      <RiRefreshLine
+        className={`size-4 ${refreshing[dropdownKey] ? "animate-spin" : ""
+          }`}
+      />
+    </Button>
+  );
   // ====================================================
   // RESET FORM
   // ====================================================
@@ -982,7 +1018,10 @@ export default function ProductionItemEditDialog({
   const renderBrandField = () => (
     <div className="space-y-2">
       <Label>Brand / Manufacturer</Label>
-
+      <RefreshButton
+        dropdownKey="brands"
+        loadFunction={loadBrandOptions}
+      />
       <MultiSelect
         options={brandSelectOptions}
         value={normalizeIds(form.BrandManufacturerids)}
@@ -1034,7 +1073,7 @@ export default function ProductionItemEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value) { resetForm(); closeDialog?.(); } }} >
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[700px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
           <DialogTitle>Edit Item</DialogTitle>
@@ -1046,483 +1085,470 @@ export default function ProductionItemEditDialog({
 
 
         <DialogBody className="space-y-6">
-
-          {/* ITEM GROUP */}
-
-          <div>
-            <Label>
-              Item Group{" "}
-              <span className="text-destructive">*</span>
-            </Label>
-
-            <SelectSearch
-              options={itemGroupOptions}
-              value={form.ItemGroupid}
-              onValueChange={(value) =>
-                updateField("ItemGroupid", value)
-              }
-              placeholder="Select item group"
-              searchPlaceholder="Search item group..."
-              emptyMessage="No Item Groups found."
-              disabled={loading}
-            />
-
-            {errors.ItemGroupid && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.ItemGroupid}
-              </p>
-            )}
-          </div>
-
-          {/* ITEM NAME */}
-
-          <div>
-            <Label>
-              Item Name{" "}
-              <span className="text-destructive">*</span>
-            </Label>
-
-            <Input
-              value={form.ItemName}
-              maxLength={255}
-              onChange={(e) =>
-                updateField("ItemName", e.target.value)
-              }
-            />
-
-            {errors.ItemName && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.ItemName}
-              </p>
-            )}
-
-            <p className="mt-1 text-xs text-muted-foreground">
-              {form.ItemName.length}/255 characters
-            </p>
-          </div>
-
-          {/* SKU */}
-
-          <div>
-            <Label>SKU</Label>
-
-            <Input
-              value={form.SKU}
-              maxLength={100}
-              onChange={(e) =>
-                updateField("SKU", e.target.value)
-              }
-              placeholder="Enter SKU"
-              aria-invalid={!!errors.SKU}
-              className={
-                errors.SKU ? "border-destructive" : ""
-              }
-            />
-
-            {errors.SKU && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.SKU}
-              </p>
-            )}
-
-            <p className="mt-1 text-xs text-muted-foreground">
-              {form.SKU.length}/100 characters
-            </p>
-          </div>
-
-          {/* BARCODE */}
-
-          <div>
-            <Label>Barcode</Label>
-
-            <Input
-              value={form.Barcode}
-              maxLength={100}
-              onChange={(e) =>
-                updateField("Barcode", e.target.value)
-              }
-              placeholder="Enter Barcode"
-              aria-invalid={!!errors.Barcode}
-              className={
-                errors.Barcode
-                  ? "border-destructive"
-                  : ""
-              }
-            />
-
-            {errors.Barcode && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.Barcode}
-              </p>
-            )}
-
-            <p className="mt-1 text-xs text-muted-foreground">
-              {form.Barcode.length}/100 characters
-            </p>
-          </div>
-
-          {/* UNIT */}
-
-          <div>
-            <Label>
-              Unit (Abbreviation){" "}
-              <span className="text-destructive">*</span>
-            </Label>
-
-            <SelectSearch
-              options={units.map((unit) => ({
-                value: String(unit.id),
-                label: `${unit.unitName} (${unit.abbreviation})`,
-              }))}
-              value={String(form.Unitid || "")}
-              onValueChange={(value) => updateField("Unitid", value)}
-              placeholder="Select unit"
-              searchPlaceholder="Search unit..."
-              emptyMessage="No units found."
-            />
-
-            {errors.Unitid && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.Unitid}
-              </p>
-            )}
-          </div>
-
-          {/* OPENING BALANCE */}
-
-          <div>
-            <Label>
-              Opening Balance{" "}
-              <span className="text-destructive">*</span>
-            </Label>
-
-            <Input
-              type="number"
-              min="0"
-              value={form.openingBalance ?? "0"}
-              onChange={(e) =>
-                updateField(
-                  "openingBalance",
-                  e.target.value,
-                )
-              }
-            />
-
-            {errors.openingBalance && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.openingBalance}
-              </p>
-            )}
-          </div>
-
-          {/* CLOSING BALANCE */}
-
-          <div>
-            <Label>Closing Balance</Label>
-
-            <Input
-              type="number"
-              value={String(
-                ItemMaster?.openingBalance ??
-                ItemMaster?.openingBalance ??
-                "",
-              )}
-              readOnly
-            />
-
-            <p className="mt-1 text-xs text-muted-foreground">
-              Closing balance is read-only.
-            </p>
-          </div>
-
-          {/* WAREHOUSE */}
-
-          <div>
-            <Label>
-              Warehouse
-              {Number(form.openingBalance || 0) > 0 && (
-                <span className="text-destructive"> *</span>
-              )}
-            </Label>
-
-            <SelectSearch
-              options={locationOptions}
-              value={form.Locationid}
-              onValueChange={(value) => {
-                updateField("Locationid", value);
-
-                setErrors((previous) => ({
-                  ...previous,
-                  Locationid: "",
-                  Machineid: "",
-                }));
-              }}
-              placeholder="Select warehouse"
-              searchPlaceholder="Search warehouse..."
-              emptyMessage="No Warehouses found."
-              disabled={loading}
-            />
-
-            {errors.Locationid && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.Locationid}
-              </p>
-            )}
-          </div>
-
-          {/* MACHINE */}
-
-          <div>
-            <Label>
-              Machine
-              {Number(form.openingBalance || 0) > 0 && (
-                <span className="text-destructive"> *</span>
-              )}
-            </Label>
-
-            <SelectSearch
-              options={machineOptions}
-              value={form.Machineid}
-              onValueChange={(value) => {
-                updateField("Machineid", value);
-
-                setErrors((previous) => ({
-                  ...previous,
-                  Locationid: "",
-                  Machineid: "",
-                }));
-              }}
-              placeholder="Select machine"
-              searchPlaceholder="Search machine..."
-              emptyMessage="No Machines found."
-              disabled={loading}
-            />
-
-            {errors.Machineid && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.Machineid}
-              </p>
-            )}
-          </div>
-
-          {/* ITEM CONDITION */}
-
-          <div>
-            <Label>
-              Item Condition{" "}
-              <span className="text-destructive">*</span>
-            </Label>
-
-            <SelectSearch
-              options={itemCondition.map((item) => ({
-                value: String(item.id),
-                label: item.ProductType,
-              }))}
-              value={String(form.ItemConditionid || "")}
-              onValueChange={(value) =>
-                updateField("ItemConditionid", value)
-              }
-              placeholder="Select item condition"
-              searchPlaceholder="Search item condition..."
-              emptyMessage="No item condition found."
-              triggerClassName={
-                errors.ItemConditionid ? "border-destructive" : ""
-              }
-            />
-
-            {errors.ItemConditionid && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.ItemConditionid}
-              </p>
-            )}
-          </div>
-
-          {/* BRAND / MANUFACTURER */}
-
-          {renderBrandField()}
-
-          {/* RATE */}
-
-          <div className="space-y-2">
-            <Label>
-              Rate (₹)
-              {form.BrandManufacturerids.length === 1 && (
-                <span className="text-destructive"> *</span>
-              )}
-            </Label>
-
-            <Input
-              type="number"
-              min="0"
-              step="any"
-              value={form.rather ?? "0"}
-              disabled={
-                form.BrandManufacturerids.length !== 1 ||
-                loading
-              }
-              onChange={(e) =>
-                updateField("rather", e.target.value)
-              }
-              placeholder={
-                form.BrandManufacturerids.length > 1
-                  ? "Rate managed in Item Rates module"
-                  : form.BrandManufacturerids.length === 0
-                    ? "Select one brand to enter rate"
-                    : "Enter rate"
-              }
-            />
-
-            {errors.rather && (
-              <p className="text-sm text-destructive">
-                {errors.rather}
-              </p>
-            )}
-
-            {form.BrandManufacturerids.length > 1 && (
-              <p className="text-xs text-muted-foreground">
-                Multiple brands selected. Manage individual
-                brand rates in the Item Rates module.
-              </p>
-            )}
-          </div>
-
-          {/* TAX 1 */}
-
-          <div>
-            <Label>Tax 1</Label>
-
-            <SelectSearch
-              options={[
-                { value: "none", label: "No Tax" },
-                ...taxes
-                  .filter(
-                    (tax) =>
-                      String(tax.id) !== String(form.Tax2),
-                  )
-                  .map((tax) => ({
-                    value: String(tax.id),
-                    label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
-                  })),
-              ]}
-              value={form.Tax1 || "none"}
-              onValueChange={(value) =>
-                updateField("Tax1", value === "none" ? "" : value)
-              }
-              placeholder="Select tax 1"
-              searchPlaceholder="Search tax..."
-              emptyMessage="No tax found."
-            />
-          </div>
-
-          {/* TAX 2 */}
-
-          <div>
-            <Label>Tax 2</Label>
-
-            <SelectSearch
-              options={[
-                { value: "none", label: "No Tax" },
-                ...taxes
-                  .filter(
-                    (tax) =>
-                      String(tax.id) !== String(form.Tax1),
-                  )
-                  .map((tax) => ({
-                    value: String(tax.id),
-                    label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
-                  })),
-              ]}
-              value={form.Tax2 || "none"}
-              onValueChange={(value) =>
-                updateField("Tax2", value === "none" ? "" : value)
-              }
-              placeholder="Select tax 2"
-              searchPlaceholder="Search tax..."
-              emptyMessage="No tax found."
-            />
-          </div>
-
-          {/* DESCRIPTION */}
-
-          <div>
-            <Label>Description</Label>
-
-            <Textarea
-              value={form.Description}
-              maxLength={255}
-              onChange={(e) =>
-                updateField(
-                  "Description",
-                  e.target.value,
-                )
-              }
-              placeholder="Enter description"
-              rows={4}
-              aria-invalid={!!errors.Description}
-              className={
-                errors.Description
-                  ? "border-destructive"
-                  : ""
-              }
-            />
-
-            {errors.Description && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.Description}
-              </p>
-            )}
-
-            <p className="mt-1 text-xs text-muted-foreground">
-              {form.Description.length}/255 characters
-            </p>
-          </div>
-
-          {/* RESTOCK LEVEL CHECKBOX */}
-          <div className="space-y-4 rounded-md border p-4">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                checked={form.ApplicableForRelocateLevel}
-                onCheckedChange={(value) => {
-                  const checked = value === true;
-
-                  setForm((prev) => ({
-                    ...prev,
-                    ApplicableForRelocateLevel: checked,
-                  }));
-
-                  setErrors((prev) => ({
-                    ...prev,
-                    RelocateLevel: "",
-                    BrandManufacturerids: "",
-                    BrandRestockLevels: "",
-                  }));
-                }}
+          <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
+            {/* ITEM GROUP */}
+
+            <div>
+              <Label>
+                Item Group{" "}
+                <span className="text-destructive">*</span>
+              </Label>
+              <RefreshButton
+                dropdownKey="itemGroups"
+                loadFunction={loadItemGroups}
+              />
+              <SelectSearch
+                options={itemGroupOptions}
+                value={form.ItemGroupid}
+                onValueChange={(value) =>
+                  updateField("ItemGroupid", value)
+                }
+                placeholder="Select item group"
+                searchPlaceholder="Search item group..."
+                emptyMessage="No Item Groups found."
                 disabled={loading}
               />
 
-              <Label className="cursor-pointer">
-                Applicable For Restock Level
-              </Label>
+              {errors.ItemGroupid && (
+                <p className="mt-1 text-sm text-destructive">
+                  {errors.ItemGroupid}
+                </p>
+              )}
             </div>
 
-            {/* SHOW ONLY WHEN CHECKED */}
-            {form.ApplicableForRelocateLevel && (
-              <div className="space-y-4 border-t pt-4">
-                <div>
-                  <Label className="text-base font-semibold">
-                    Restock Level Type
-                  </Label>
+            {/* ITEM NAME */}
 
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Choose whether the restock level applies to the entire item
-                    or individually to each selected brand.
-                  </p>
-                </div>
+            <div>
+              <Label>
+                Item Name{" "}
+                <span className="text-destructive">*</span>
+              </Label>
 
-                <RadioGroup
-                  value={form.RestockLevelType}
-                  onValueChange={(value) => {
-                    updateField("RestockLevelType", value);
+              <Input
+                value={form.ItemName}
+                maxLength={255}
+                onChange={(e) =>
+                  updateField("ItemName", e.target.value)
+                }
+              />
+
+              {errors.ItemName && (
+                <p className="mt-1 text-sm text-destructive">
+                  {errors.ItemName}
+                </p>
+              )}
+
+              <p className="mt-1 text-xs text-muted-foreground">
+                {form.ItemName.length}/255 characters
+              </p>
+            </div>
+
+            {/* SKU */}
+
+            <div>
+              <Label>SKU</Label>
+
+              <Input
+                value={form.SKU}
+                maxLength={100}
+                onChange={(e) =>
+                  updateField("SKU", e.target.value)
+                }
+                placeholder="Enter SKU"
+                aria-invalid={!!errors.SKU}
+                className={
+                  errors.SKU ? "border-destructive" : ""
+                }
+              />
+
+              {errors.SKU && (
+                <p className="mt-1 text-sm text-destructive">
+                  {errors.SKU}
+                </p>
+              )}
+
+              <p className="mt-1 text-xs text-muted-foreground">
+                {form.SKU.length}/100 characters
+              </p>
+            </div>
+
+            {/* BARCODE */}
+
+            <div>
+              <Label>Barcode</Label>
+
+              <Input
+                value={form.Barcode}
+                maxLength={100}
+                onChange={(e) =>
+                  updateField("Barcode", e.target.value)
+                }
+                placeholder="Enter Barcode"
+                aria-invalid={!!errors.Barcode}
+                className={
+                  errors.Barcode
+                    ? "border-destructive"
+                    : ""
+                }
+              />
+
+              {errors.Barcode && (
+                <p className="mt-1 text-sm text-destructive">
+                  {errors.Barcode}
+                </p>
+              )}
+
+              <p className="mt-1 text-xs text-muted-foreground">
+                {form.Barcode.length}/100 characters
+              </p>
+            </div>
+
+            {/* UNIT */}
+
+            <div>
+              <Label>
+                Unit (Abbreviation){" "}
+                <span className="text-destructive">*</span>
+              </Label>
+              <RefreshButton
+                dropdownKey="units"
+                loadFunction={loadUnits}
+              />
+              <SelectSearch
+                options={units.map((unit) => ({
+                  value: String(unit.id),
+                  label: `${unit.unitName} (${unit.abbreviation})`,
+                }))}
+                value={String(form.Unitid || "")}
+                onValueChange={(value) => updateField("Unitid", value)}
+                placeholder="Select unit"
+                searchPlaceholder="Search unit..."
+                emptyMessage="No units found."
+              />
+
+              {errors.Unitid && (
+                <p className="mt-1 text-sm text-destructive">
+                  {errors.Unitid}
+                </p>
+              )}
+            </div>
+
+            {/* OPENING BALANCE */}
+
+            <div>
+              <Label>
+                Opening Balance{" "}
+                <span className="text-destructive">*</span>
+              </Label>
+
+              <Input
+                type="number"
+                min="0"
+                value={form.openingBalance ?? "0"}
+                onChange={(e) =>
+                  updateField(
+                    "openingBalance",
+                    e.target.value,
+                  )
+                }
+              />
+
+              {errors.openingBalance && (
+                <p className="mt-1 text-sm text-destructive">
+                  {errors.openingBalance}
+                </p>
+              )}
+            </div>
+
+            {/* CLOSING BALANCE */}
+
+            <div>
+              <Label>Closing Balance</Label>
+
+              <Input
+                type="number"
+                value={String(
+                  ItemMaster?.openingBalance ??
+                  ItemMaster?.openingBalance ??
+                  "",
+                )}
+                readOnly
+              />
+
+              <p className="mt-1 text-xs text-muted-foreground">
+                Closing balance is read-only.
+              </p>
+            </div>
+
+            {/* WAREHOUSE */}
+
+            <div>
+              <Label>
+                Warehouse
+                {Number(form.openingBalance || 0) > 0 && (
+                  <span className="text-destructive"> *</span>
+                )}
+              </Label>
+              <RefreshButton
+                dropdownKey="locations"
+                loadFunction={loadLocations}
+              />
+              <SelectSearch
+                options={locationOptions}
+                value={form.Locationid}
+                onValueChange={(value) => {
+                  updateField("Locationid", value);
+
+                  setErrors((previous) => ({
+                    ...previous,
+                    Locationid: "",
+                    Machineid: "",
+                  }));
+                }}
+                placeholder="Select warehouse"
+                searchPlaceholder="Search warehouse..."
+                emptyMessage="No Warehouses found."
+                disabled={loading}
+              />
+
+              {errors.Locationid && (
+                <p className="mt-1 text-sm text-destructive">
+                  {errors.Locationid}
+                </p>
+              )}
+            </div>
+
+            {/* MACHINE */}
+
+            <div>
+              <Label>
+                Machine
+                {Number(form.openingBalance || 0) > 0 && (
+                  <span className="text-destructive"> *</span>
+                )}
+              </Label>
+              <RefreshButton
+                dropdownKey="machines"
+                loadFunction={loadMachines}
+              />
+              <SelectSearch
+                options={machineOptions}
+                value={form.Machineid}
+                onValueChange={(value) => {
+                  updateField("Machineid", value);
+
+                  setErrors((previous) => ({
+                    ...previous,
+                    Locationid: "",
+                    Machineid: "",
+                  }));
+                }}
+                placeholder="Select machine"
+                searchPlaceholder="Search machine..."
+                emptyMessage="No Machines found."
+                disabled={loading}
+              />
+
+              {errors.Machineid && (
+                <p className="mt-1 text-sm text-destructive">
+                  {errors.Machineid}
+                </p>
+              )}
+            </div>
+
+            {/* ITEM CONDITION */}
+
+            <div>
+              <Label>
+                Item Condition{" "}
+                <span className="text-destructive">*</span>
+              </Label>
+              <RefreshButton
+                dropdownKey="itemCondition"
+                loadFunction={loadItemCondition}
+              />
+              <SelectSearch
+                options={itemCondition.map((item) => ({
+                  value: String(item.id),
+                  label: item.ProductType,
+                }))}
+                value={String(form.ItemConditionid || "")}
+                onValueChange={(value) =>
+                  updateField("ItemConditionid", value)
+                }
+                placeholder="Select item condition"
+                searchPlaceholder="Search item condition..."
+                emptyMessage="No item condition found."
+                triggerClassName={
+                  errors.ItemConditionid ? "border-destructive" : ""
+                }
+              />
+
+              {errors.ItemConditionid && (
+                <p className="mt-1 text-sm text-destructive">
+                  {errors.ItemConditionid}
+                </p>
+              )}
+            </div>
+
+            {/* BRAND / MANUFACTURER */}
+
+            {renderBrandField()}
+
+            {/* RATE */}
+
+            <div className="space-y-2">
+              <Label>
+                Rate (₹)
+                {form.BrandManufacturerids.length === 1 && (
+                  <span className="text-destructive"> *</span>
+                )}
+              </Label>
+
+              <Input
+                type="number"
+                min="0"
+                step="any"
+                value={form.rather ?? "0"}
+                disabled={
+                  form.BrandManufacturerids.length !== 1 ||
+                  loading
+                }
+                onChange={(e) =>
+                  updateField("rather", e.target.value)
+                }
+                placeholder={
+                  form.BrandManufacturerids.length > 1
+                    ? "Rate managed in Item Rates module"
+                    : form.BrandManufacturerids.length === 0
+                      ? "Select one brand to enter rate"
+                      : "Enter rate"
+                }
+              />
+
+              {errors.rather && (
+                <p className="text-sm text-destructive">
+                  {errors.rather}
+                </p>
+              )}
+
+              {form.BrandManufacturerids.length > 1 && (
+                <p className="text-xs text-muted-foreground">
+                  Multiple brands selected. Manage individual
+                  brand rates in the Item Rates module.
+                </p>
+              )}
+            </div>
+
+            {/* TAX 1 */}
+
+            <div>
+              <Label>Tax 1</Label>
+              <RefreshButton
+                dropdownKey="taxes"
+                loadFunction={loadTaxes}
+              />
+              <SelectSearch
+                options={[
+                  { value: "none", label: "No Tax" },
+                  ...taxes
+                    .filter(
+                      (tax) =>
+                        String(tax.id) !== String(form.Tax2),
+                    )
+                    .map((tax) => ({
+                      value: String(tax.id),
+                      label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
+                    })),
+                ]}
+                value={form.Tax1 || "none"}
+                onValueChange={(value) =>
+                  updateField("Tax1", value === "none" ? "" : value)
+                }
+                placeholder="Select tax 1"
+                searchPlaceholder="Search tax..."
+                emptyMessage="No tax found."
+              />
+            </div>
+
+            {/* TAX 2 */}
+
+            <div>
+              <Label>Tax 2</Label>
+              <RefreshButton
+                dropdownKey="taxes"
+                loadFunction={loadTaxes}
+              />
+              <SelectSearch
+                options={[
+                  { value: "none", label: "No Tax" },
+                  ...taxes
+                    .filter(
+                      (tax) =>
+                        String(tax.id) !== String(form.Tax1),
+                    )
+                    .map((tax) => ({
+                      value: String(tax.id),
+                      label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
+                    })),
+                ]}
+                value={form.Tax2 || "none"}
+                onValueChange={(value) =>
+                  updateField("Tax2", value === "none" ? "" : value)
+                }
+                placeholder="Select tax 2"
+                searchPlaceholder="Search tax..."
+                emptyMessage="No tax found."
+              />
+            </div>
+
+            {/* DESCRIPTION */}
+
+            <div className="col-span-1 sm:col-span-2">
+              <Label>Description</Label>
+
+              <Textarea
+                value={form.Description}
+                maxLength={255}
+                onChange={(e) =>
+                  updateField(
+                    "Description",
+                    e.target.value,
+                  )
+                }
+                placeholder="Enter description"
+                rows={4}
+                aria-invalid={!!errors.Description}
+                className={
+                  errors.Description
+                    ? "border-destructive"
+                    : ""
+                }
+              />
+
+              {errors.Description && (
+                <p className="mt-1 text-sm text-destructive">
+                  {errors.Description}
+                </p>
+              )}
+
+              <p className="mt-1 text-xs text-muted-foreground">
+                {form.Description.length}/255 characters
+              </p>
+            </div>
+
+            {/* RESTOCK LEVEL CHECKBOX */}
+            <div className="col-span-1 space-y-4 rounded-md border p-4 sm:col-span-2">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  checked={form.ApplicableForRelocateLevel}
+                  onCheckedChange={(value) => {
+                    const checked = value === true;
+
+                    setForm((prev) => ({
+                      ...prev,
+                      ApplicableForRelocateLevel: checked,
+                    }));
 
                     setErrors((prev) => ({
                       ...prev,
@@ -1531,247 +1557,282 @@ export default function ProductionItemEditDialog({
                       BrandRestockLevels: "",
                     }));
                   }}
-                  className="flex flex-col gap-3 sm:flex-row"
                   disabled={loading}
-                >
-                  <div className="flex items-center gap-2">
-                    <RadioGroupItem
-                      value="ITEM"
-                      id="restock-item"
-                    />
-                    <Label
-                      htmlFor="restock-item"
-                      className="cursor-pointer"
-                    >
-                      Item Level Restock
-                    </Label>
-                  </div>
+                />
 
-                  <div className="flex items-center gap-2">
-                    <RadioGroupItem
-                      value="BRAND"
-                      id="restock-brand"
-                    />
-                    <Label
-                      htmlFor="restock-brand"
-                      className="cursor-pointer"
-                    >
-                      Brand Level Restock
-                    </Label>
-                  </div>
-                </RadioGroup>
+                <Label className="cursor-pointer">
+                  Applicable For Restock Level
+                </Label>
+              </div>
 
-                {/* ITEM LEVEL RESTOCK */}
-                {form.RestockLevelType === "ITEM" && (
-                  <div className="space-y-2">
-                    <Label>
-                      Restock Level <span className="text-destructive">*</span>
+              {/* SHOW ONLY WHEN CHECKED */}
+              {form.ApplicableForRelocateLevel && (
+                <div className="space-y-4 border-t pt-4">
+                  <div>
+                    <Label className="text-base font-semibold">
+                      Restock Level Type
                     </Label>
 
-                    <Input
-                      type="number"
-                      min="0"
-                      value={form.RelocateLevel}
-                      onChange={(e) =>
-                        updateField("RelocateLevel", e.target.value)
-                      }
-                      placeholder="Enter restock level"
-                      aria-invalid={!!errors.RelocateLevel}
-                      className={
-                        errors.RelocateLevel ? "border-destructive" : ""
-                      }
-                      disabled={loading}
-                    />
-
-                    {errors.RelocateLevel && (
-                      <p className="text-sm text-destructive">
-                        {errors.RelocateLevel}
-                      </p>
-                    )}
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Choose whether the restock level applies to the entire item
+                      or individually to each selected brand.
+                    </p>
                   </div>
-                )}
 
-                {/* BRAND LEVEL RESTOCK */}
-                {form.RestockLevelType === "BRAND" && (
-                  <div className="space-y-3">
-                    <div>
-                      <Label className="text-base font-semibold">
-                        Brand Wise Restock Level
+                  <RadioGroup
+                    value={form.RestockLevelType}
+                    onValueChange={(value) => {
+                      updateField("RestockLevelType", value);
+
+                      setErrors((prev) => ({
+                        ...prev,
+                        RelocateLevel: "",
+                        BrandManufacturerids: "",
+                        BrandRestockLevels: "",
+                      }));
+                    }}
+                    className="flex flex-col gap-3 sm:flex-row"
+                    disabled={loading}
+                  >
+                    <div className="flex items-center gap-2">
+                      <RadioGroupItem
+                        value="ITEM"
+                        id="restock-item"
+                      />
+                      <Label
+                        htmlFor="restock-item"
+                        className="cursor-pointer"
+                      >
+                        Item Level Restock
                       </Label>
-
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        Set a separate restock quantity for each selected brand.
-                      </p>
                     </div>
 
-                    {form.BrandManufacturerids.length === 0 ? (
-                      <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
-                        Please select brands first using the Brand / Manufacturer
-                        multiselect.
-                      </p>
-                    ) : (
-                      <div className="overflow-hidden rounded-md border">
-                        <div className="overflow-x-auto">
-                          <table className="w-full min-w-[450px] text-sm">
-                            <thead className="bg-muted">
-                              <tr>
-                                <th className="w-16 p-3 text-left">No.</th>
-                                <th className="p-3 text-left">
-                                  Brand / Manufacturer
-                                </th>
-                                <th className="p-3 text-left">Restock Level</th>
-                              </tr>
-                            </thead>
+                    <div className="flex items-center gap-2">
+                      <RadioGroupItem
+                        value="BRAND"
+                        id="restock-brand"
+                      />
+                      <Label
+                        htmlFor="restock-brand"
+                        className="cursor-pointer"
+                      >
+                        Brand Level Restock
+                      </Label>
+                    </div>
+                  </RadioGroup>
 
-                            <tbody>
-                              {form.BrandManufacturerids.map((brandId, index) => {
-                                const brand = brandOptions.find(
-                                  (item) => String(item.id) === String(brandId)
-                                );
+                  {/* ITEM LEVEL RESTOCK */}
+                  {form.RestockLevelType === "ITEM" && (
+                    <div className="space-y-2">
+                      <Label>
+                        Restock Level <span className="text-destructive">*</span>
+                      </Label>
 
-                                return (
-                                  <tr key={brandId} className="border-t">
-                                    <td className="p-3">{index + 1}</td>
+                      <Input
+                        type="number"
+                        min="0"
+                        value={form.RelocateLevel}
+                        onChange={(e) =>
+                          updateField("RelocateLevel", e.target.value)
+                        }
+                        placeholder="Enter restock level"
+                        aria-invalid={!!errors.RelocateLevel}
+                        className={
+                          errors.RelocateLevel ? "border-destructive" : ""
+                        }
+                        disabled={loading}
+                      />
 
-                                    <td className="p-3 font-medium">
-                                      {brand?.label || `Brand #${brandId}`}
-                                    </td>
+                      {errors.RelocateLevel && (
+                        <p className="text-sm text-destructive">
+                          {errors.RelocateLevel}
+                        </p>
+                      )}
+                    </div>
+                  )}
 
-                                    <td className="p-3">
-                                      <Input
-                                        type="number"
-                                        min="0"
-                                        placeholder="Enter quantity"
-                                        value={
-                                          form.BrandRestockLevels?.[brandId] ?? ""
-                                        }
-                                        aria-invalid={!!errors.BrandRestockLevels}
-                                        className={
-                                          errors.BrandRestockLevels
-                                            ? "border-destructive"
-                                            : ""
-                                        }
-                                        disabled={loading}
-                                        onChange={(e) => {
-                                          setForm((prev) => ({
-                                            ...prev,
-                                            BrandRestockLevels: {
-                                              ...prev.BrandRestockLevels,
-                                              [brandId]: e.target.value,
-                                            },
-                                          }));
+                  {/* BRAND LEVEL RESTOCK */}
+                  {form.RestockLevelType === "BRAND" && (
+                    <div className="space-y-3">
+                      <div>
+                        <Label className="text-base font-semibold">
+                          Brand Wise Restock Level
+                        </Label>
 
-                                          setErrors((prev) => ({
-                                            ...prev,
-                                            BrandRestockLevels: "",
-                                          }));
-                                        }}
-                                      />
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Set a separate restock quantity for each selected brand.
+                        </p>
                       </div>
-                    )}
 
-                    {errors.BrandManufacturerids && (
-                      <p className="text-sm text-destructive">
-                        {errors.BrandManufacturerids}
-                      </p>
-                    )}
+                      {form.BrandManufacturerids.length === 0 ? (
+                        <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
+                          Please select brands first using the Brand / Manufacturer
+                          multiselect.
+                        </p>
+                      ) : (
+                        <div className="overflow-hidden rounded-md border">
+                          <div className="overflow-x-auto">
+                            <table className="w-full min-w-[450px] text-sm">
+                              <thead className="bg-muted">
+                                <tr>
+                                  <th className="w-16 p-3 text-left">No.</th>
+                                  <th className="p-3 text-left">
+                                    Brand / Manufacturer
+                                  </th>
+                                  <th className="p-3 text-left">Restock Level</th>
+                                </tr>
+                              </thead>
 
-                    {errors.BrandRestockLevels && (
-                      <p className="text-sm text-destructive">
-                        {errors.BrandRestockLevels}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-          {/* STATUS */}
+                              <tbody>
+                                {form.BrandManufacturerids.map((brandId, index) => {
+                                  const brand = brandOptions.find(
+                                    (item) => String(item.id) === String(brandId)
+                                  );
 
-          <div>
-            <Label>
-              Status{" "}
-              <span className="text-destructive">*</span>
-            </Label>
+                                  return (
+                                    <tr key={brandId} className="border-t">
+                                      <td className="p-3">{index + 1}</td>
 
-            <Select
-              value={String(form.status)}
-              onValueChange={(value) =>
-                updateField("status", value === "true")
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
+                                      <td className="p-3 font-medium">
+                                        {brand?.label || `Brand #${brandId}`}
+                                      </td>
 
-              <SelectContent>
-                <SelectItem value="true">
-                  Active
-                </SelectItem>
+                                      <td className="p-3">
+                                        <Input
+                                          type="number"
+                                          min="0"
+                                          placeholder="Enter quantity"
+                                          value={
+                                            form.BrandRestockLevels?.[brandId] ?? ""
+                                          }
+                                          aria-invalid={!!errors.BrandRestockLevels}
+                                          className={
+                                            errors.BrandRestockLevels
+                                              ? "border-destructive"
+                                              : ""
+                                          }
+                                          disabled={loading}
+                                          onChange={(e) => {
+                                            setForm((prev) => ({
+                                              ...prev,
+                                              BrandRestockLevels: {
+                                                ...prev.BrandRestockLevels,
+                                                [brandId]: e.target.value,
+                                              },
+                                            }));
 
-                <SelectItem value="false">
-                  Inactive
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+                                            setErrors((prev) => ({
+                                              ...prev,
+                                              BrandRestockLevels: "",
+                                            }));
+                                          }}
+                                        />
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
 
-          {/* DEFAULT */}
+                      {errors.BrandManufacturerids && (
+                        <p className="text-sm text-destructive">
+                          {errors.BrandManufacturerids}
+                        </p>
+                      )}
 
-          <div>
-            <Label>
-              Default <span className="text-destructive">*</span>
-            </Label>
+                      {errors.BrandRestockLevels && (
+                        <p className="text-sm text-destructive">
+                          {errors.BrandRestockLevels}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            {/* STATUS */}
 
-            <Select
-              value={String(form.isDefault)}
-              onValueChange={(value) =>
-                updateField("isDefault", value === "true")
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-
-              <SelectContent>
-                <SelectItem value="true">
-                  Yes
-                </SelectItem>
-
-                <SelectItem value="false">
-                  No
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          {/* CUSTOM FIELDS */}
-
-          <div className="space-y-4 border-t pt-5">
             <div>
-              <h3 className="text-base font-semibold">
-                Custom Fields
-              </h3>
+              <Label>
+                Status{" "}
+                <span className="text-destructive">*</span>
+              </Label>
 
-              <p className="text-sm text-muted-foreground">
-                Additional Item information.
-              </p>
+              <Select
+                value={String(form.status)}
+                onValueChange={(value) =>
+                  updateField("status", value === "true")
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+
+                <SelectContent>
+                  <SelectItem value="true">
+                    Active
+                  </SelectItem>
+
+                  <SelectItem value="false">
+                    Inactive
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
-            <ItemCustomFields
-              moduleKey="item_master"
-              values={customFields}
-              onChange={setCustomFields}
-              onFieldsLoaded={(loadedFields) => {
-                setCustomFieldDefinitions(loadedFields);
-              }}
-            />
+            {/* DEFAULT */}
+
+            <div>
+              <Label>
+                Default <span className="text-destructive">*</span>
+              </Label>
+
+              <Select
+                value={String(form.isDefault)}
+                onValueChange={(value) =>
+                  updateField("isDefault", value === "true")
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+
+                <SelectContent>
+                  <SelectItem value="true">
+                    Yes
+                  </SelectItem>
+
+                  <SelectItem value="false">
+                    No
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {/* CUSTOM FIELDS */}
+
+            <div className="col-span-1 space-y-4 border-t pt-5 sm:col-span-2">
+              <div>
+                <h3 className="text-base font-semibold">
+                  Custom Fields
+                </h3>
+
+                <p className="text-sm text-muted-foreground">
+                  Additional Item information.
+                </p>
+              </div>
+
+              <ItemCustomFields
+                moduleKey="item_master"
+                values={customFields}
+                onChange={setCustomFields}
+                onFieldsLoaded={(loadedFields) => {
+                  setCustomFieldDefinitions(loadedFields);
+                }}
+              />
+            </div>
           </div>
         </DialogBody>
 

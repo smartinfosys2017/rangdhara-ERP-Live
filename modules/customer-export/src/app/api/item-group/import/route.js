@@ -101,7 +101,7 @@ export async function POST(request) {
           });
 
         // -------------------------------------------------
-        // GROUP NAME EXISTS → UPDATE
+        // GROUP NAME EXISTS - UPDATE
         // -------------------------------------------------
 
         if (existingItemGroup) {
@@ -128,7 +128,7 @@ export async function POST(request) {
         }
 
         // -------------------------------------------------
-        // GROUP NAME DOES NOT EXIST → CREATE
+        // GROUP NAME DOES NOT EXIST - CREATE
         // -------------------------------------------------
 
         const createData = {

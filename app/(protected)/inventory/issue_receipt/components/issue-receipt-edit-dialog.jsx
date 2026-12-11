@@ -107,12 +107,12 @@ const isInternalTransfer = (record) => {
     .trim()
     .toUpperCase();
 
-  // Receipt → Inward tab
+  // Receipt - Inward tab
   if (transactionTypeName === "receipt") {
     return false;
   }
 
-  // Issued or Internal Transfer → Internal Transfer tab
+  // Issued or Internal Transfer - Internal Transfer tab
   if (
     transactionTypeName === "issued" ||
     movementType === "INTERNAL_TRANSFER"

@@ -266,6 +266,7 @@ export async function POST(request) {
         const departmentWhatsapp = String(filters?.departmentWhatsapp ?? "").trim();
         const roleId = String(filters?.roleId ?? "").trim();
         const staffId = String(filters?.staffId ?? "").trim();
+        const status = String(filters?.status ?? "all").trim();
         const isDefault = String(filters?.isDefault ?? "").trim();
         const enableNameInTicketSection = String(
             filters?.enableNameInTicketSection ?? "",
@@ -410,6 +411,12 @@ export async function POST(request) {
             };
         }
 
+        if (status === "active") {
+            where.status = true;
+        } else if (status === "inactive") {
+            where.status = false;
+        }
+
         if (isDefault === "true" || isDefault === "false") {
             where.isDefault = isDefault === "true";
         }
@@ -468,6 +475,7 @@ export async function POST(request) {
                 departmentEmail: true,
                 departmentMobile: true,
                 departmentWhatsapp: true,
+                status: true,
                 isDefault: true,
                 enableNameInTicketSection: true,
                 roles: {
@@ -581,6 +589,7 @@ export async function POST(request) {
                     "Department WhatsApp": department.departmentWhatsapp ?? "",
                     Role: roleNames,
                     Staff: staffNames,
+                    Status: department.status ? "Active" : "Inactive",
                     Default: department.isDefault ? "Yes" : "No",
                     "Show in Ticket Section": department.enableNameInTicketSection
                         ? "Yes"
@@ -698,6 +707,7 @@ export async function POST(request) {
             fileName,
             filters: {
                 query,
+                status,
                 createdBy,
                 updatedBy,
                 createdFrom: filters?.createdFrom || "",

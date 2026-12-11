@@ -250,7 +250,7 @@ export async function POST() {
         };
 
         // =====================================================
-        // LOCAL → LIVE
+        // LOCAL - LIVE
         // =====================================================
 
         const localToLiveEmployees = await syncEmployees({
@@ -261,7 +261,7 @@ export async function POST() {
         });
 
         // =====================================================
-        // LIVE → LOCAL
+        // LIVE - LOCAL
         // =====================================================
 
         const liveToLocalEmployees = await syncEmployees({

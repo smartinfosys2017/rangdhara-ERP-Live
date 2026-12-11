@@ -22,8 +22,8 @@ import {
 import SecurityList from "./components/security-list";
 
 export const metadata = {
-  title: "Security",
-  description: "Manage Security.",
+  title: "Employment Bond/Security Deposit",
+  description: "Manage Employment Bond/Security Deposit.",
 };
 
 export default async function Page() {
@@ -62,8 +62,9 @@ export default async function Page() {
         </Toolbar>
       </Container> */}
 
-      
+      <Container>
         <SecurityList />
+      </Container>
       
     </>
   );

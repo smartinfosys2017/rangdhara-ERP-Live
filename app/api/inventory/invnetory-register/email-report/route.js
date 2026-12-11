@@ -676,22 +676,22 @@ export async function POST(request) {
         ...dynamicColumns,
 
         {
-          label: "Added Date",
+          label: "Created Date",
           width: 20,
           get: (r) => formatDate(r.AddedDate),
         },
         {
-          label: "Last Update Date",
-          width: 20,
-          get: (r) => formatDate(r.LastUpdateDate),
-        },
-        {
-          label: "Added By",
+          label: "Created By",
           width: 24,
           get: (r) => r.AddedBy,
         },
         {
-          label: "Last Updated By",
+          label: "Updated Date",
+          width: 20,
+          get: (r) => formatDate(r.LastUpdateDate),
+        },
+        {
+          label: "Updated By",
           width: 24,
           get: (r) => r.LastUpdatedBy,
         },

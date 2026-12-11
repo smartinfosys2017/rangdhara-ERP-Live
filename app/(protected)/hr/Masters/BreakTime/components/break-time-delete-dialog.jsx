@@ -20,6 +20,7 @@ export default function BreakTimeDeleteDialog({
   BreakTime,
   open,
   onOpenChange,
+  onSuccess,
 }) {
   const queryClient = useQueryClient();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -38,7 +39,7 @@ export default function BreakTimeDeleteDialog({
   const deleteMutation = useMutation({
     mutationFn: async () => {
       if (!BreakTime?.id) {
-        throw new Error("Break time ID is required.");
+        throw new Error("Rest/Break time ID is required.");
       }
 
       const response = await fetch("/api/hr/BreakTime", {
@@ -55,32 +56,32 @@ export default function BreakTimeDeleteDialog({
 
       if (!response.ok || result?.success === false) {
         throw new Error(
-          result?.message || "Failed to delete break time."
+          result?.message || "Failed to delete rest/break time.",
         );
       }
 
       return result;
     },
 
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
       toast.success(
-        result?.message || "Break time deleted successfully."
+        result?.message || "Rest/Break time deleted successfully.",
       );
 
       queryClient.invalidateQueries({
         queryKey: ["break-time-break-times"],
       });
 
+      if (typeof onSuccess === "function") {
+        await onSuccess(BreakTime);
+      }
+
       // Close popup after successful API response
       setDialogOpen(false);
     },
 
     onError: (error) => {
-      toast.error(error?.message || "Failed to delete break time.");
-    },
-
-    onError: (error) => {
-      toast.error(error?.message || "Failed to delete break time.");
+      toast.error(error?.message || "Failed to delete rest/break time.");
     },
   });
 
@@ -95,50 +96,17 @@ export default function BreakTimeDeleteDialog({
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
             <Trash2 className="h-5 w-5 text-destructive" />
-            Delete Break Time
+            Delete Rest/Break Time
           </AlertDialogTitle>
 
           <AlertDialogDescription>
             Are you sure you want to delete{" "}
             <span className="font-semibold text-foreground">
-              {BreakTime?.name || "this break time"}
+              {BreakTime?.name || "this rest/break time"}
             </span>
-            ? This action will deactivate the break time.
+            ? This action will deactivate the rest/break time.
           </AlertDialogDescription>
         </AlertDialogHeader>
-
-        {/* {BreakTime && (
-          <div className="space-y-3 rounded-md border p-4 text-sm">
-            <div className="flex justify-between gap-4">
-              <span className="text-muted-foreground">Time</span>
-              <span>
-                {BreakTime.fromTime || "--:--"} -{" "}
-                {BreakTime.toTime || "--:--"}
-              </span>
-            </div>
-
-            <div className="flex justify-between gap-4">
-              <span className="text-muted-foreground">Break Type</span>
-              <span className="capitalize">
-                {BreakTime.breakType || "—"}
-              </span>
-            </div>
-
-            <div className="flex justify-between gap-4">
-              <span className="text-muted-foreground">Duration</span>
-              <span>
-                {BreakTime.durationMinutes != null
-                  ? `${BreakTime.durationMinutes} minutes`
-                  : "—"}
-              </span>
-            </div>
-
-            <div className="flex justify-between gap-4">
-              <span className="text-muted-foreground">Flexible Break</span>
-              <span>{BreakTime.isFlexible ? "Yes" : "No"}</span>
-            </div>
-          </div>
-        )} */}
 
         <AlertDialogFooter>
           <AlertDialogCancel disabled={deleteMutation.isPending}>

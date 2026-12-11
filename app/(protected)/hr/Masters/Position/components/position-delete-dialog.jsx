@@ -19,19 +19,14 @@ import { Button } from "@/components/ui/button";
 
 export default function PositionDeleteDialog({
   open,
-
   closeDialog,
-
   Position,
-
   onConfirm,
-
   loading = false,
 }) {
   return (
     <Dialog
       open={open}
-
       onOpenChange={(value) => {
         if (!value) {
           closeDialog?.();
@@ -42,36 +37,33 @@ export default function PositionDeleteDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-destructive">
             <Trash2 className="h-5 w-5" />
-            Delete Position
+            Delete Job Position/Designation
           </DialogTitle>
 
           <DialogDescription>
-            Are you sure you want to delete this positions?
+            Are you sure you want to delete this Job Position/Designation?
           </DialogDescription>
         </DialogHeader>
 
         <div className="rounded-md border bg-muted/30 p-4">
-          <p className="font-medium"> {Position?.positionName? Position.positionName.length > 100? `${Position.positionName.slice(0, 100)}...`: Position.positionName: "-"} </p>
-
-          {/* {Position?.description && (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {Position.description}
-            </p>
-          )} */}
+          <p className="font-medium">
+            {Position?.positionName
+              ? Position.positionName.length > 100
+                ? `${Position.positionName.slice(0, 100)}...`
+                : Position.positionName
+              : "-"}
+          </p>
 
           <p className="mt-2 text-sm text-muted-foreground">
-            This action cannot be undone.
+            This action will soft delete the Job Position/Designation.
           </p>
         </div>
 
         <DialogFooter className="gap-2">
           <Button
             type="button"
-
             variant="outline"
-
             onClick={closeDialog}
-
             disabled={loading}
           >
             Cancel
@@ -79,17 +71,13 @@ export default function PositionDeleteDialog({
 
           <Button
             type="button"
-
             variant="destructive"
-
             disabled={loading}
-
             onClick={() => {
               onConfirm?.();
             }}
           >
             <Trash2 className="mr-2 h-4 w-4" />
-
             {loading ? "Deleting..." : "Delete"}
           </Button>
         </DialogFooter>

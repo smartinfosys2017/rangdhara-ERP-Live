@@ -119,7 +119,7 @@ export async function POST(req) {
     return NextResponse.json(
       {
         message:
-          "If an account with that email exists, a password reset link has been sent2.222",
+          "If an account with that email exists, a password reset link has been sent.",
       },
       { status: 200 },
     );

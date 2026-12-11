@@ -3,19 +3,30 @@ import prisma from "@/lib/prisma";
 import { writeFile, mkdir, unlink } from "fs/promises";
 import path from "path";
 import crypto from "crypto";
+import { getAuthenticatedUser } from "@/lib/auth-user";
+import {
+    DOCUMENT_UPLOAD_FOLDER,
+    getDocumentUploadUrl,
+    getDocumentUploadFileName,
+} from "@/lib/document-files";
 
 const UPLOAD_DIR = path.join(
     process.cwd(),
     "public",
-    "uploads",
-    "documents"
+    ...DOCUMENT_UPLOAD_FOLDER.split("/")
 );
+
+// This route uses the file system, so it must run on the Node.js runtime.
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 const MAX_FILES = 10;
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const MAX_URL_LENGTH = 2000;
 
 const allowedSortFields = [
     "documentTitle",
+    "documentUrl",
     "documentNumber",
     "issueDate",
     "validUntil",
@@ -25,6 +36,23 @@ const allowedSortFields = [
     "updatedAt",
 ];
 
+const categorySortFields = [
+    "groupName",
+    "description",
+    "status",
+    "isDefault",
+    "parentId",
+    "createdAt",
+    "updatedAt",
+];
+
+// Fields that live on DocumentVersion (sorted in memory using the current version)
+const VERSION_SORT_FIELDS = ["documentNumber", "issueDate", "validUntil"];
+
+/* -------------------------------------------------------------------------- */
+/* GENERIC HELPERS                                                            */
+/* -------------------------------------------------------------------------- */
+
 const httpError = (message, status = 400) =>
     Object.assign(new Error(message), { status });
 
@@ -32,12 +60,9 @@ const jsonResponse = (data, status = 200) =>
     NextResponse.json(data, { status });
 
 const isValidObject = (value) =>
-    value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value);
+    value !== null && typeof value === "object" && !Array.isArray(value);
 
-const normalizeArray = (value) =>
-    Array.isArray(value) ? value : [];
+const normalizeArray = (value) => (Array.isArray(value) ? value : []);
 
 const normalizeString = (value) =>
     typeof value === "string" ? value.trim() : "";
@@ -48,46 +73,66 @@ const normalizeBoolean = (value, fallback = false) => {
     if (typeof value === "string") {
         const normalized = value.trim().toLowerCase();
 
-        if (["true", "1", "yes", "active"].includes(normalized)) {
-            return true;
-        }
-
-        if (["false", "0", "no", "inactive"].includes(normalized)) {
-            return false;
-        }
+        if (["true", "1", "yes", "active"].includes(normalized)) return true;
+        if (["false", "0", "no", "inactive"].includes(normalized)) return false;
     }
 
-    if (typeof value === "number") {
-        return value === 1;
-    }
+    if (typeof value === "number") return value === 1;
 
     return fallback;
 };
 
-const getPagination = (searchParams) => {
-    const page = Math.max(
-        1,
-        Number(searchParams.get("page")) || 1
-    );
+// Returns a cleaned http(s) URL, or null when empty. Adds https:// if missing.
+const normalizeUrl = (value, label = "Document URL") => {
+    let url = normalizeString(value);
 
+    if (!url) return null;
+
+    if (!/^https?:\/\//i.test(url)) {
+        url = `https://${url}`;
+    }
+
+    if (url.length > MAX_URL_LENGTH) {
+        throw httpError(`${label} cannot exceed ${MAX_URL_LENGTH} characters.`);
+    }
+
+    let parsed;
+
+    try {
+        parsed = new URL(url);
+    } catch {
+        throw httpError(`${label} must be a valid link.`);
+    }
+
+    if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
+        throw httpError(`${label} must be a valid http(s) link.`);
+    }
+
+    return url;
+};
+
+const getPagination = (searchParams) => {
+    const page = Math.max(1, Number(searchParams.get("page")) || 1);
     const limit = Math.min(
         10000,
         Math.max(1, Number(searchParams.get("limit")) || 10)
     );
 
-    return {
-        page,
-        limit,
-        skip: (page - 1) * limit,
-    };
+    return { page, limit, skip: (page - 1) * limit };
 };
 
-const getUserId = (request) => {
-    return request.headers.get("x-user-id") || null;
+const getRequiredUserId = async () => {
+    const user = await getAuthenticatedUser();
+
+    if (!user?.id) {
+        throw httpError("Unauthorized. Please login again.", 401);
+    }
+
+    return String(user.id);
 };
 
 const parseDate = (value, fieldName = "Date") => {
-    if (!value) return null;
+    if (value === null || value === undefined || value === "") return null;
 
     const date = new Date(value);
 
@@ -98,25 +143,209 @@ const parseDate = (value, fieldName = "Date") => {
     return date;
 };
 
-const validateDocumentDates = (issueDate, validUntil) => {
-    if (issueDate && validUntil) {
-        const issue = new Date(issueDate);
-        const valid = new Date(validUntil);
+// Adds a createdAt / updatedAt style range to a Prisma where object.
+const applyDateRange = (where, field, from, to, label) => {
+    if (!from && !to) return;
 
-        if (
-            Number.isNaN(issue.getTime()) ||
-            Number.isNaN(valid.getTime())
-        ) {
-            throw httpError("Please provide valid document dates.");
-        }
+    where[field] = {};
 
-        if (valid < issue) {
-            throw httpError(
-                "Valid Until cannot be earlier than Issue Date."
-            );
-        }
+    if (from) {
+        const start = parseDate(from, `${label} From`);
+        start.setHours(0, 0, 0, 0);
+        where[field].gte = start;
+    }
+
+    if (to) {
+        const end = parseDate(to, `${label} To`);
+        end.setHours(23, 59, 59, 999);
+        where[field].lte = end;
     }
 };
+// Date-only values (issue date / valid until) are stored as UTC midnight,
+// so the range must be built in UTC too.
+const applyDateOnlyRange = (target, field, from, to, label) => {
+    if (!from && !to) return;
+
+    const isDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value || "");
+    const range = {};
+
+    if (from) {
+        if (!isDay(from)) throw httpError(`${label} From is invalid.`);
+        range.gte = new Date(`${from}T00:00:00.000Z`);
+    }
+
+    if (to) {
+        if (!isDay(to)) throw httpError(`${label} To is invalid.`);
+        range.lte = new Date(`${to}T23:59:59.999Z`);
+    }
+
+    target[field] = range;
+};
+
+// Converts Prisma errors into readable messages instead of a blind 500.
+const mapPrismaError = (error) => {
+    const code = error?.code;
+
+    if (code === "P2002") {
+        const fields = Array.isArray(error.meta?.target)
+            ? error.meta.target.join(", ")
+            : "value";
+        return { status: 409, message: `A record with this ${fields} already exists.` };
+    }
+
+    if (code === "P2003") {
+        return { status: 400, message: "A related record does not exist (invalid reference)." };
+    }
+
+    if (code === "P2025") {
+        return { status: 404, message: "Record not found." };
+    }
+
+    if (code === "P2028" || code === "P2024") {
+        return { status: 503, message: "The database is busy or timed out. Please try again." };
+    }
+
+    if (code === "P2021" || code === "P2022") {
+        return {
+            status: 500,
+            message: "Database table or column is missing. Run your Prisma migration (prisma migrate dev / db push) and restart the server.",
+        };
+    }
+
+    if (error?.name === "PrismaClientValidationError") {
+        const detail = String(error.message || "").split("\n").filter(Boolean).pop();
+        return {
+            status: 500,
+            message: "Database schema mismatch. Run `npx prisma generate`, restart the server and check field names.",
+            detail,
+        };
+    }
+
+    return null;
+};
+
+const getErrorResponse = (error, fallbackMessage) => {
+    console.error(fallbackMessage, error);
+
+    const isDev = process.env.NODE_ENV !== "production";
+
+    const prismaInfo = mapPrismaError(error);
+
+    if (prismaInfo) {
+        return jsonResponse(
+            {
+                success: false,
+                message: prismaInfo.message,
+                error: isDev ? prismaInfo.detail || error.message : undefined,
+            },
+            prismaInfo.status
+        );
+    }
+
+    const status =
+        Number.isInteger(error?.status) &&
+            error.status >= 400 &&
+            error.status < 600
+            ? error.status
+            : 500;
+
+    return jsonResponse(
+        {
+            success: false,
+            message:
+                status === 500
+                    ? isDev
+                        ? `${fallbackMessage} (${String(error?.message || "").split("\n").filter(Boolean).pop()})`
+                        : fallbackMessage
+                    : error.message,
+            error: isDev ? error?.message : undefined,
+        },
+        status
+    );
+};
+
+// Longer timeouts: remote databases easily exceed Prisma's 5s default.
+const runTransaction = (callback) =>
+    prisma.$transaction(callback, { maxWait: 10000, timeout: 30000 });
+
+/* -------------------------------------------------------------------------- */
+/* VALIDATION                                                                 */
+/* -------------------------------------------------------------------------- */
+
+const validateDocumentNumber = (documentNumber) => {
+    if (!documentNumber) {
+        throw httpError("Document number is required.");
+    }
+
+    if (documentNumber.length > 100) {
+        throw httpError("Document number cannot exceed 100 characters.");
+    }
+};
+
+// const validateIssueDate = (issueDate) => {
+//     if (!issueDate) {
+//         throw httpError("Issue Date is required.");
+//     }
+// };
+
+// Valid Until cannot be earlier than Issue Date.
+const validateDocumentDates = (issueDate, validUntil) => {
+    if (
+        issueDate &&
+        validUntil &&
+        validUntil.getTime() < issueDate.getTime()
+    ) {
+        throw httpError("Valid Until cannot be earlier than Issue Date.");
+    }
+};
+
+/*
+ * Renewal rule:
+ *  - Valid Until of a new version cannot be earlier than the previous
+ *    version's Valid Until.
+ *  - A lifetime version can only be followed by another lifetime version.
+ *  - Moving to lifetime is always allowed.
+ */
+const validateAgainstPreviousVersions = (previousVersions, next) => {
+    if (!previousVersions.length) return;
+
+    // If any previous version was lifetime, the next must also be lifetime.
+    const hasLifetimeVersion = previousVersions.some(
+        (version) => version.isLifetime
+    );
+
+    if (hasLifetimeVersion && !next.isLifetime) {
+        throw httpError(
+            "A previous version is lifetime, so the new version must also be lifetime."
+        );
+    }
+
+    if (next.isLifetime || !next.validUntil) return;
+
+    // Find the latest Valid Until from all previous non-lifetime versions.
+    const latestValidUntil = previousVersions
+        .filter((version) => version.validUntil)
+        .reduce((latest, version) => {
+            if (!latest || version.validUntil > latest) {
+                return version.validUntil;
+            }
+
+            return latest;
+        }, null);
+
+    if (
+        latestValidUntil &&
+        next.validUntil.getTime() < latestValidUntil.getTime()
+    ) {
+        throw httpError(
+            "Valid Until cannot be earlier than the Valid Until of any previous version."
+        );
+    }
+};
+
+/* -------------------------------------------------------------------------- */
+/* FORM DATA / JSON REQUEST BODY                                              */
+/* -------------------------------------------------------------------------- */
 
 const parseRequestBody = async (request) => {
     const contentType = request.headers.get("content-type") || "";
@@ -139,11 +368,7 @@ const parseRequestBody = async (request) => {
 
         const files = formData
             .getAll("attachments")
-            .filter(
-                (file) =>
-                    typeof file !== "string" &&
-                    file.size > 0
-            );
+            .filter((file) => typeof file !== "string" && file.size > 0);
 
         return { body, files };
     }
@@ -160,98 +385,29 @@ const parseRequestBody = async (request) => {
         throw httpError("Invalid request data.");
     }
 
-    return {
-        body,
-        files: [],
-    };
+    return { body, files: [] };
 };
 
 /* -------------------------------------------------------------------------- */
 /* FILE HELPERS                                                               */
 /* -------------------------------------------------------------------------- */
 
-const saveFiles = async (files) => {
-    if (!files.length) return [];
-
-    if (files.length > MAX_FILES) {
-        throw httpError(
-            `You can attach up to ${MAX_FILES} files.`
-        );
-    }
-
-    await mkdir(UPLOAD_DIR, { recursive: true });
-
-    const saved = [];
-
-    try {
-        for (const file of files) {
-            if (file.size > MAX_FILE_SIZE) {
-                throw httpError(
-                    `${file.name} is larger than 10 MB.`
-                );
-            }
-
-            const ext = path
-                .extname(file.name)
-                .toLowerCase()
-                .replace(/[^.a-z0-9]/g, "");
-
-            const storedName = `${crypto.randomUUID()}${ext}`;
-
-            const filePath = path.join(
-                UPLOAD_DIR,
-                storedName
-            );
-
-            await writeFile(
-                filePath,
-                Buffer.from(await file.arrayBuffer())
-            );
-
-            saved.push({
-                id: crypto.randomUUID(),
-                name: file.name,
-                url: `/uploads/documents/${storedName}`,
-                size: file.size,
-                type:
-                    file.type ||
-                    "application/octet-stream",
-            });
-        }
-
-        return saved;
-    } catch (error) {
-        // Remove files already uploaded if a later file fails.
-        await deleteFiles(saved);
-        throw error;
-    }
-};
 
 const deleteFiles = async (attachments) => {
-    const files = normalizeArray(attachments);
+    const filename = getDocumentUploadFileName(file?.url);
+
+    if (!filename) return;
+
+    await unlink(path.join(UPLOAD_DIR, filename));
 
     await Promise.all(
         files.map(async (file) => {
-            const url = file?.url;
-
-            if (
-                typeof url !== "string" ||
-                !url.startsWith("/uploads/documents/")
-            ) {
-                return;
-            }
-
-            const filename = path.basename(url);
+            const filename = getDocumentUploadFileName(file?.url);
 
             if (!filename) return;
 
-            const filePath = path.join(
-                UPLOAD_DIR,
-                filename
-            );
-
             try {
-                await unlink(filePath);
+                await unlink(getDocumentUploadFilePath(filename));
             } catch (error) {
                 if (error.code !== "ENOENT") {
                     console.error(
@@ -264,804 +420,900 @@ const deleteFiles = async (attachments) => {
     );
 };
 
+const saveFiles = async (files) => {
+    if (!files.length) return [];
+
+    if (files.length > MAX_FILES) {
+        throw httpError(`You can attach up to ${MAX_FILES} files.`);
+    }
+
+    await mkdir(UPLOAD_DIR, { recursive: true });
+
+    const saved = [];
+
+    try {
+        for (const file of files) {
+            if (file.size > MAX_FILE_SIZE) {
+                throw httpError(`${file.name} is larger than 10 MB.`);
+            }
+
+            const ext = path
+                .extname(file.name)
+                .toLowerCase()
+                .replace(/[^.a-z0-9]/g, "");
+
+            const storedName = `${crypto.randomUUID()}${ext}`;
+
+            await writeFile(
+                path.join(UPLOAD_DIR, storedName),
+                Buffer.from(await file.arrayBuffer())
+            );
+
+            saved.push({
+                id: crypto.randomUUID(),
+                name: file.name,
+                url: getDocumentUploadUrl(storedName),
+                size: file.size,
+                type: file.type || "application/octet-stream",
+            });
+        }
+
+        return saved;
+    } catch (error) {
+        await deleteFiles(saved);
+        throw error;
+    }
+};
+
 /* -------------------------------------------------------------------------- */
-/* CATEGORY HELPERS                                                           */
+/* ITEM GROUP CATEGORY HELPERS                                                */
 /* -------------------------------------------------------------------------- */
 
 const getCategoryNames = async (categoryIds) => {
     if (!categoryIds.length) return {};
 
-    const categories = await prisma.document.findMany({
+    const categories = await prisma.itemGroup.findMany({
         where: {
-            id: {
-                in: categoryIds,
-            },
-            isCategory: true,
+            id: { in: categoryIds },
+            isDocument: true,
             deletedAt: null,
         },
-        select: {
-            id: true,
-            categoryName: true,
-        },
+        select: { id: true, groupName: true },
     });
 
     return Object.fromEntries(
-        categories.map((category) => [
-            category.id,
-            category.categoryName,
-        ])
+        categories.map((category) => [category.id, category.groupName])
     );
 };
 
 const validateCategory = async (categoryId) => {
-    if (!categoryId) return null;
+    if (!categoryId) {
+        throw httpError("Document category is required.");
+    }
 
-    const category = await prisma.document.findFirst({
+    const category = await prisma.itemGroup.findFirst({
         where: {
             id: categoryId,
-            isCategory: true,
+            isDocument: true,
             deletedAt: null,
             status: true,
         },
-        select: {
-            id: true,
-            categoryName: true,
-        },
+        select: { id: true, groupName: true },
     });
 
     if (!category) {
         throw httpError(
-            "Selected document category was not found or is inactive."
+            "Selected document category was not found, is inactive, or is not enabled for documents."
         );
     }
 
     return category;
 };
 
-const validateCategoryParent = async (
-    parentId,
-    currentCategoryId = null
-) => {
-    if (!parentId) return null;
+/* -------------------------------------------------------------------------- */
+/* ITEM GROUP CATEGORY LIST                                                   */
+/* -------------------------------------------------------------------------- */
 
-    if (currentCategoryId && parentId === currentCategoryId) {
-        throw httpError(
-            "A category cannot be its own parent."
-        );
+const getDocumentCategories = async (searchParams) => {
+    const { page, limit, skip } = getPagination(searchParams);
+
+    const query = searchParams.get("query")?.trim() || "";
+    const status = searchParams.get("status");
+    const createdBy = searchParams.get("createdBy");
+    const updatedBy = searchParams.get("updatedBy");
+    const requestedSort = searchParams.get("sort");
+
+    const sort = categorySortFields.includes(requestedSort)
+        ? requestedSort
+        : "groupName";
+
+    const dir =
+        searchParams.get("dir")?.toLowerCase() === "desc" ? "desc" : "asc";
+
+    const where = { deletedAt: null, isDocument: true };
+
+    if (status === "active") where.status = true;
+    else if (status === "inactive") where.status = false;
+
+    if (createdBy) where.createby = createdBy;
+    if (updatedBy) where.updateby = updatedBy;
+
+    applyDateRange(
+        where,
+        "createdAt",
+        searchParams.get("createdFrom"),
+        searchParams.get("createdTo"),
+        "Created"
+    );
+
+    applyDateRange(
+        where,
+        "updatedAt",
+        searchParams.get("updatedFrom"),
+        searchParams.get("updatedTo"),
+        "Updated"
+    );
+
+    if (query) {
+        where.OR = [
+            { groupName: { contains: query, mode: "insensitive" } },
+            { description: { contains: query, mode: "insensitive" } },
+        ];
     }
 
-    const parent = await prisma.document.findFirst({
-        where: {
-            id: parentId,
-            isCategory: true,
-            deletedAt: null,
-        },
-        select: {
-            id: true,
+    const [total, categories] = await Promise.all([
+        prisma.itemGroup.count({ where }),
+        prisma.itemGroup.findMany({
+            where,
+            orderBy: { [sort]: dir },
+            skip,
+            take: limit,
+        }),
+    ]);
+
+    const parentIds = [
+        ...new Set(categories.map((c) => c.parentId).filter(Boolean)),
+    ];
+
+    const parents = parentIds.length
+        ? await prisma.itemGroup.findMany({
+            where: { id: { in: parentIds } },
+            select: { id: true, groupName: true },
+        })
+        : [];
+
+    const parentMap = new Map(
+        parents.map((parent) => [parent.id, parent.groupName || "-"])
+    );
+
+    const data = categories.map((category) => ({
+        ...category,
+        categoryName: category.groupName,
+        parentName: category.parentId
+            ? parentMap.get(category.parentId) || "-"
+            : "",
+    }));
+
+    return jsonResponse({
+        success: true,
+        message: "Document categories fetched successfully.",
+        data,
+        pagination: {
+            total,
+            page,
+            limit,
+            totalPages: Math.ceil(total / limit),
         },
     });
-
-    if (!parent) {
-        throw httpError(
-            "Selected parent category was not found."
-        );
-    }
-
-    if (currentCategoryId) {
-        const categories = await prisma.document.findMany({
-            where: {
-                isCategory: true,
-                deletedAt: null,
-            },
-            select: {
-                id: true,
-                parentId: true,
-            },
-        });
-
-        const categoryMap = new Map(
-            categories.map((category) => [
-                category.id,
-                category.parentId,
-            ])
-        );
-
-        let currentParentId = parentId;
-        const visited = new Set();
-
-        while (currentParentId) {
-            if (currentParentId === currentCategoryId) {
-                throw httpError(
-                    "A category cannot be moved under its own child category."
-                );
-            }
-
-            if (visited.has(currentParentId)) {
-                break;
-            }
-
-            visited.add(currentParentId);
-            currentParentId =
-                categoryMap.get(currentParentId) || null;
-        }
-    }
-
-    return parent;
-};
-
-const formatDocument = (document, categoryNames = {}) => ({
-    ...document,
-
-    categoryName: document.categoryId
-        ? categoryNames[document.categoryId] || ""
-        : "",
-
-    attachments: normalizeArray(document.attachments),
-    tags: normalizeArray(document.tags),
-    customFields: document.customFields || {},
-
-    createdByName: document.createby || "",
-    updatedByName: document.updateby || "",
-});
-
-const getErrorResponse = (
-    error,
-    fallbackMessage
-) => {
-    console.error(fallbackMessage, error);
-
-    const status =
-        Number.isInteger(error?.status) &&
-        error.status >= 400 &&
-        error.status < 600
-            ? error.status
-            : 500;
-
-    return jsonResponse(
-        {
-            success: false,
-            message:
-                status === 500
-                    ? fallbackMessage
-                    : error.message,
-            error: error.message,
-        },
-        status
-    );
 };
 
 /* -------------------------------------------------------------------------- */
-/* GET: LIST DOCUMENTS OR CATEGORIES                                          */
+/* DOCUMENT / VERSION HELPERS                                                 */
+/* -------------------------------------------------------------------------- */
+
+const CURRENT_VERSION_INCLUDE = {
+    versions: {
+        where: {
+            isCurrent: true,
+            deletedAt: null,
+        },
+        take: 1,
+    },
+    _count: {
+        select: {
+            versions: {
+                where: {
+                    deletedAt: null,
+                },
+            },
+        },
+    },
+};
+
+const getCurrentVersion = (document) => document?.versions?.[0] || null;
+
+/* -------------------------------------------------------------------------- */
+/* USER NAMES (createby / updateby store user ids)                            */
+/* -------------------------------------------------------------------------- */
+
+// Prisma models searched (in order) to turn an id into a display name.
+// Change this list if your users live in a differently named model.
+const USER_MODEL_CANDIDATES = ["user", "staff"];
+
+const getDisplayName = (record) => {
+    const fullName = [record.firstName, record.lastName]
+        .filter(Boolean)
+        .join(" ");
+
+    return (
+        record.name ||
+        record.fullName ||
+        record.displayName ||
+        fullName ||
+        record.username ||
+        record.email ||
+        ""
+    );
+};
+
+const getUserNames = async (ids) => {
+    const unique = [...new Set(normalizeArray(ids).filter(Boolean).map(String))];
+    const names = {};
+
+    if (!unique.length) return names;
+
+    for (const modelName of USER_MODEL_CANDIDATES) {
+        const missing = unique.filter((id) => !names[id]);
+
+        if (!missing.length) break;
+
+        const model = prisma[modelName];
+
+        if (!model?.findMany) continue;
+
+        const attempts = [missing];
+
+        const numeric = missing.map(Number).filter(Number.isInteger);
+        if (numeric.length) attempts.push(numeric);
+
+        for (const idList of attempts) {
+            try {
+                const records = await model.findMany({
+                    where: { id: { in: idList } },
+                });
+
+                records.forEach((record) => {
+                    const name = getDisplayName(record);
+                    if (name) names[String(record.id)] = name;
+                });
+
+                break;
+            } catch {
+                // wrong id type for this model, try the next attempt
+            }
+        }
+    }
+
+    return names;
+};
+
+// Category names + user names for one or many documents.
+const getLookups = async (records) => {
+    const list = (Array.isArray(records) ? records : [records]).filter(Boolean);
+
+    const categoryIds = [
+        ...new Set(list.map((record) => record.categoryId).filter(Boolean)),
+    ];
+
+    const userIds = list.flatMap((record) => [record.createby, record.updateby]);
+
+    const [categoryNames, userNames] = await Promise.all([
+        getCategoryNames(categoryIds),
+        getUserNames(userIds),
+    ]);
+
+    return { categoryNames, userNames };
+};
+
+/*
+ * Response shape used by the list:
+ *   documentUrl          -> document-level URL            (Document.documentUrl)
+ *   description          -> document-level description    (Document.documentDescription)
+ *   versionDocumentUrl   -> current version URL           (DocumentVersion.documentUrl)
+ *   documentDescription  -> current version description
+ *   documentNumber, issueDate, validUntil, isLifetime, attachments
+ *                        -> current version fields
+ */
+const formatDocument = (document, lookups = {}) => {
+    const categoryNames = lookups.categoryNames || {};
+    const userNames = lookups.userNames || {};
+    const currentVersion = getCurrentVersion(document);
+
+    const { versions, _count, ...documentData } = document;
+
+    return {
+        ...documentData,
+
+        categoryName: document.categoryId
+            ? categoryNames[document.categoryId] || ""
+            : "",
+
+        // Document-level
+        documentUrl: document.documentUrl || "",
+        description: document.documentDescription || "",
+
+        versionId: currentVersion?.id || null,
+        versionNumber: currentVersion?.versionNumber || 0,
+        versionCount: _count?.versions || 0,
+
+        // Current-version level
+        documentNumber: currentVersion?.documentNumber || "",
+        versionDocumentUrl: currentVersion?.documentUrl || "",
+        documentDescription: currentVersion?.documentDescription || "",
+        issueDate: currentVersion?.issueDate || null,
+        validUntil: currentVersion?.isLifetime
+            ? null
+            : currentVersion?.validUntil || null,
+        isLifetime: currentVersion?.isLifetime || false,
+        attachments: normalizeArray(currentVersion?.attachments),
+
+        tags: normalizeArray(document.tags),
+        customFields: document.customFields || {},
+
+        createdByName:
+            userNames[String(document.createby)] || document.createby || "",
+        updatedByName:
+            userNames[String(document.updateby)] || document.updateby || "",
+    };
+};
+
+const compareValues = (a, b, direction = "asc") => {
+    const multiplier = direction === "desc" ? -1 : 1;
+
+    if (a === null || a === undefined) {
+        return b === null || b === undefined ? 0 : 1;
+    }
+
+    if (b === null || b === undefined) return -1;
+
+    const first = a instanceof Date ? a.getTime() : a;
+    const second = b instanceof Date ? b.getTime() : b;
+
+    if (typeof first === "string") {
+        return (
+            first.localeCompare(String(second), undefined, {
+                sensitivity: "base",
+            }) * multiplier
+        );
+    }
+
+    return (first < second ? -1 : first > second ? 1 : 0) * multiplier;
+};
+
+/* -------------------------------------------------------------------------- */
+/* VERSION HISTORY                                                            */
+/* -------------------------------------------------------------------------- */
+
+const getDocumentVersions = async (searchParams) => {
+    const documentId = searchParams.get("documentId");
+
+    if (!documentId) {
+        throw httpError("Document ID is required.");
+    }
+
+    const versions = await prisma.documentVersion.findMany({
+        where: {
+            documentId,
+            deletedAt: null,
+        },
+        orderBy: { versionNumber: "desc" },
+    });
+
+    const userNames = await getUserNames(
+        versions.flatMap((version) => [version.createby, version.updateby])
+    );
+
+    return jsonResponse({
+        success: true,
+        data: versions.map((version) => ({
+            ...version,
+            versionDocumentUrl: version.documentUrl || "",
+            attachments: normalizeArray(version.attachments),
+            createdByName:
+                userNames[String(version.createby)] || version.createby || "",
+            updatedByName:
+                userNames[String(version.updateby)] || version.updateby || "",
+        })),
+    });
+};
+
+/* -------------------------------------------------------------------------- */
+/* GET: DOCUMENTS / CATEGORIES / VERSIONS                                     */
 /* -------------------------------------------------------------------------- */
 
 export async function GET(request) {
     try {
         const { searchParams } = new URL(request.url);
 
-        const type =
-            searchParams.get("type") || "documents";
+        const type = searchParams.get("type") || "documents";
 
-        const isCategory = type === "categories";
+        if (type === "categories") {
+            return await getDocumentCategories(searchParams);
+        }
 
-        const query =
-            searchParams.get("query")?.trim() || "";
+        if (type === "versions") {
+            return await getDocumentVersions(searchParams);
+        }
 
+        const query = searchParams.get("query")?.trim() || "";
         const status = searchParams.get("status");
-
         const createdBy = searchParams.get("createdBy");
         const updatedBy = searchParams.get("updatedBy");
 
-        const createdFrom =
-            searchParams.get("createdFrom");
+        const { page, limit, skip } = getPagination(searchParams);
 
-        const createdTo =
-            searchParams.get("createdTo");
+        const requestedSort = searchParams.get("sort");
 
-        const updatedFrom =
-            searchParams.get("updatedFrom");
-
-        const updatedTo =
-            searchParams.get("updatedTo");
-
-        const { page, limit, skip } =
-            getPagination(searchParams);
-
-        const requestedSort =
-            searchParams.get("sort");
-
-        const sort = allowedSortFields.includes(
-            requestedSort
-        )
+        const sort = allowedSortFields.includes(requestedSort)
             ? requestedSort
             : "createdAt";
 
         const dir =
-            searchParams.get("dir")?.toLowerCase() === "asc"
-                ? "asc"
-                : "desc";
+            searchParams.get("dir")?.toLowerCase() === "asc" ? "asc" : "desc";
 
-        const where = {
-            deletedAt: null,
-            isCategory,
-        };
+        const where = { deletedAt: null, isCategory: false };
 
-        if (status === "active") {
-            where.status = true;
-        } else if (status === "inactive") {
-            where.status = false;
+        if (status === "active") where.status = true;
+        else if (status === "inactive") where.status = false;
+
+        if (createdBy) where.createby = createdBy;
+        if (updatedBy) where.updateby = updatedBy;
+
+        applyDateRange(
+            where,
+            "createdAt",
+            searchParams.get("createdFrom"),
+            searchParams.get("createdTo"),
+            "Created"
+        );
+
+        applyDateRange(
+            where,
+            "updatedAt",
+            searchParams.get("updatedFrom"),
+            searchParams.get("updatedTo"),
+            "Updated"
+        );
+        // Issue Date and Valid Until filters (current version only)
+        const currentVersionWhere = { isCurrent: true, deletedAt: null };
+
+        applyDateOnlyRange(
+            currentVersionWhere,
+            "issueDate",
+            searchParams.get("issueDateFrom"),
+            searchParams.get("issueDateTo"),
+            "Issue Date"
+        );
+
+        applyDateOnlyRange(
+            currentVersionWhere,
+            "validUntil",
+            searchParams.get("validUntilFrom"),
+            searchParams.get("validUntilTo"),
+            "Valid Until"
+        );
+
+        if (currentVersionWhere.issueDate || currentVersionWhere.validUntil) {
+            where.versions = { some: currentVersionWhere };
         }
-
-        if (createdBy) {
-            where.createby = createdBy;
-        }
-
-        if (updatedBy) {
-            where.updateby = updatedBy;
-        }
-
-        if (createdFrom || createdTo) {
-            where.createdAt = {};
-
-            if (createdFrom) {
-                const startDate = parseDate(
-                    createdFrom,
-                    "Created From"
-                );
-
-                startDate.setHours(0, 0, 0, 0);
-                where.createdAt.gte = startDate;
-            }
-
-            if (createdTo) {
-                const endDate = parseDate(
-                    createdTo,
-                    "Created To"
-                );
-
-                endDate.setHours(23, 59, 59, 999);
-                where.createdAt.lte = endDate;
-            }
-        }
-
-        if (updatedFrom || updatedTo) {
-            where.updatedAt = {};
-
-            if (updatedFrom) {
-                const startDate = parseDate(
-                    updatedFrom,
-                    "Updated From"
-                );
-
-                startDate.setHours(0, 0, 0, 0);
-                where.updatedAt.gte = startDate;
-            }
-
-            if (updatedTo) {
-                const endDate = parseDate(
-                    updatedTo,
-                    "Updated To"
-                );
-
-                endDate.setHours(23, 59, 59, 999);
-                where.updatedAt.lte = endDate;
-            }
-        }
-
         if (query) {
-            where.OR = isCategory
-                ? [
-                      {
-                          categoryName: {
-                              contains: query,
-                              mode: "insensitive",
-                          },
-                      },
-                      {
-                          description: {
-                              contains: query,
-                              mode: "insensitive",
-                          },
-                      },
-                  ]
-                : [
-                      {
-                          documentTitle: {
-                              contains: query,
-                              mode: "insensitive",
-                          },
-                      },
-                      {
-                          documentNumber: {
-                              contains: query,
-                              mode: "insensitive",
-                          },
-                      },
-                      {
-                          documentDescription: {
-                              contains: query,
-                              mode: "insensitive",
-                          },
-                      },
-                  ];
-        }
-
-        const [records, total] = await Promise.all([
-            prisma.document.findMany({
-                where,
-                orderBy: {
-                    [sort]: dir,
+            where.OR = [
+                { documentTitle: { contains: query, mode: "insensitive" } },
+                { documentUrl: { contains: query, mode: "insensitive" } },
+                {
+                    documentDescription: {
+                        contains: query,
+                        mode: "insensitive",
+                    },
                 },
-                skip,
-                take: limit,
-            }),
-
-            prisma.document.count({
-                where,
-            }),
-        ]);
-
-        const pagination = {
-            total,
-            page,
-            limit,
-            totalPages: Math.ceil(total / limit),
-        };
-
-        if (isCategory) {
-            return jsonResponse({
-                success: true,
-                data: records,
-                pagination,
-            });
+                {
+                    versions: {
+                        some: {
+                            isCurrent: true,
+                            deletedAt: null,
+                            OR: [
+                                {
+                                    documentNumber: {
+                                        contains: query,
+                                        mode: "insensitive",
+                                    },
+                                },
+                                {
+                                    documentUrl: {
+                                        contains: query,
+                                        mode: "insensitive",
+                                    },
+                                },
+                                {
+                                    documentDescription: {
+                                        contains: query,
+                                        mode: "insensitive",
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                },
+            ];
         }
 
-        const categoryIds = [
-            ...new Set(
-                records
-                    .map((record) => record.categoryId)
-                    .filter(Boolean)
-            ),
-        ];
+        let records;
+        let total;
 
-        const categoryNames =
-            await getCategoryNames(categoryIds);
+        if (VERSION_SORT_FIELDS.includes(sort)) {
+            // Version fields belong to a one-to-many relation, so sort in memory
+            // using the current version and then paginate.
+            const allRecords = await prisma.document.findMany({
+                where,
+                include: CURRENT_VERSION_INCLUDE,
+            });
+
+            allRecords.sort((a, b) =>
+                compareValues(
+                    getCurrentVersion(a)?.[sort] ?? null,
+                    getCurrentVersion(b)?.[sort] ?? null,
+                    dir
+                )
+            );
+
+            total = allRecords.length;
+            records = allRecords.slice(skip, skip + limit);
+        } else {
+            [records, total] = await Promise.all([
+                prisma.document.findMany({
+                    where,
+                    orderBy: { [sort]: dir },
+                    skip,
+                    take: limit,
+                    include: CURRENT_VERSION_INCLUDE,
+                }),
+                prisma.document.count({ where }),
+            ]);
+        }
+
+        const lookups = await getLookups(records);
 
         return jsonResponse({
             success: true,
-
-            data: records.map((record) =>
-                formatDocument(record, categoryNames)
-            ),
-
-            pagination,
+            data: records.map((record) => formatDocument(record, lookups)),
+            pagination: {
+                total,
+                page,
+                limit,
+                totalPages: Math.ceil(total / limit),
+            },
         });
     } catch (error) {
-        return getErrorResponse(
-            error,
-            "Failed to fetch documents."
-        );
+        return getErrorResponse(error, "Failed to fetch documents.");
     }
 }
 
 /* -------------------------------------------------------------------------- */
-/* POST: CREATE CATEGORY OR DOCUMENT                                          */
+/* POST: ADD VERSION (RENEWAL)                                                */
+/* body.action === "addVersion"                                               */
+/* -------------------------------------------------------------------------- */
+
+const handleAddVersion = async (request, body, files) => {
+    let uploaded = [];
+
+    try {
+        const userId = await getRequiredUserId();
+
+        const documentId = body.documentId || body.id;
+
+        if (!documentId) {
+            throw httpError("Document ID is required.");
+        }
+
+        const documentNumber = normalizeString(body.documentNumber);
+        validateDocumentNumber(documentNumber);
+
+        const versionDocumentUrl = normalizeUrl(
+            body.versionDocumentUrl,
+            "Version document URL"
+        );
+
+        const versionDescription =
+            normalizeString(body.documentDescription) || null;
+
+        const issueDate = parseDate(body.issueDate, "Issue Date");
+        // validateIssueDate(issueDate);
+
+        const isLifetime = normalizeBoolean(body.isLifetime, false);
+
+        const validUntil = isLifetime
+            ? null
+            : parseDate(body.validUntil, "Valid Until");
+
+        validateDocumentDates(issueDate, validUntil);
+
+        uploaded = await saveFiles(files);
+
+        const document = await runTransaction(async (tx) => {
+            const existing = await tx.document.findFirst({
+                where: { id: documentId, isCategory: false, deletedAt: null },
+                include: CURRENT_VERSION_INCLUDE,
+            });
+
+            if (!existing) {
+                throw httpError("Document not found.", 404);
+            }
+
+            const previousVersions = await tx.documentVersion.findMany({
+                where: {
+                    documentId,
+                    deletedAt: null,
+                },
+                select: {
+                    isLifetime: true,
+                    validUntil: true,
+                },
+            });
+
+            validateAgainstPreviousVersions(previousVersions, {
+                isLifetime,
+                validUntil,
+            });
+
+            const aggregate = await tx.documentVersion.aggregate({
+                where: { documentId },
+                _max: { versionNumber: true },
+            });
+
+            await tx.documentVersion.updateMany({
+                where: {
+                    documentId,
+                    isCurrent: true,
+                    deletedAt: null,
+                },
+                data: {
+                    isCurrent: false,
+                    updateby: userId,
+                    updatedAt: new Date(),
+                },
+            });
+
+            await tx.documentVersion.create({
+                data: {
+                    documentId,
+                    versionNumber: (aggregate._max.versionNumber || 0) + 1,
+                    documentNumber,
+                    documentUrl: versionDocumentUrl,
+                    documentDescription: versionDescription,
+                    issueDate,
+                    validUntil,
+                    isLifetime,
+                    attachments: uploaded,
+                    isCurrent: true,
+                    createby: userId,
+                },
+            });
+
+            await tx.document.update({
+                where: { id: documentId },
+                data: { updateby: userId, updatedAt: new Date() },
+            });
+
+            return tx.document.findUnique({
+                where: { id: documentId },
+                include: CURRENT_VERSION_INCLUDE,
+            });
+        });
+
+        uploaded = [];
+
+        const lookups = await getLookups([document]);
+
+        return jsonResponse(
+            {
+                success: true,
+                message: `Version ${getCurrentVersion(document)?.versionNumber} added successfully.`,
+                data: formatDocument(document, lookups),
+            },
+            201
+        );
+    } catch (error) {
+        if (uploaded.length) await deleteFiles(uploaded);
+
+        return getErrorResponse(error, "Failed to add document version.");
+    }
+};
+
+/* -------------------------------------------------------------------------- */
+/* POST: CREATE DOCUMENT + FIRST VERSION                                      */
 /* -------------------------------------------------------------------------- */
 
 export async function POST(request) {
     let uploaded = [];
 
     try {
-        const { body, files } =
-            await parseRequestBody(request);
+        const { body, files } = await parseRequestBody(request);
 
-        const userId = getUserId(request);
+        if (body.action === "addVersion") {
+            return await handleAddVersion(request, body, files);
+        }
 
-        const isCategory = body.isCategory === true;
+        const userId = await getRequiredUserId();
+
+        if (normalizeBoolean(body.isCategory, false)) {
+            throw httpError(
+                "Document categories must be created in Item Group with the Document option enabled."
+            );
+        }
 
         if (
             body.customFields !== undefined &&
             !isValidObject(body.customFields)
         ) {
-            throw httpError(
-                "Custom fields must be a valid object."
-            );
+            throw httpError("Custom fields must be a valid object.");
         }
 
-        const status = normalizeBoolean(
-            body.status,
-            true
-        );
-
-        const isDefault = normalizeBoolean(
-            body.isDefault,
-            false
-        );
-
-        /* ---------------------------- CATEGORY ---------------------------- */
-
-        if (isCategory) {
-            const categoryName = normalizeString(
-                body.categoryName
-            );
-
-            if (!categoryName) {
-                throw httpError(
-                    "Category name is required."
-                );
-            }
-
-            const existingCategory =
-                await prisma.document.findFirst({
-                    where: {
-                        isCategory: true,
-                        deletedAt: null,
-                        categoryName: {
-                            equals: categoryName,
-                            mode: "insensitive",
-                        },
-                    },
-                });
-
-            if (existingCategory) {
-                throw httpError(
-                    "This category already exists.",
-                    409
-                );
-            }
-
-            await validateCategoryParent(
-                body.parentId || null
-            );
-
-            const category =
-                await prisma.$transaction(async (tx) => {
-                    if (isDefault) {
-                        await tx.document.updateMany({
-                            where: {
-                                isCategory: true,
-                                isDefault: true,
-                                deletedAt: null,
-                            },
-                            data: {
-                                isDefault: false,
-                            },
-                        });
-                    }
-
-                    return tx.document.create({
-                        data: {
-                            isCategory: true,
-                            categoryName,
-                            description:
-                                normalizeString(
-                                    body.description
-                                ) || null,
-                            parentId:
-                                body.parentId || null,
-                            status,
-                            isDefault,
-                            customFields:
-                                body.customFields || {},
-                            createby: userId,
-                        },
-                    });
-                });
-
-            return jsonResponse(
-                {
-                    success: true,
-                    message:
-                        "Category created successfully.",
-                    data: category,
-                },
-                201
-            );
-        }
-
-        /* ---------------------------- DOCUMENT --------------------------- */
-
-        const documentTitle = normalizeString(
-            body.documentTitle
-        );
+        const documentTitle = normalizeString(body.documentTitle);
 
         if (!documentTitle) {
-            throw httpError(
-                "Document title is required."
-            );
+            throw httpError("Document title is required.");
         }
 
         if (documentTitle.length > 255) {
-            throw httpError(
-                "Document title cannot exceed 255 characters."
-            );
+            throw httpError("Document title cannot exceed 255 characters.");
         }
 
-        const documentNumber =
-            normalizeString(body.documentNumber);
+        // Document-level URL (optional)
+        const documentUrl = normalizeUrl(body.documentUrl, "Document URL");
 
-        if (documentNumber.length > 100) {
-            throw httpError(
-                "Document number cannot exceed 100 characters."
-            );
+        // Document-level description is required.
+        const description = normalizeString(body.description);
+
+        if (!description) {
+            throw httpError("Description is required.");
         }
 
-        await validateCategory(
-            body.categoryId || null
+        const categoryId = body.categoryId || null;
+        await validateCategory(categoryId);
+
+        // Version-level fields
+        const documentNumber = normalizeString(body.documentNumber);
+        validateDocumentNumber(documentNumber);
+
+        const versionDocumentUrl = normalizeUrl(
+            body.versionDocumentUrl,
+            "Version document URL"
         );
 
-        const issueDate = parseDate(
-            body.issueDate,
-            "Issue Date"
-        );
+        const versionDescription =
+            normalizeString(body.documentDescription) || null;
 
-        const validUntil = parseDate(
-            body.validUntil,
-            "Valid Until"
-        );
+        const issueDate = parseDate(body.issueDate, "Issue Date");
+        // validateIssueDate(issueDate);
 
-        validateDocumentDates(
-            issueDate,
-            validUntil
-        );
+        const isLifetime = normalizeBoolean(body.isLifetime, false);
+
+        const validUntil = isLifetime
+            ? null
+            : parseDate(body.validUntil, "Valid Until");
+
+        validateDocumentDates(issueDate, validUntil);
+
+        const status = normalizeBoolean(body.status, true);
+        const isDefault = normalizeBoolean(body.isDefault, false);
 
         uploaded = await saveFiles(files);
 
-        let document;
+        const document = await runTransaction(async (tx) => {
+            if (isDefault) {
+                await tx.document.updateMany({
+                    where: {
+                        isCategory: false,
+                        isDefault: true,
+                        deletedAt: null,
+                    },
+                    data: {
+                        isDefault: false,
+                        updateby: userId,
+                        updatedAt: new Date(),
+                    },
+                });
+            }
 
-        try {
-            document = await prisma.$transaction(
-                async (tx) => {
-                    if (isDefault) {
-                        await tx.document.updateMany({
-                            where: {
-                                isCategory: false,
-                                isDefault: true,
-                                deletedAt: null,
-                            },
-                            data: {
-                                isDefault: false,
-                            },
-                        });
-                    }
+            return tx.document.create({
+                data: {
+                    isCategory: false,
+                    documentTitle,
+                    documentUrl,
+                    documentDescription: description,
+                    categoryId,
+                    customFields: body.customFields || {},
+                    tags: normalizeArray(body.tags),
+                    status,
+                    isDefault,
+                    createby: userId,
 
-                    return tx.document.create({
-                        data: {
-                            isCategory: false,
-
-                            documentTitle,
-
-                            documentNumber:
-                                documentNumber || null,
-
-                            documentDescription:
-                                normalizeString(
-                                    body.documentDescription
-                                ) || null,
-
-                            categoryId:
-                                body.categoryId || null,
-
+                    versions: {
+                        create: {
+                            versionNumber: 1,
+                            documentNumber,
+                            documentUrl: versionDocumentUrl,
+                            documentDescription: versionDescription,
                             issueDate,
                             validUntil,
-
+                            isLifetime,
                             attachments: uploaded,
-
-                            tags: normalizeArray(
-                                body.tags
-                            ),
-
-                            customFields:
-                                body.customFields || {},
-
-                            status,
-                            isDefault,
-
+                            isCurrent: true,
                             createby: userId,
                         },
-                    });
-                }
-            );
-        } catch (error) {
-            await deleteFiles(uploaded);
-            uploaded = [];
-            throw error;
-        }
+                    },
+                },
+                include: CURRENT_VERSION_INCLUDE,
+            });
+        });
 
-        const categoryNames =
-            await getCategoryNames(
-                document.categoryId
-                    ? [document.categoryId]
-                    : []
-            );
+        uploaded = [];
+
+        const lookups = await getLookups([document]);
 
         return jsonResponse(
             {
                 success: true,
-                message:
-                    "Document created successfully.",
-                data: formatDocument(
-                    document,
-                    categoryNames
-                ),
+                message: "Document created successfully.",
+                data: formatDocument(document, lookups),
             },
             201
         );
     } catch (error) {
-        // Clean up uploaded files if creation fails.
-        if (uploaded.length) {
-            await deleteFiles(uploaded);
-        }
+        if (uploaded.length) await deleteFiles(uploaded);
 
-        return getErrorResponse(
-            error,
-            "Failed to create document."
-        );
+        return getErrorResponse(error, "Failed to create document.");
     }
 }
 
 /* -------------------------------------------------------------------------- */
-/* PUT: UPDATE CATEGORY OR DOCUMENT                                           */
+/* PUT: EDIT DOCUMENT (CORRECTS THE CURRENT VERSION IN PLACE)                 */
+/* Renewals must use POST { action: "addVersion" }.                           */
 /* -------------------------------------------------------------------------- */
 
 export async function PUT(request) {
     let uploaded = [];
 
     try {
-        const { body, files } =
-            await parseRequestBody(request);
+        const { body, files } = await parseRequestBody(request);
 
         const id = body.id;
 
         if (!id) {
-            throw httpError(
-                "Record ID is required."
-            );
+            throw httpError("Record ID is required.");
         }
 
-        const existing =
-            await prisma.document.findFirst({
-                where: {
-                    id,
-                    deletedAt: null,
-                },
-            });
+        const existing = await prisma.document.findFirst({
+            where: { id, isCategory: false, deletedAt: null },
+            include: CURRENT_VERSION_INCLUDE,
+        });
 
         if (!existing) {
-            throw httpError(
-                "Record not found.",
-                404
-            );
+            throw httpError("Document not found.", 404);
         }
 
-        const userId = getUserId(request);
+        const userId = await getRequiredUserId();
 
         if (
             body.customFields !== undefined &&
             !isValidObject(body.customFields)
         ) {
-            throw httpError(
-                "Custom fields must be a valid object."
-            );
+            throw httpError("Custom fields must be a valid object.");
         }
 
-        /* ---------------------------- CATEGORY ---------------------------- */
+        const currentVersion = getCurrentVersion(existing);
 
-        if (existing.isCategory) {
-            const categoryName =
-                body.categoryName !== undefined
-                    ? normalizeString(body.categoryName)
-                    : existing.categoryName;
-
-            if (!categoryName) {
-                throw httpError(
-                    "Category name is required."
-                );
-            }
-
-            const duplicate =
-                await prisma.document.findFirst({
-                    where: {
-                        id: {
-                            not: id,
-                        },
-                        isCategory: true,
-                        deletedAt: null,
-                        categoryName: {
-                            equals: categoryName,
-                            mode: "insensitive",
-                        },
-                    },
-                });
-
-            if (duplicate) {
-                throw httpError(
-                    "Category already exists.",
-                    409
-                );
-            }
-
-            const parentId =
-                body.parentId !== undefined
-                    ? body.parentId || null
-                    : existing.parentId;
-
-            await validateCategoryParent(
-                parentId,
-                id
-            );
-
-            const isDefault =
-                body.isDefault !== undefined
-                    ? normalizeBoolean(
-                          body.isDefault,
-                          existing.isDefault
-                      )
-                    : existing.isDefault;
-
-            const category =
-                await prisma.$transaction(async (tx) => {
-                    if (isDefault) {
-                        await tx.document.updateMany({
-                            where: {
-                                id: {
-                                    not: id,
-                                },
-                                isCategory: true,
-                                isDefault: true,
-                                deletedAt: null,
-                            },
-                            data: {
-                                isDefault: false,
-                            },
-                        });
-                    }
-
-                    return tx.document.update({
-                        where: {
-                            id,
-                        },
-
-                        data: {
-                            categoryName,
-
-                            description:
-                                body.description !== undefined
-                                    ? normalizeString(
-                                          body.description
-                                      ) || null
-                                    : existing.description,
-
-                            parentId,
-
-                            status:
-                                body.status !== undefined
-                                    ? normalizeBoolean(
-                                          body.status,
-                                          existing.status
-                                      )
-                                    : existing.status,
-
-                            isDefault,
-
-                            customFields:
-                                body.customFields !== undefined
-                                    ? body.customFields
-                                    : existing.customFields,
-
-                            updateby: userId,
-                        },
-                    });
-                });
-
-            return jsonResponse({
-                success: true,
-                message:
-                    "Category updated successfully.",
-                data: category,
-            });
-        }
-
-        /* ---------------------------- DOCUMENT --------------------------- */
+        /* ---------------- Document-level fields ---------------- */
 
         const documentTitle =
             body.documentTitle !== undefined
@@ -1069,27 +1321,17 @@ export async function PUT(request) {
                 : existing.documentTitle;
 
         if (!documentTitle) {
-            throw httpError(
-                "Document title is required."
-            );
+            throw httpError("Document title is required.");
         }
 
         if (documentTitle.length > 255) {
-            throw httpError(
-                "Document title cannot exceed 255 characters."
-            );
+            throw httpError("Document title cannot exceed 255 characters.");
         }
 
-        const documentNumber =
-            body.documentNumber !== undefined
-                ? normalizeString(body.documentNumber)
-                : existing.documentNumber || "";
-
-        if (documentNumber.length > 100) {
-            throw httpError(
-                "Document number cannot exceed 100 characters."
-            );
-        }
+        const documentUrl =
+            body.documentUrl !== undefined
+                ? normalizeUrl(body.documentUrl, "Document URL")
+                : existing.documentUrl || null;
 
         const categoryId =
             body.categoryId !== undefined
@@ -1098,175 +1340,207 @@ export async function PUT(request) {
 
         await validateCategory(categoryId);
 
-        const issueDate =
-            body.issueDate !== undefined
-                ? parseDate(
-                      body.issueDate,
-                      "Issue Date"
-                  )
-                : existing.issueDate;
+        const description =
+            body.description !== undefined
+                ? normalizeString(body.description)
+                : existing.documentDescription || "";
 
-        const validUntil =
-            body.validUntil !== undefined
-                ? parseDate(
-                      body.validUntil,
-                      "Valid Until"
-                  )
-                : existing.validUntil;
-
-        validateDocumentDates(
-            issueDate,
-            validUntil
-        );
+        if (!description) {
+            throw httpError("Description is required.");
+        }
 
         const status =
             body.status !== undefined
-                ? normalizeBoolean(
-                      body.status,
-                      existing.status
-                  )
+                ? normalizeBoolean(body.status, existing.status)
                 : existing.status;
 
         const isDefault =
             body.isDefault !== undefined
-                ? normalizeBoolean(
-                      body.isDefault,
-                      existing.isDefault
-                  )
+                ? normalizeBoolean(body.isDefault, existing.isDefault)
                 : existing.isDefault;
 
-        const currentFiles = normalizeArray(
-            existing.attachments
-        );
+        const tags =
+            body.tags !== undefined
+                ? normalizeArray(body.tags)
+                : normalizeArray(existing.tags);
 
-        const attachmentListProvided =
-            Array.isArray(body.existingAttachments);
+        const customFields =
+            body.customFields !== undefined
+                ? body.customFields
+                : existing.customFields || {};
+
+        /* ---------------- Current-version fields ---------------- */
+
+        const documentNumber =
+            body.documentNumber !== undefined
+                ? normalizeString(body.documentNumber)
+                : currentVersion?.documentNumber || "";
+
+        validateDocumentNumber(documentNumber);
+
+        const versionDocumentUrl =
+            body.versionDocumentUrl !== undefined
+                ? normalizeUrl(body.versionDocumentUrl, "Version document URL")
+                : currentVersion?.documentUrl || null;
+
+        const versionDescription =
+            body.documentDescription !== undefined
+                ? normalizeString(body.documentDescription) || null
+                : currentVersion?.documentDescription || null;
+
+        const issueDate =
+            body.issueDate !== undefined
+                ? parseDate(body.issueDate, "Issue Date")
+                : currentVersion?.issueDate || null;
+        // validateIssueDate(issueDate);
+
+        const isLifetime =
+            body.isLifetime !== undefined
+                ? normalizeBoolean(
+                    body.isLifetime,
+                    currentVersion?.isLifetime || false
+                )
+                : currentVersion?.isLifetime || false;
+
+        const validUntil = isLifetime
+            ? null
+            : body.validUntil !== undefined
+                ? parseDate(body.validUntil, "Valid Until")
+                : currentVersion?.validUntil || null;
+
+        validateDocumentDates(issueDate, validUntil);
+
+        // The edited valid-until must still respect the previous version.
+        if (currentVersion) {
+            const previousVersions = await prisma.documentVersion.findMany({
+                where: {
+                    documentId: id,
+                    id: { not: currentVersion.id },
+                    deletedAt: null,
+                },
+                select: {
+                    isLifetime: true,
+                    validUntil: true,
+                },
+            });
+
+            validateAgainstPreviousVersions(previousVersions, {
+                isLifetime,
+                validUntil,
+            });
+        }
+
+        /* ---------------- Attachments ---------------- */
+
+        const currentFiles = normalizeArray(currentVersion?.attachments);
+
+        const attachmentListProvided = Array.isArray(body.existingAttachments);
 
         const keepUrls = attachmentListProvided
             ? new Set(
-                  body.existingAttachments
-                      .map((file) => file?.url)
-                      .filter(Boolean)
-              )
+                body.existingAttachments
+                    .map((file) => file?.url)
+                    .filter((url) => typeof url === "string")
+            )
             : null;
 
         const kept = attachmentListProvided
-            ? currentFiles.filter((file) =>
-                  keepUrls.has(file.url)
-              )
+            ? currentFiles.filter((file) => keepUrls.has(file.url))
             : currentFiles;
 
         const removed = attachmentListProvided
-            ? currentFiles.filter(
-                  (file) => !keepUrls.has(file.url)
-              )
+            ? currentFiles.filter((file) => !keepUrls.has(file.url))
             : [];
 
         uploaded = await saveFiles(files);
 
-        let document;
+        const nextAttachments = [...kept, ...uploaded];
 
-        try {
-            document = await prisma.$transaction(
-                async (tx) => {
-                    if (isDefault) {
-                        await tx.document.updateMany({
-                            where: {
-                                id: {
-                                    not: id,
-                                },
-                                isCategory: false,
-                                isDefault: true,
-                                deletedAt: null,
-                            },
-                            data: {
-                                isDefault: false,
-                            },
-                        });
-                    }
+        const document = await runTransaction(async (tx) => {
+            if (isDefault) {
+                await tx.document.updateMany({
+                    where: {
+                        id: { not: id },
+                        isCategory: false,
+                        isDefault: true,
+                        deletedAt: null,
+                    },
+                    data: { isDefault: false },
+                });
+            }
 
-                    return tx.document.update({
-                        where: {
-                            id,
-                        },
+            await tx.document.update({
+                where: { id },
+                data: {
+                    documentTitle,
+                    documentUrl,
+                    documentDescription: description,
+                    categoryId,
+                    tags,
+                    customFields,
+                    status,
+                    isDefault,
+                    updateby: userId,
+                    updatedAt: new Date(),
+                },
+            });
 
-                        data: {
-                            documentTitle,
+            const versionData = {
+                documentNumber,
+                documentUrl: versionDocumentUrl,
+                documentDescription: versionDescription,
+                issueDate,
+                validUntil,
+                isLifetime,
+                attachments: nextAttachments,
+            };
 
-                            documentNumber:
-                                documentNumber || null,
+            if (currentVersion) {
+                await tx.documentVersion.update({
+                    where: { id: currentVersion.id },
+                    data: {
+                        ...versionData,
+                        updateby: userId,
+                        updatedAt: new Date(),
+                    },
+                });
+            } else {
+                // Legacy document without any version: create version 1.
+                await tx.documentVersion.create({
+                    data: {
+                        documentId: id,
+                        versionNumber: 1,
+                        ...versionData,
+                        isCurrent: true,
+                        createby: userId,
+                    },
+                });
+            }
 
-                            documentDescription:
-                                body.documentDescription !== undefined
-                                    ? normalizeString(
-                                          body.documentDescription
-                                      ) || null
-                                    : existing.documentDescription,
+            return tx.document.findUnique({
+                where: { id },
+                include: CURRENT_VERSION_INCLUDE,
+            });
+        });
 
-                            categoryId,
+        uploaded = [];
 
-                            issueDate,
-                            validUntil,
-
-                            attachments: [
-                                ...kept,
-                                ...uploaded,
-                            ],
-
-                            tags:
-                                body.tags !== undefined
-                                    ? normalizeArray(body.tags)
-                                    : normalizeArray(
-                                          existing.tags
-                                      ),
-
-                            customFields:
-                                body.customFields !== undefined
-                                    ? body.customFields
-                                    : existing.customFields,
-
-                            status,
-                            isDefault,
-
-                            updateby: userId,
-                        },
-                    });
-                }
-            );
-        } catch (error) {
-            await deleteFiles(uploaded);
-            uploaded = [];
-            throw error;
+        // Files removed from the current version belong only to that version.
+        if (removed.length) {
+            await deleteFiles(removed);
         }
 
-        // Delete removed physical files only after DB update succeeds.
-        await deleteFiles(removed);
-
-        const categoryNames =
-            await getCategoryNames(
-                document.categoryId
-                    ? [document.categoryId]
-                    : []
-            );
+        const lookups = await getLookups([document]);
 
         return jsonResponse({
             success: true,
-            message:
-                "Document updated successfully.",
-            data: formatDocument(
-                document,
-                categoryNames
-            ),
+            message: "Document updated successfully.",
+            data: formatDocument(document, lookups),
         });
     } catch (error) {
-        if (uploaded.length) {
-            await deleteFiles(uploaded);
-        }
+        if (uploaded.length) await deleteFiles(uploaded);
 
-        return getErrorResponse(
-            error,
-            "Failed to update document."
-        );
+        return getErrorResponse(error, "Failed to update document.");
     }
 }
 
@@ -1274,67 +1548,51 @@ export async function PUT(request) {
 /* PATCH: SINGLE OR BULK STATUS UPDATE                                        */
 /* -------------------------------------------------------------------------- */
 
+const extractIds = (body) =>
+    Array.isArray(body.ids)
+        ? [
+            ...new Set(
+                body.ids.filter(
+                    (id) => typeof id === "string" && id.trim()
+                )
+            ),
+        ]
+        : body.id
+            ? [body.id]
+            : [];
+
 export async function PATCH(request) {
     try {
-        const { body } =
-            await parseRequestBody(request);
+        const { body } = await parseRequestBody(request);
 
-        const userId = getUserId(request);
+        const userId = await getRequiredUserId();
 
-        if (
-            body.status !== true &&
-            body.status !== false
-        ) {
-            throw httpError(
-                "A valid status is required."
-            );
+        if (body.status !== true && body.status !== false) {
+            throw httpError("A valid status is required.");
         }
 
-        const ids = Array.isArray(body.ids)
-            ? [
-                  ...new Set(
-                      body.ids.filter(
-                          (id) =>
-                              typeof id === "string" &&
-                              id.trim()
-                      )
-                  ),
-              ]
-            : body.id
-              ? [body.id]
-              : [];
+        const ids = extractIds(body);
 
         if (!ids.length) {
-            throw httpError(
-                "At least one record ID is required."
-            );
+            throw httpError("At least one record ID is required.");
         }
 
-        const result =
-            await prisma.document.updateMany({
-                where: {
-                    id: {
-                        in: ids,
-                    },
-                    deletedAt: null,
-                },
-
-                data: {
-                    status: body.status,
-                    updateby: userId,
-                },
-            });
+        const result = await prisma.document.updateMany({
+            where: { id: { in: ids }, isCategory: false, deletedAt: null },
+            data: {
+                status: body.status,
+                updateby: userId,
+                updatedAt: new Date(),
+            },
+        });
 
         return jsonResponse({
             success: true,
-            message: `${result.count} record(s) updated successfully.`,
+            message: `${result.count} document(s) updated successfully.`,
             count: result.count,
         });
     } catch (error) {
-        return getErrorResponse(
-            error,
-            "Failed to update document status."
-        );
+        return getErrorResponse(error, "Failed to update document status.");
     }
 }
 
@@ -1344,117 +1602,71 @@ export async function PATCH(request) {
 
 export async function DELETE(request) {
     try {
-        const { body } =
-            await parseRequestBody(request);
+        const { body } = await parseRequestBody(request);
 
-        const ids = Array.isArray(body.ids)
-            ? [
-                  ...new Set(
-                      body.ids.filter(
-                          (id) =>
-                              typeof id === "string" &&
-                              id.trim()
-                      )
-                  ),
-              ]
-            : body.id
-              ? [body.id]
-              : [];
+        const userId = await getRequiredUserId();
+        const ids = extractIds(body);
 
         if (!ids.length) {
-            throw httpError(
-                "At least one record ID is required."
-            );
+            throw httpError("At least one record ID is required.");
         }
 
-        const records =
-            await prisma.document.findMany({
+        const now = new Date();
+
+        const result = await runTransaction(async (tx) => {
+            const records = await tx.document.findMany({
                 where: {
-                    id: {
-                        in: ids,
-                    },
+                    id: { in: ids },
+                    isCategory: false,
                     deletedAt: null,
                 },
-
-                select: {
-                    id: true,
-                    isCategory: true,
-                },
+                select: { id: true },
             });
 
-        const categoryIds = records
-            .filter((record) => record.isCategory)
-            .map((record) => record.id);
-
-        if (categoryIds.length) {
-            const [childCategories, linkedDocuments] =
-                await Promise.all([
-                    prisma.document.count({
-                        where: {
-                            isCategory: true,
-                            parentId: {
-                                in: categoryIds,
-                            },
-                            id: {
-                                notIn: ids,
-                            },
-                            deletedAt: null,
-                        },
-                    }),
-
-                    prisma.document.count({
-                        where: {
-                            isCategory: false,
-                            categoryId: {
-                                in: categoryIds,
-                            },
-                            id: {
-                                notIn: ids,
-                            },
-                            deletedAt: null,
-                        },
-                    }),
-                ]);
-
-            if (childCategories > 0) {
-                throw httpError(
-                    "Cannot delete this category because it contains child categories. Delete or move the child categories first.",
-                    409
-                );
+            if (!records.length) {
+                throw httpError("No active documents were found.", 404);
             }
 
-            if (linkedDocuments > 0) {
-                throw httpError(
-                    "Cannot delete this category because documents are assigned to it. Move or delete those documents first.",
-                    409
-                );
-            }
-        }
+            const documentIds = records.map((record) => record.id);
 
-        const result =
-            await prisma.document.updateMany({
+            // Soft-delete all active versions.
+            await tx.documentVersion.updateMany({
                 where: {
-                    id: {
-                        in: ids,
-                    },
+                    documentId: { in: documentIds },
                     deletedAt: null,
                 },
-
                 data: {
-                    deletedAt: new Date(),
-                    status: false,
+                    deletedAt: now,
+                    isCurrent: false,
+                    updateby: userId,
+                    updatedAt: now,
                 },
             });
+
+            // Soft-delete documents.
+            const deletedDocuments = await tx.document.updateMany({
+                where: {
+                    id: { in: documentIds },
+                    isCategory: false,
+                    deletedAt: null,
+                },
+                data: {
+                    deletedAt: now,
+                    status: false,
+                    updateby: userId,
+                    updatedAt: now,
+                },
+            });
+
+            return deletedDocuments;
+        });
 
         return jsonResponse({
             success: true,
-            message: `${result.count} record(s) deleted successfully.`,
+            message: `${result.count} document(s) deleted successfully.`,
             count: result.count,
         });
     } catch (error) {
-        return getErrorResponse(
-            error,
-            "Failed to delete document(s)."
-        );
+        return getErrorResponse(error, "Failed to delete document(s).");
     }
 }

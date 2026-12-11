@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -7,27 +6,33 @@ import { getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import * as XLSX from "xlsx";
 
 import {
+  Bookmark,
+  BookmarkPlus,
+  Check,
   CheckCircle,
+  ChevronDown,
   Copy,
   Ellipsis,
   Eye,
-  FileSpreadsheet,
   Funnel,
-  Info,
   Mail,
   Pencil,
   Plus,
+  Info,
   RefreshCw,
   Search,
-  Settings2,
+  Star,
   Trash2,
+  Settings2,
   X,
+  FileSpreadsheet,
   XCircle,
 } from "lucide-react";
 
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/lib/api";
@@ -74,6 +79,7 @@ import UnitViewDialog from "./unit-view-dialog";
 import UnitDeleteDialog from "./unit-delete-dialog";
 import { StoreClientFiltersSheet } from "./sheet/filters-sheet";
 
+import ReportTemplateDialog from "./report-template-dialog";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 
@@ -266,18 +272,10 @@ const UnitList = () => {
   // TABLE STATE
   // ===================================================
 
-  const [pagination, setPagination] = useState({
-    pageIndex: 0,
-    pageSize: 10,
-  });
+  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10, });
 
-  const [sorting, setSorting] = useState([
-    {
-      id: "unitName",
-      asc: true,
-    },
-  ]);
-
+  const [sorting, setSorting] = useState([{ id: "unitName", desc: false, },]);
+  const [columnVisibility, setColumnVisibility] = useState({});
   // ===================================================
   // SEARCH AND FILTERS
   // ===================================================
@@ -367,6 +365,16 @@ const UnitList = () => {
   const [copyUnitName, setCopyUnitName] = useState("");
   const [copyAbbreviation, setCopyAbbreviation] = useState("");
   const [copyLoading, setCopyLoading] = useState(false);
+
+  // ===================================================
+  // REPORT TEMPLATES
+  // ===================================================
+
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  const [reportDraftFilters, setReportDraftFilters] = useState(null);
+  const [activeReportTemplate, setActiveReportTemplate] = useState(null);
+  const [deletingReportId, setDeletingReportId] = useState(null);
+  const defaultTemplateAppliedRef = useRef(false);
 
   // ===================================================
   // REFRESH
@@ -545,6 +553,63 @@ const UnitList = () => {
 
   const units = data?.data || [];
   const totalRecords = Number(data?.pagination?.total || 0);
+
+  // ===================================================
+  // SAVED REPORT TEMPLATES
+  // ===================================================
+
+  const { data: reportTemplatesData, isLoading: reportTemplatesLoading } =
+    useQuery({
+      queryKey: ["report-templates", "Unit"],
+      queryFn: async () => {
+        const response = await apiFetch(
+          "/api/inventory/report?moduleName=Unit",
+        );
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error(
+            result.message || "Failed to load report templates.",
+          );
+        }
+
+        return result.data || [];
+      },
+      staleTime: 30000,
+    });
+
+  const reportTemplates = useMemo(
+    () => reportTemplatesData || [],
+    [reportTemplatesData],
+  );
+
+  const { data: filterUsersData } = useQuery({
+    queryKey: ["inventory-filter-users"],
+    queryFn: async () => {
+      const response = await apiFetch("/api/inventory/filter-users");
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        return [];
+      }
+
+      return result.data || [];
+    },
+    enabled: Boolean(
+      reportDialogOpen || createdByFilter || updatedByFilter,
+    ),
+    staleTime: 60000,
+  });
+
+  const filterUserLabels = useMemo(() => {
+    const labels = {};
+    (filterUsersData || []).forEach((user) => {
+      if (user?.id) {
+        labels[String(user.id)] = user.name || user.email || String(user.id);
+      }
+    });
+    return labels;
+  }, [filterUsersData]);
   // ===================================================
   // DYNAMIC CUSTOM FIELD KEYS FROM LOCATION API
   // ===================================================
@@ -1607,7 +1672,7 @@ const UnitList = () => {
 
         size: 48,
         enableSorting: false,
-        enableHiding: false,
+        enableHiding: true,
       },
 
       {
@@ -1623,7 +1688,7 @@ const UnitList = () => {
         ),
 
         size: 120,
-        enableHiding: false,
+        enableHiding: true,
       },
 
       {
@@ -1902,7 +1967,321 @@ const UnitList = () => {
       handleDelete,
     ],
   );
+  const columnLabels = useMemo(() => {
+    const labels = {};
+    columns.forEach((col) => {
+      const id = col.id || col.accessorKey;
+      if (!id || id === "select" || id === "actions") return;
+      labels[id] = col.meta?.headerTitle || id;
+    });
+    return labels;
+  }, [columns]);
 
+  const visibleColumnIds = useMemo(() => {
+    return columns
+      .map((col) => col.id || col.accessorKey)
+      .filter(
+        (id) =>
+          id &&
+          id !== "select" &&
+          id !== "actions" &&
+          columnVisibility[id] !== false,
+      );
+  }, [columns, columnVisibility]);
+
+  const applyReportTemplate = useCallback(
+    (template, { silent = false } = {}) => {
+      if (!template) return;
+
+      const filters = template.filterOptions || {};
+      const nextSearch = String(
+        filters.search ?? filters.query ?? "",
+      ).trim();
+
+      setSearchInput(nextSearch);
+      setSearchQuery(nextSearch);
+      setStatusFilter(filters.status || "all");
+      setCreatedFrom(filters.createdFrom || "");
+      setCreatedTo(filters.createdTo || "");
+      setUpdatedFrom(filters.updatedFrom || "");
+      setUpdatedTo(filters.updatedTo || "");
+      setCreatedByFilter(filters.createdBy || "");
+      setUpdatedByFilter(filters.updatedBy || "");
+
+      if (Array.isArray(template.columns) && template.columns.length > 0) {
+        const visibleSet = new Set(template.columns);
+        const nextVisibility = {};
+
+        columns.forEach((col) => {
+          const colId = col.id || col.accessorKey;
+          if (
+            !colId ||
+            colId === "select" ||
+            colId === "actions" ||
+            col.enableHiding === false
+          ) {
+            return;
+          }
+          nextVisibility[colId] = visibleSet.has(colId);
+        });
+
+        setColumnVisibility(nextVisibility);
+      } else {
+        setColumnVisibility({});
+      }
+
+      if (Array.isArray(template.sortBy) && template.sortBy.length > 0) {
+        setSorting(
+          template.sortBy
+            .filter((item) => item?.id)
+            .map((item) => ({
+              id: item.id,
+              desc: Boolean(item.desc),
+            })),
+        );
+      } else if (
+        template.sortBy &&
+        typeof template.sortBy === "object" &&
+        template.sortBy.field
+      ) {
+        setSorting([
+          {
+            id: template.sortBy.field,
+            desc: template.sortBy.order === "desc",
+          },
+        ]);
+      }
+
+      setPagination((prev) =>
+        prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+      );
+      setActiveReportTemplate(template);
+
+      if (!silent) {
+        showSuccess(
+          `Applied template "${template.name}".`,
+          "unit-report-template",
+        );
+      }
+    },
+    [columns],
+  );
+
+  const activeFilterBadges = useMemo(() => {
+    const badges = [];
+
+    const rangeLabel = (from, to) => {
+      const f = from ? formatDate(from) : "Any";
+      const t = to ? formatDate(to) : "Any";
+      return `${f} - ${t}`;
+    };
+
+    if (searchQuery) {
+      badges.push({ key: "search", label: `Search: ${searchQuery}` });
+    }
+
+    if (statusFilter && statusFilter !== "all") {
+      const statusText =
+        String(statusFilter).charAt(0).toUpperCase() +
+        String(statusFilter).slice(1);
+      badges.push({ key: "status", label: `Status: ${statusText}` });
+    }
+
+    if (createdFrom || createdTo) {
+      badges.push({
+        key: "created",
+        label: `Created: ${rangeLabel(createdFrom, createdTo)}`,
+      });
+    }
+
+    if (updatedFrom || updatedTo) {
+      badges.push({
+        key: "updated",
+        label: `Updated: ${rangeLabel(updatedFrom, updatedTo)}`,
+      });
+    }
+
+    if (createdByFilter) {
+      badges.push({
+        key: "createdBy",
+        label: `Created By: ${filterUserLabels[String(createdByFilter)] || createdByFilter}`,
+      });
+    }
+
+    if (updatedByFilter) {
+      badges.push({
+        key: "updatedBy",
+        label: `Updated By: ${filterUserLabels[String(updatedByFilter)] || updatedByFilter}`,
+      });
+    }
+
+    return badges;
+  }, [
+    searchQuery,
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+    filterUserLabels,
+  ]);
+  const handleRemoveSingleFilter = (key) => {
+    switch (key) {
+      case "search":
+        setSearchInput("");
+        setSearchQuery("");
+        break;
+      case "status":
+        setStatusFilter("all");
+        break;
+      case "created":
+        setCreatedFrom("");
+        setCreatedTo("");
+        break;
+      case "updated":
+        setUpdatedFrom("");
+        setUpdatedTo("");
+        break;
+      case "createdBy":
+        setCreatedByFilter("");
+        break;
+      case "updatedBy":
+        setUpdatedByFilter("");
+        break;
+      default:
+        break;
+    }
+
+    setActiveReportTemplate(null);
+  };
+
+  const handleClearAllFilters = useCallback(() => {
+    setSearchInput("");
+    setSearchQuery("");
+    setStatusFilter("all");
+    setCreatedFrom("");
+    setCreatedTo("");
+    setUpdatedFrom("");
+    setUpdatedTo("");
+    setCreatedByFilter("");
+    setUpdatedByFilter("");
+    setColumnVisibility({});
+    setActiveReportTemplate(null);
+    setPagination((prev) =>
+      prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+    );
+  }, []);
+
+  const handleDeleteReportTemplate = useCallback(
+    async (event, template) => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (!template?.id || deletingReportId) return;
+
+      try {
+        setDeletingReportId(template.id);
+
+        const response = await apiFetch("/api/inventory/report", {
+          method: "DELETE",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ id: template.id }),
+        });
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error(
+            result.message || "Failed to delete report template.",
+          );
+        }
+
+        if (activeReportTemplate?.id === template.id) {
+          setActiveReportTemplate(null);
+        }
+
+        await queryClient.invalidateQueries({
+          queryKey: ["report-templates", "Unit"],
+        });
+
+        showSuccess(
+          "Report template deleted successfully.",
+          "unit-report-template",
+        );
+      } catch (error) {
+        console.error("DELETE REPORT TEMPLATE ERROR:", error);
+        showError(
+          error.message || "Failed to delete report template.",
+          "unit-report-template",
+        );
+      } finally {
+        setDeletingReportId(null);
+      }
+    },
+    [activeReportTemplate?.id, deletingReportId, queryClient],
+  );
+
+  useEffect(() => {
+    if (defaultTemplateAppliedRef.current || !reportTemplates.length) {
+      return;
+    }
+
+    const defaultTemplate = reportTemplates.find((tpl) => tpl.isDefault);
+    defaultTemplateAppliedRef.current = true;
+
+    if (defaultTemplate) {
+      applyReportTemplate(defaultTemplate, { silent: true });
+    }
+  }, [reportTemplates, applyReportTemplate]);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (searchQuery) count++;
+    if (statusFilter && statusFilter !== "all") count++;
+    if (createdFrom || createdTo) count++;
+    if (updatedFrom || updatedTo) count++;
+    if (createdByFilter) count++;
+    if (updatedByFilter) count++;
+    return count;
+  }, [
+    searchQuery,
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+  ]);
+
+  const currentFilterOptions = useMemo(
+    () => ({
+      search: searchQuery || searchInput.trim() || "",
+      query: searchQuery || searchInput.trim() || "",
+      status: statusFilter || "all",
+      createdFrom: createdFrom || "",
+      createdTo: createdTo || "",
+      updatedFrom: updatedFrom || "",
+      updatedTo: updatedTo || "",
+      createdBy: createdByFilter || "",
+      updatedBy: updatedByFilter || "",
+    }),
+    [
+      searchQuery,
+      searchInput,
+      statusFilter,
+      createdFrom,
+      createdTo,
+      updatedFrom,
+      updatedTo,
+      createdByFilter,
+      updatedByFilter,
+    ],
+  );
   // ===================================================
   // TABLE
   // ===================================================
@@ -2054,9 +2433,19 @@ const UnitList = () => {
 
         <StoreClientFiltersSheet
           trigger={
-            <Button type="button" variant="outline">
-              <Funnel className="mr-2 size-4" />
-              Filter
+            <Button type="button" variant="outline" className="gap-1.5">
+              <Funnel className="size-4" />
+              <span>Filter</span>
+              {activeFilterCount > 0 && (
+                <Badge
+                  variant="primary"
+                  size="xs"
+                  shape="circle"
+                  className="px-1.5"
+                >
+                  {activeFilterCount}
+                </Badge>
+              )}
             </Button>
           }
           statusFilter={statusFilter}
@@ -2075,10 +2464,70 @@ const UnitList = () => {
           setUpdatedByFilter={setUpdatedByFilter}
           searchInput={searchInput}
           setSearchInput={setSearchInput}
+          setSearchQuery={setSearchQuery}
           handleSearch={handleSearch}
+          onSaveReportTemplate={(draftFilters) => {
+            setReportDraftFilters(draftFilters);
+            setReportDialogOpen(true);
+          }}
         />
-
       </div>
+      {(activeReportTemplate || activeFilterBadges.length > 0) && (
+        <div className="w-full space-y-1.5 rounded-md border border-border/80 bg-muted/30 px-3 py-2">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+              <Funnel className="size-3.5" />
+              <span>Filter Options</span>
+
+              {activeReportTemplate && (
+                <span className="ml-2 inline-flex items-center gap-1 text-foreground">
+                  <Bookmark className="size-3.5 text-primary" />
+                  Template: {activeReportTemplate.name}
+                </span>
+              )}
+            </div>
+
+            {activeFilterBadges.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearAllFilters}
+                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-destructive"
+              >
+                <X className="size-3.5" />
+                Clear all
+              </button>
+            )}
+          </div>
+
+          {activeFilterBadges.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {activeFilterBadges.map(({ key, label }) => (
+                <Badge
+                  key={key}
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 bg-background font-normal"
+                >
+                  {label}
+                  <button
+                    type="button"
+                    aria-label={`Remove filter: ${label}`}
+                    title="Remove filter"
+                    onClick={() => handleRemoveSingleFilter(key)}
+                    className="text-muted-foreground hover:text-destructive"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              All records (no active filters applied)
+            </p>
+          )}
+        </div>
+      )}
       <div className="w-full">
         {/* BULK ACTIONS */}
 
@@ -2736,6 +3185,34 @@ const UnitList = () => {
           </form>
         </DialogContent>
       </Dialog>
+      {/* SAVE REPORT TEMPLATE */}
+      <ReportTemplateDialog
+        open={reportDialogOpen}
+        onOpenChange={(open) => {
+          setReportDialogOpen(open);
+          if (!open) {
+            setReportDraftFilters(null);
+          }
+        }}
+        moduleName="Unit"
+        filterOptions={reportDraftFilters || currentFilterOptions}
+        columns={visibleColumnIds}
+        columnLabels={columnLabels}
+        sortBy={sorting}
+        activeTemplate={activeReportTemplate}
+        userLabels={filterUserLabels}
+        onSaved={async (savedTemplate) => {
+          if (reportDraftFilters) {
+            applyReportTemplate(savedTemplate, { silent: true });
+          } else if (savedTemplate) {
+            setActiveReportTemplate(savedTemplate);
+          }
+
+          await queryClient.invalidateQueries({
+            queryKey: ["report-templates", "Unit"],
+          });
+        }}
+      />
     </>
   );
 };

@@ -268,7 +268,7 @@ const CustomerSyncList = () => {
   }, []);
 
   // =====================================================
-  // LOCAL → LIVE SYNC
+  // LOCAL - LIVE SYNC
   // =====================================================
 
   const runSync = useCallback(async () => {
@@ -298,7 +298,7 @@ const CustomerSyncList = () => {
     try {
       console.log("[SYNC] Internet connected");
 
-      console.log("[SYNC] Starting Local → Live sync...");
+      console.log("[SYNC] Starting Local - Live sync...");
 
       const response = await fetch("/api/sync/export-local", {
         method: "POST",
@@ -338,7 +338,7 @@ const CustomerSyncList = () => {
         );
       }
 
-      console.log("[SYNC] Local → Live completed successfully");
+      console.log("[SYNC] Local - Live completed successfully");
 
       console.log("[SYNC] Summary:", result?.summary);
 
@@ -408,7 +408,7 @@ const CustomerSyncList = () => {
       console.log("[SYNC REFRESH] Starting synchronization...");
 
       // ---------------------------------------------
-      // LOCAL → LIVE
+      // LOCAL - LIVE
       // ---------------------------------------------
 
       const syncSuccess = await runSync();
@@ -454,7 +454,7 @@ const CustomerSyncList = () => {
       await checkDbStatus();
 
       // -----------------------------------------------
-      // AUTOMATIC LOCAL → LIVE SYNC
+      // AUTOMATIC LOCAL - LIVE SYNC
       // -----------------------------------------------
 
       console.log("[NETWORK] Starting automatic sync...");

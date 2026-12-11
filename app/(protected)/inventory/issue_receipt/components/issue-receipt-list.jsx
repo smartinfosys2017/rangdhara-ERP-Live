@@ -6,6 +6,10 @@ import { getCoreRowModel, useReactTable } from "@tanstack/react-table";
 
 import * as XLSX from "xlsx";
 import {
+  Bookmark,
+  BookmarkPlus,
+  Check,
+  Star,
   CalendarDays,
   CheckCircle,
   Ellipsis,
@@ -34,6 +38,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { Card, CardFooter, CardHeader, CardTable } from "@/components/ui/card";
@@ -72,6 +77,7 @@ import IssueReceiptViewDialog from "./issue-receipt-view-dialog";
 import IssueReceiptDeleteDialog from "./issue-receipt-delete-dialog";
 import { StoreClientFiltersSheet } from "./sheet/filters-sheet";
 import IssueReceiptsDeleteDialog from "./issue-receipts-delete-dialog";
+import ReportTemplateDialog from "./report-template-dialog";
 const showSuccessToast = (message) => {
   toast.custom(
     () => (
@@ -461,7 +467,15 @@ const IssueReceiptList = () => {
   const [groupNameFilter, setGroupNameFilter] = useState([]);
   const [itemTypeFilter, setItemTypeFilter] = useState([]);
   const [itemNameFilter, setItemNameFilter] = useState([]);
+  // ===================================================
+  // REPORT TEMPLATES
+  // ===================================================
 
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  const [reportDraftFilters, setReportDraftFilters] = useState(null);
+  const [activeReportTemplate, setActiveReportTemplate] = useState(null);
+  const [deletingReportId, setDeletingReportId] = useState(null);
+  const defaultTemplateAppliedRef = useRef(false);
 
   const refreshIssueReceipts = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: ["issue-receipt"] });
@@ -663,6 +677,51 @@ const IssueReceiptList = () => {
 
   const issueReceipts = useMemo(() => data?.data || [], [data]);
   const totalRecords = Number(data?.pagination?.total || 0);
+  // ---------- Saved report templates ----------
+  const { data: reportTemplatesData } = useQuery({
+    queryKey: ["report-templates", "IssueReceipt"],
+    queryFn: async () => {
+      const response = await apiFetch("/api/inventory/report?moduleName=IssueReceipt",);
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Failed to load report templates.");
+      }
+
+      return result.data || [];
+    },
+    staleTime: 30000,
+  });
+
+  const reportTemplates = useMemo(
+    () => reportTemplatesData || [],
+    [reportTemplatesData],
+  );
+
+  // ---------- Users for Created By / Updated By labels ----------
+  const { data: filterUsersData } = useQuery({
+    queryKey: ["inventory-filter-users"],
+    queryFn: async () => {
+      const response = await apiFetch("/api/inventory/filter-users");
+      const result = await response.json();
+
+      if (!response.ok || !result.success) return [];
+
+      return result.data || [];
+    },
+    enabled: Boolean(reportDialogOpen || createdByFilter || updatedByFilter,),
+    staleTime: 60000,
+  });
+
+  const filterUserLabels = useMemo(() => {
+    const labels = {};
+    (filterUsersData || []).forEach((user) => {
+      if (user?.id) {
+        labels[String(user.id)] = user.name || user.email || String(user.id);
+      }
+    });
+    return labels;
+  }, [filterUsersData]);
   // ===================================================
   // DYNAMIC CUSTOM FIELD KEYS FROM LOCATION API
   // ===================================================
@@ -855,6 +914,18 @@ const IssueReceiptList = () => {
     createdTo,
     updatedFrom,
     updatedTo,
+    quantityMin,
+    quantityMax,
+    priceMin,
+    priceMax,
+    issueByFilter,
+    receivedByFilter,
+    transactionTypeFilter,
+    groupNameFilter,
+    itemTypeFilter,
+    itemNameFilter,
+    createdByFilter,
+    updatedByFilter,
   ]);
   useEffect(() => {
     let cancelled = false;
@@ -1711,6 +1782,547 @@ const IssueReceiptList = () => {
       handleDelete,
     ],
   );
+  const columnLabels = useMemo(() => {
+    const labels = {};
+    columns.forEach((col) => {
+      const id = col.id || col.accessorKey;
+      if (!id || id === "select" || id === "actions") return;
+      labels[id] = col.meta?.headerTitle || id;
+    });
+    return labels;
+  }, [columns]);
+
+  const visibleColumnIds = useMemo(() => {
+    return columns
+      .map((col) => col.id || col.accessorKey)
+      .filter(
+        (id) =>
+          id &&
+          id !== "select" &&
+          id !== "actions" &&
+          columnVisibility[id] !== false,
+      );
+  }, [columns, columnVisibility]);
+
+  const applyReportTemplate = useCallback(
+    (template, { silent = false } = {}) => {
+      if (!template) return;
+
+      const filters = template.filterOptions || {};
+
+      const nextSearch = String(
+        filters.search ?? filters.query ?? "",
+      ).trim();
+
+      setSearchInput(nextSearch);
+      setSearchQuery(nextSearch);
+
+      // Quantity
+      setQuantityMin(filters.quantityMin ?? "");
+      setQuantityMax(filters.quantityMax ?? "");
+
+      // Price
+      setPriceMin(filters.priceMin ?? "");
+      setPriceMax(filters.priceMax ?? "");
+
+      // Multi-select filters
+      setIssueByFilter(
+        Array.isArray(filters.issueById) ? filters.issueById : [],
+      );
+
+      setReceivedByFilter(
+        Array.isArray(filters.receivedById) ? filters.receivedById : [],
+      );
+
+      setTransactionTypeFilter(
+        Array.isArray(filters.transactionTypeId)
+          ? filters.transactionTypeId
+          : [],
+      );
+
+      setGroupNameFilter(
+        Array.isArray(filters.groupId) ? filters.groupId : [],
+      );
+
+      setItemTypeFilter(
+        Array.isArray(filters.itemTypeId) ? filters.itemTypeId : [],
+      );
+
+      setItemNameFilter(
+        Array.isArray(filters.itemId) ? filters.itemId : [],
+      );
+
+      // Date filters
+      setCreatedFrom(filters.createdFrom || "");
+      setCreatedTo(filters.createdTo || "");
+
+      setIssueFrom(filters.issueFrom || "");
+      setIssueTo(filters.issueTo || "");
+
+      setUpdatedFrom(filters.updatedFrom || "");
+      setUpdatedTo(filters.updatedTo || "");
+
+      // User filters
+      setCreatedByFilter(filters.createdBy || "");
+      setUpdatedByFilter(filters.updatedBy || "");
+
+      // Visible columns
+      if (Array.isArray(template.columns) && template.columns.length > 0) {
+        const visibleSet = new Set(template.columns);
+        const nextVisibility = {};
+
+        columns.forEach((col) => {
+          const colId = col.id || col.accessorKey;
+
+          if (
+            !colId ||
+            colId === "select" ||
+            colId === "actions" ||
+            col.enableHiding === false
+          ) {
+            return;
+          }
+
+          nextVisibility[colId] = visibleSet.has(colId);
+        });
+
+        setColumnVisibility(nextVisibility);
+      } else {
+        setColumnVisibility({});
+      }
+
+      // Sorting
+      if (Array.isArray(template.sortBy) && template.sortBy.length > 0) {
+        setSorting(
+          template.sortBy
+            .filter((item) => item?.id)
+            .map((item) => ({
+              id: item.id,
+              desc: Boolean(item.desc),
+            })),
+        );
+      } else if (
+        template.sortBy &&
+        typeof template.sortBy === "object" &&
+        template.sortBy.field
+      ) {
+        setSorting([
+          {
+            id: template.sortBy.field,
+            desc: template.sortBy.order === "desc",
+          },
+        ]);
+      }
+
+      setPagination((prev) => ({
+        ...prev,
+        pageIndex: 0,
+      }));
+
+      setActiveReportTemplate(template);
+
+      if (!silent) {
+        showSuccessToast(`Applied template "${template.name}".`);
+      }
+    },
+    [columns],
+  );
+
+  const handleRemoveSingleFilter = (key) => {
+    switch (key) {
+      case "search":
+        setSearchInput("");
+        setSearchQuery("");
+        break;
+
+      case "quantity":
+        setQuantityMin("");
+        setQuantityMax("");
+        break;
+
+      case "price":
+        setPriceMin("");
+        setPriceMax("");
+        break;
+
+      case "issueBy":
+        setIssueByFilter([]);
+        break;
+
+      case "receivedBy":
+        setReceivedByFilter([]);
+        break;
+
+      case "transactionType":
+        setTransactionTypeFilter([]);
+        break;
+
+      case "groups":
+        setGroupNameFilter([]);
+        break;
+
+      case "itemType":
+        setItemTypeFilter([]);
+        break;
+
+      case "itemName":
+        setItemNameFilter([]);
+        break;
+
+      case "created":
+        setCreatedFrom("");
+        setCreatedTo("");
+        break;
+
+      case "issue":
+        setIssueFrom("");
+        setIssueTo("");
+        break;
+
+      case "updated":
+        setUpdatedFrom("");
+        setUpdatedTo("");
+        break;
+
+      case "createdBy":
+        setCreatedByFilter("");
+        break;
+
+      case "updatedBy":
+        setUpdatedByFilter("");
+        break;
+
+      default:
+        break;
+    }
+
+    setPagination((prev) => ({
+      ...prev,
+      pageIndex: 0,
+    }));
+
+    setActiveReportTemplate(null);
+  };
+
+  const activeFilterBadges = useMemo(() => {
+    const badges = [];
+
+    const rangeLabel = (from, to, format = (value) => value) => {
+      const start = from ? format(from) : "Any";
+      const end = to ? format(to) : "Any";
+      return `${start} - ${end}`;
+    };
+
+    const getSelectedNames = (ids, options, config = {}) => {
+      const {
+        idKeys = ["id", "value", "ItemGroupid", "ItemTypeid", "TransactionTypeid"],
+        nameKeys = [
+          "name",
+          "label",
+          "ItemName",
+          "ItemGroupName",
+          "ProductTypeName",
+          "TransactionTypeName",
+          "fullName",
+        ],
+      } = config;
+
+      return ids
+        .map((id) => {
+          const option = options.find((item) =>
+            idKeys.some((key) => String(item?.[key]) === String(id)),
+          );
+
+          if (!option) return String(id);
+
+          const name = nameKeys.find(
+            (key) =>
+              option?.[key] !== undefined &&
+              option?.[key] !== null &&
+              String(option[key]).trim() !== "",
+          );
+
+          return name ? String(option[name]) : String(id);
+        })
+        .join(", ");
+    };
+
+    if (searchQuery) {
+      badges.push({
+        key: "search",
+        label: `Search: ${searchQuery}`,
+      });
+    }
+
+    if (quantityMin !== "" || quantityMax !== "") {
+      badges.push({
+        key: "quantity",
+        label: `Quantity: ${rangeLabel(quantityMin, quantityMax)}`,
+      });
+    }
+
+    if (priceMin !== "" || priceMax !== "") {
+      badges.push({
+        key: "price",
+        label: `Price: ${rangeLabel(priceMin, priceMax)}`,
+      });
+    }
+
+    if (issueByFilter.length > 0) {
+      badges.push({
+        key: "issueBy",
+        label: `Issue By: ${getSelectedNames(issueByFilter, staffFilterList)}`,
+      });
+    }
+
+    if (receivedByFilter.length > 0) {
+      badges.push({
+        key: "receivedBy",
+        label: `Received By: ${getSelectedNames(receivedByFilter, staffFilterList)}`,
+      });
+    }
+
+    if (transactionTypeFilter.length > 0) {
+      badges.push({
+        key: "transactionType",
+        label: `Transaction Type: ${getSelectedNames(
+          transactionTypeFilter,
+          transactionTypes,
+        )}`,
+      });
+    }
+
+    if (groupNameFilter.length > 0) {
+      badges.push({
+        key: "groups",
+        label: `Item Group: ${getSelectedNames(groupNameFilter, itemGroups)}`,
+      });
+    }
+
+    if (itemTypeFilter.length > 0) {
+      badges.push({
+        key: "itemType",
+        label: `Item Type: ${getSelectedNames(itemTypeFilter, productTypes)}`,
+      });
+    }
+
+    if (itemNameFilter.length > 0) {
+      badges.push({
+        key: "itemName",
+        label: `Item: ${getSelectedNames(itemNameFilter, itemMasterList)}`,
+      });
+    }
+
+    if (createdFrom || createdTo) {
+      badges.push({
+        key: "created",
+        label: `Created Date: ${rangeLabel(createdFrom, createdTo, formatDate)}`,
+      });
+    }
+
+    if (issueFrom || issueTo) {
+      badges.push({
+        key: "issue",
+        label: `Issue Date: ${rangeLabel(issueFrom, issueTo, formatDate)}`,
+      });
+    }
+
+    if (updatedFrom || updatedTo) {
+      badges.push({
+        key: "updated",
+        label: `Updated Date: ${rangeLabel(updatedFrom, updatedTo, formatDate)}`,
+      });
+    }
+
+    if (createdByFilter) {
+      badges.push({
+        key: "createdBy",
+        label: `Created By: ${filterUserLabels[String(createdByFilter)] || createdByFilter
+          }`,
+      });
+    }
+
+    if (updatedByFilter) {
+      badges.push({
+        key: "updatedBy",
+        label: `Updated By: ${filterUserLabels[String(updatedByFilter)] || updatedByFilter
+          }`,
+      });
+    }
+
+    return badges;
+  }, [
+    searchQuery,
+    quantityMin,
+    quantityMax,
+    priceMin,
+    priceMax,
+    issueByFilter,
+    receivedByFilter,
+    transactionTypeFilter,
+    groupNameFilter,
+    itemTypeFilter,
+    itemNameFilter,
+    staffFilterList,
+    transactionTypes,
+    itemGroups,
+    productTypes,
+    itemMasterList,
+    createdFrom,
+    createdTo,
+    issueFrom,
+    issueTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+    filterUserLabels,
+  ]);
+
+  const handleClearAllFilters = useCallback(() => {
+    setSearchInput("");
+    setSearchQuery("");
+
+    setQuantityMin("");
+    setQuantityMax("");
+
+    setPriceMin("");
+    setPriceMax("");
+
+    setIssueByFilter([]);
+    setReceivedByFilter([]);
+    setTransactionTypeFilter([]);
+    setGroupNameFilter([]);
+    setItemTypeFilter([]);
+    setItemNameFilter([]);
+
+    setCreatedFrom("");
+    setCreatedTo("");
+
+    setIssueFrom("");
+    setIssueTo("");
+
+    setUpdatedFrom("");
+    setUpdatedTo("");
+
+    setCreatedByFilter("");
+    setUpdatedByFilter("");
+
+    setColumnVisibility({});
+    setActiveReportTemplate(null);
+
+    setPagination((prev) => ({
+      ...prev,
+      pageIndex: 0,
+    }));
+  }, []);
+
+
+  const handleDeleteReportTemplate = useCallback(
+    async (event, template) => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (!template?.id || deletingReportId) return;
+
+      try {
+        setDeletingReportId(template.id);
+
+        const response = await apiFetch("/api/inventory/report", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: template.id }),
+        });
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error(result.message || "Failed to delete report template.");
+        }
+
+        if (activeReportTemplate?.id === template.id) {
+          setActiveReportTemplate(null);
+        }
+
+        await queryClient.invalidateQueries({
+          queryKey: ["report-templates", "IssueReceipt"],
+        });
+
+        showSuccessToast("Report template deleted successfully.");
+      } catch (error) {
+        console.error("DELETE REPORT TEMPLATE ERROR:", error);
+        showErrorToast(error.message || "Failed to delete report template.");
+      } finally {
+        setDeletingReportId(null);
+      }
+    },
+    [activeReportTemplate?.id, deletingReportId, queryClient],
+  );
+
+  useEffect(() => {
+    if (defaultTemplateAppliedRef.current || !reportTemplates.length) {
+      return;
+    }
+
+    const defaultTemplate = reportTemplates.find((tpl) => tpl.isDefault);
+    defaultTemplateAppliedRef.current = true;
+
+    if (defaultTemplate) {
+      applyReportTemplate(defaultTemplate, { silent: true });
+    }
+  }, [reportTemplates, applyReportTemplate]);
+  const currentFilterOptions = useMemo(
+    () => ({
+      search: searchQuery || String(searchInput ?? "").trim() || "",
+      query: searchQuery || String(searchInput ?? "").trim() || "",
+
+      quantityMin: quantityMin || "",
+      quantityMax: quantityMax || "",
+
+      priceMin: priceMin || "",
+      priceMax: priceMax || "",
+
+      issueById: issueByFilter,
+      receivedById: receivedByFilter,
+      transactionTypeId: transactionTypeFilter,
+      groupId: groupNameFilter,
+      itemTypeId: itemTypeFilter,
+      itemId: itemNameFilter,
+
+      createdFrom: createdFrom || "",
+      createdTo: createdTo || "",
+
+      issueFrom: issueFrom || "",
+      issueTo: issueTo || "",
+
+      updatedFrom: updatedFrom || "",
+      updatedTo: updatedTo || "",
+
+      createdBy: createdByFilter || "",
+      updatedBy: updatedByFilter || "",
+    }),
+    [
+      searchQuery,
+      searchInput,
+      quantityMin,
+      quantityMax,
+      priceMin,
+      priceMax,
+      issueByFilter,
+      receivedByFilter,
+      transactionTypeFilter,
+      groupNameFilter,
+      itemTypeFilter,
+      itemNameFilter,
+      createdFrom,
+      createdTo,
+      issueFrom,
+      issueTo,
+      updatedFrom,
+      updatedTo,
+      createdByFilter,
+      updatedByFilter,
+    ],
+  );
 
   const table = useReactTable({
     columns,
@@ -1887,7 +2499,7 @@ const IssueReceiptList = () => {
             productTypes={productTypes}
             itemMasterList={itemMasterList}
 
-            // Added Date — uses existing createdAt filter
+            // Created Date — uses existing createdAt filter
             addedFrom={createdFrom}
             setAddedFrom={setCreatedFrom}
             addedTo={createdTo}
@@ -1912,9 +2524,69 @@ const IssueReceiptList = () => {
             setSearchInput={setSearchInput}
             handleSearch={handleSearch}
             setPagination={setPagination}
+            onSaveReportTemplate={(draftFilters) => {
+              setReportDraftFilters(draftFilters);
+              setReportDialogOpen(true);
+            }}
           />
 
         </div>
+        {(activeReportTemplate || activeFilterBadges.length > 0) && (
+          <div className="w-full space-y-1.5 rounded-md border border-border/80 bg-muted/30 px-3 py-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                <Funnel className="size-3.5" />
+                <span>Filter Options</span>
+
+                {activeReportTemplate && (
+                  <span className="ml-2 inline-flex items-center gap-1 text-foreground">
+                    <Bookmark className="size-3.5 text-primary" />
+                    Template: {activeReportTemplate.name}
+                  </span>
+                )}
+              </div>
+
+              {activeFilterBadges.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearAllFilters}
+                  className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-destructive"
+                >
+                  <X className="size-3.5" />
+                  Clear all
+                </button>
+              )}
+            </div>
+
+            {activeFilterBadges.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {activeFilterBadges.map(({ key, label }) => (
+                  <Badge
+                    key={key}
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 bg-background font-normal"
+                  >
+                    {label}
+                    <button
+                      type="button"
+                      aria-label={`Remove filter: ${label}`}
+                      title="Remove filter"
+                      onClick={() => handleRemoveSingleFilter(key)}
+                      className="text-muted-foreground hover:text-destructive"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                All records (no active filters applied)
+              </p>
+            )}
+          </div>
+        )}
         <div className="w-full">
           {selectedIds.length > 0 && (
             <div className="">
@@ -2384,6 +3056,37 @@ const IssueReceiptList = () => {
         selectedCount={selectedIds.length}
         loading={bulkLoading}
         onConfirm={handleConfirmBulkDelete}
+      />
+      {/* SAVE REPORT TEMPLATE */}
+      <ReportTemplateDialog
+        open={reportDialogOpen}
+        onOpenChange={(open) => {
+          setReportDialogOpen(open);
+
+          if (!open) {
+            setReportDraftFilters(null);
+          }
+        }}
+        moduleName="IssueReceipt"
+        filterOptions={reportDraftFilters || currentFilterOptions}
+        columns={visibleColumnIds}
+        columnLabels={columnLabels}
+        sortBy={sorting}
+        activeTemplate={activeReportTemplate}
+        userLabels={filterUserLabels}
+        onSaved={async (savedTemplate) => {
+          if (reportDraftFilters) {
+            applyReportTemplate(savedTemplate, { silent: true });
+          } else if (savedTemplate) {
+            setActiveReportTemplate(savedTemplate);
+          }
+
+          setReportDraftFilters(null);
+
+          await queryClient.invalidateQueries({
+            queryKey: ["report-templates", "IssueReceipt"],
+          });
+        }}
       />
     </>
   );

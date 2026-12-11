@@ -22,6 +22,7 @@ import {
     FileSpreadsheet,
     XCircle,
     ShieldAlert,
+    FilePlus2, History,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -64,23 +65,23 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 
-import DocumentAddDialog from "./document-add-dialog";
-// import DocumentEditDialog from "./document-edit-dialog";
-// import DocumentViewDialog from "./document-view-dialog";
-// import DocumentDeleteDialog from "./document-delete-dialog";
-// import { StoreClientFiltersSheet } from "./sheet/filters-sheet";
-// import DocumentsActiveDialog from "./documents-active-dialog";
-// import DocumentsInactiveDialog from "./documents-inactive-dialog";
-// import DocumentsDeleteDialog from "./documents-delete-dialog";
-
-// ===================================================
-// CONSTANTS
-// ===================================================
+import DocumentAddDialog, { UrlField, getUrlError } from "./document-add-dialog";
+import DocumentEditDialog from "./document-edit-dialog";
+import DocumentViewDialog from "./document-view-dialog";
+import DocumentVersionDialog from "./document-version-dialog";
+import DocumentDeleteDialog from "./document-delete-dialog";
+import { DocumentFiltersSheet } from "./sheet/filters-sheet";
+import DocumentsActiveDialog from "./documents-active-dialog";
+import DocumentsInactiveDialog from "./documents-inactive-dialog";
+import DocumentsDeleteDialog from "./documents-delete-dialog";
+import { getDocumentUploadUrl } from "@/lib/document-files";
 
 const API_URL = "/api/documents";
-const SYNC_URL = "/api/sync/documents-local"; // change if your sync route is different
+const SYNC_URL = "/api/sync/production-local"; // change if your sync route is different
 const PAGE_URL = "/documents";
 const QUERY_KEY = "documents";
+const VERSIONS_QUERY_KEY = "document-versions";
+const MAX_FILES = 10;
 
 // ===================================================
 // HELPERS
@@ -169,6 +170,48 @@ const formatDate = (value) => {
     return Number.isNaN(date.getTime()) ? "-" : date.toLocaleDateString();
 };
 
+// yyyy-mm-dd for <input type="date" />
+const toDateInput = (value) => {
+    if (!value) return "";
+
+    const date = new Date(value);
+
+    return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
+};
+
+// Shows "Lifetime" instead of a date for lifetime documents / versions.
+const formatValidUntil = (item) =>
+    item?.isLifetime ? "Lifetime" : formatDate(item?.validUntil);
+
+// Returns { label, className } when expired or expiring within 30 days.
+const getExpiryState = (item) => {
+    if (!item || item.isLifetime || !item.validUntil) return null;
+
+    const end = new Date(item.validUntil);
+
+    if (Number.isNaN(end.getTime())) return null;
+
+    end.setHours(23, 59, 59, 999);
+
+    const days = Math.ceil((end.getTime() - Date.now()) / 86400000);
+
+    if (days < 0) {
+        return {
+            label: "Expired",
+            className: "border-red-300 text-red-600",
+        };
+    }
+
+    if (days <= 30) {
+        return {
+            label: `${days}d left`,
+            className: "border-amber-300 text-amber-600",
+        };
+    }
+
+    return null;
+};
+
 const parseCustomFields = (value) => {
     if (!value) return {};
 
@@ -202,7 +245,53 @@ const formatCustomFieldValue = (value) => {
     return String(value);
 };
 
+const formatAttachmentLinks = (attachments) => {
+    const baseUrl =
+        typeof window !== "undefined" ? window.location.origin : "";
+
+    return toArray(attachments)
+        .map((file) => {
+            const storedUrl =
+                typeof file === "string"
+                    ? file
+                    : file?.url ||
+                    file?.fileUrl ||
+                    file?.documentUrl ||
+                    file?.path ||
+                    file?.filePath ||
+                    "";
+
+            if (!storedUrl) return "";
+
+            const relativeUrl = getDocumentUploadUrl(storedUrl);
+
+            return relativeUrl
+                ? `${baseUrl}${relativeUrl}`
+                : "";
+        })
+        .filter(Boolean)
+        .join("\n") || "-";
+};
+
 const toArray = (value) => (Array.isArray(value) ? value : []);
+
+// Clickable URL for table cells. Shows "-" when there is no URL.
+const UrlLink = ({ href }) => {
+    if (!href) return <span>-</span>;
+
+    return (
+        <a
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            title={href}
+            className="block max-w-[220px] truncate text-primary underline"
+            onClick={(event) => event.stopPropagation()}
+        >
+            {href}
+        </a>
+    );
+};
 
 // ===================================================
 // COMPONENT
@@ -227,7 +316,7 @@ const DocumentList = () => {
         pageIndex: 0,
         pageSize: 10,
     });
-    const [sorting, setSorting] = useState([{ id: "createdAt", desc: true }]);
+    const [sorting, setSorting] = useState([{ id: "documentNumber", desc: true }]);
 
     // Search and filters
     const [searchInput, setSearchInput] = useState("");
@@ -240,11 +329,14 @@ const DocumentList = () => {
     const [updatedTo, setUpdatedTo] = useState("");
     const [createdByFilter, setCreatedByFilter] = useState("");
     const [updatedByFilter, setUpdatedByFilter] = useState("");
-
     // Selection and bulk actions
     const [selectedIds, setSelectedIds] = useState([]);
     const [bulkLoading, setBulkLoading] = useState(false);
+    const [issueDateFrom, setIssueDateFrom] = useState("");
+    const [issueDateTo, setIssueDateTo] = useState("");
 
+    const [validUntilFrom, setValidUntilFrom] = useState("");
+    const [validUntilTo, setValidUntilTo] = useState("");
     // Connection state
     const [isOnline, setIsOnline] = useState(
         typeof navigator === "undefined" ? true : navigator.onLine,
@@ -265,6 +357,10 @@ const DocumentList = () => {
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [selectedDocument, setSelectedDocument] = useState(null);
     const [deleteLoading, setDeleteLoading] = useState(false);
+
+    // Versioning dialogs
+    const [versionDialogOpen, setVersionDialogOpen] = useState(false);
+    const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
 
     // Email report
     const [emailDialogOpen, setEmailDialogOpen] = useState(false);
@@ -291,6 +387,7 @@ const DocumentList = () => {
 
     const refreshDocuments = useCallback(async () => {
         await queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
+        await queryClient.invalidateQueries({ queryKey: [VERSIONS_QUERY_KEY] });
     }, [queryClient]);
 
     const syncDocuments = useCallback(async () => {
@@ -329,6 +426,19 @@ const DocumentList = () => {
         }
     }, []);
 
+    // Unique custom field keys across a list of production records.
+    const getCustomFieldKeys = (items) => {
+        const keys = new Set();
+
+        items.forEach((item) =>
+            Object.keys(parseCustomFields(item.customFields)).forEach((key) =>
+                keys.add(key),
+            ),
+        );
+
+        return [...keys];
+    };
+
     const checkDbStatus = useCallback(async () => {
         if (typeof navigator !== "undefined" && !navigator.onLine) {
             setDbStatus((prev) => ({ ...prev, online: false, loading: false }));
@@ -359,6 +469,7 @@ const DocumentList = () => {
         }
     }, []);
 
+
     // Shared filter params (used by list, export, print and copy checks)
     const buildParams = useCallback(
         (overrides = {}) =>
@@ -373,7 +484,11 @@ const DocumentList = () => {
                 updatedTo: updatedTo || "",
                 createdBy: createdByFilter || "",
                 updatedBy: updatedByFilter || "",
-                sort: sorting?.[0]?.id || "createdAt",
+                issueDateFrom: issueDateFrom || "",
+                issueDateTo: issueDateTo || "",
+                validUntilFrom: validUntilFrom || "",
+                validUntilTo: validUntilTo || "",
+                sort: sorting?.[0]?.id || "documentNumber",
                 dir: sorting?.[0]?.desc ? "desc" : "asc",
                 ...overrides,
             }),
@@ -388,6 +503,10 @@ const DocumentList = () => {
             updatedTo,
             createdByFilter,
             updatedByFilter,
+            issueDateFrom,
+            issueDateTo,
+            validUntilFrom,
+            validUntilTo,
             sorting,
         ],
     );
@@ -415,6 +534,10 @@ const DocumentList = () => {
             createdTo,
             updatedFrom,
             updatedTo,
+            issueDateFrom,
+            issueDateTo,
+            validUntilFrom,
+            validUntilTo,
             createdByFilter,
             updatedByFilter,
         ],
@@ -422,7 +545,8 @@ const DocumentList = () => {
         staleTime: 0,
     });
 
-    // API must return only real documents (isCategory = false).
+    // API returns only real documents (isCategory = false), each flattened with
+    // its current version.
     const documents = data?.data || [];
     const totalRecords = Number(data?.pagination?.total || 0);
 
@@ -430,17 +554,10 @@ const DocumentList = () => {
     // DYNAMIC CUSTOM FIELD KEYS
     // ===================================================
 
-    const customFieldKeys = useMemo(() => {
-        const keys = new Set();
-
-        documents.forEach((document) => {
-            Object.keys(parseCustomFields(document.customFields)).forEach((key) =>
-                keys.add(key),
-            );
-        });
-
-        return Array.from(keys);
-    }, [documents]);
+    const customFieldKeys = useMemo(
+        () => getCustomFieldKeys(documents),
+        [documents],
+    );
 
     const currentPageIds = useMemo(
         () => documents.map((document) => String(document.id)),
@@ -488,50 +605,39 @@ const DocumentList = () => {
         return result.data || [];
     }, [selectedIds, documents, buildParams]);
 
+
     const buildDocumentExcel = useCallback((items) => {
-        const rows = items.map((document) => ({
-            ID: document.id,
-            "Document Title": document.documentTitle || "",
-            "Document Category": document.categoryName || "-",
-            "Document Number": document.documentNumber || "",
-            Description: document.documentDescription || "",
-            "Issue Date": formatDate(document.issueDate),
-            "Valid Until": formatDate(document.validUntil),
-            Attachments: toArray(document.attachments).length,
-            Tags: toArray(document.tags).join(", "),
-            Status: document.status ? "Active" : "Inactive",
-            Default: document.isDefault ? "Yes" : "No",
-            "Created Date": formatDate(document.createdAt),
-            "Created By": document.createdByName || "-",
-            "Updated Date": formatDate(document.updatedAt),
-            "Updated By": document.updatedByName || "-",
-        }));
+        const columns = getDocumentReportColumns(items);
+
+        const rows = items.map((item) =>
+            Object.fromEntries(
+                columns.map((column) => [
+                    column.label,
+                    column.value(item),
+                ]),
+            ),
+        );
 
         const worksheet = XLSX.utils.json_to_sheet(rows);
 
-        worksheet["!cols"] = [
-            { wch: 15 },
-            { wch: 30 },
-            { wch: 25 },
-            { wch: 22 },
-            { wch: 45 },
-            { wch: 14 },
-            { wch: 14 },
-            { wch: 12 },
-            { wch: 30 },
-            { wch: 12 },
-            { wch: 10 },
-            { wch: 22 },
-            { wch: 25 },
-            { wch: 22 },
-            { wch: 25 },
-        ];
+        worksheet["!cols"] = columns.map((column) => ({
+            wch: Math.min(
+                40,
+                Math.max(15, column.label.length + 5),
+            ),
+        }));
 
         const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Documents");
+
+        XLSX.utils.book_append_sheet(
+            workbook,
+            worksheet,
+            "Documents",
+        );
 
         return workbook;
     }, []);
+
 
     const downloadDocumentExcel = useCallback(
         (items, filename = "documents.xlsx") => {
@@ -565,6 +671,105 @@ const DocumentList = () => {
         }
     }, [getDocumentReportRows, downloadDocumentExcel]);
 
+    const getDocumentReportColumns = (items) => {
+        const customKeys = getCustomFieldKeys(items);
+
+        return [
+            {
+                key: "categoryName",
+                label: "Document Category",
+                value: (item) => item.categoryName || "-",
+            },
+            {
+                key: "documentTitle",
+                label: "Document Title",
+                value: (item) => item.documentTitle || "-",
+            },
+            {
+                key: "documentUrl",
+                label: "Document URL",
+                value: (item) => item.documentUrl || "-",
+            },
+            {
+                key: "description",
+                label: "Description",
+                value: (item) => item.description || "-",
+            },
+            {
+                key: "documentNumber",
+                label: "Document Number",
+                value: (item) => item.documentNumber || "-",
+            },
+            {
+                key: "versionDocumentUrl",
+                label: "Version Document URL",
+                value: (item) => item.versionDocumentUrl || "-",
+            },
+            {
+                key: "documentDescription",
+                label: "Document Description",
+                value: (item) => item.documentDescription || "-",
+            },
+            {
+                key: "issueDate",
+                label: "Issue Date",
+                value: (item) => formatDate(item.issueDate),
+            },
+            {
+                key: "validUntil",
+                label: "Valid Until",
+                value: (item) => formatValidUntil(item),
+            },
+            {
+                key: "attachments",
+                label: "Attachments",
+                value: (item) => formatAttachmentLinks(item.attachments),
+            },
+            {
+                key: "tags",
+                label: "Tags",
+                value: (item) => toArray(item.tags).join(", ") || "-",
+            },
+
+            // Dynamic custom fields
+            ...customKeys.map((key) => ({
+                key: `custom_${key}`,
+                label: formatCustomFieldLabel(key),
+                value: (item) => {
+                    const customFields = parseCustomFields(item.customFields);
+                    return formatCustomFieldValue(customFields[key]);
+                },
+            })),
+
+            {
+                key: "status",
+                label: "Status",
+                value: (item) => item.status ? "Active" : "Inactive",
+            },
+            {
+                key: "createdAt",
+                label: "Created Date",
+                value: (item) => formatDate(item.createdAt),
+            },
+            {
+                key: "createdByName",
+                label: "Created By",
+                value: (item) => item.createdByName || "-",
+            },
+            {
+                key: "updatedAt",
+                label: "Updated Date",
+                value: (item) => formatDate(item.updatedAt),
+            },
+            {
+                key: "updatedByName",
+                label: "Updated By",
+                value: (item) => item.updatedByName || "-",
+            },
+        ];
+    };
+
+
     const handlePrintDocuments = useCallback(async () => {
         try {
             const items = await getDocumentReportRows();
@@ -587,31 +792,34 @@ const DocumentList = () => {
                         })[char],
                 );
 
-            const rows = items
+            const columns = getDocumentReportColumns(items);
+
+            const headers = columns
                 .map(
-                    (document) => `
-                        <tr>
-                        <td>${escapeHtml(document.id)}</td>
-                        <td>${escapeHtml(document.documentTitle)}</td>
-                        <td>${escapeHtml(document.categoryName || "-")}</td>
-                        <td>${escapeHtml(document.documentNumber || "-")}</td>
-                        <td>${escapeHtml(document.documentDescription || "-")}</td>
-                        <td>${escapeHtml(formatDate(document.issueDate))}</td>
-                        <td>${escapeHtml(formatDate(document.validUntil))}</td>
-                        <td>${toArray(document.attachments).length}</td>
-                        <td>${escapeHtml(toArray(document.tags).join(", ") || "-")}</td>
-                        <td>${document.status ? "Active" : "Inactive"}</td>
-                        <td>${document.isDefault ? "Yes" : "No"}</td>
-                        <td>${escapeHtml(formatDate(document.createdAt))}</td>
-                        <td>${escapeHtml(document.createdByName || "-")}</td>
-                        <td>${escapeHtml(formatDate(document.updatedAt))}</td>
-                        <td>${escapeHtml(document.updatedByName || "-")}</td>
-                        </tr>
-                    `,
+                    (column) =>
+                        `<th>${escapeHtml(column.label)}</th>`,
                 )
                 .join("");
 
-            const printWindow = window.open("", "_blank", "width=1200,height=800");
+            const rows = items
+                .map((item) => {
+                    const cells = columns
+                        .map((column) => {
+                            const value = column.value(item);
+
+                            return `<td>${escapeHtml(value)}</td>`;
+                        })
+                        .join("");
+
+                    return `<tr>${cells}</tr>`;
+                })
+                .join("");
+
+            const printWindow = window.open(
+                "",
+                "_blank",
+                "width=1200,height=800",
+            );
 
             if (!printWindow) {
                 toast.error("Please allow pop-ups to print the report");
@@ -619,57 +827,87 @@ const DocumentList = () => {
             }
 
             printWindow.document.write(`
-        <!doctype html>
-        <html>
-          <head>
-            <title>Documents Report</title>
-            <meta charset="utf-8">
-            <style>
-              body { font-family: Arial, sans-serif; padding: 24px; color: #222; }
-              h1 { font-size: 22px; margin-bottom: 6px; }
-              p { color: #555; font-size: 12px; }
-              table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-              th, td { border: 1px solid #ccc; padding: 6px; text-align: left; font-size: 10px; }
-              th { background: #f2f2f2; }
-              tr { break-inside: avoid; }
-              @media print { body { padding: 0; } }
-            </style>
-          </head>
-          <body>
-            <h1>Documents Report</h1>
-            <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
-            <p>Total records: ${items.length}</p>
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Document Title</th>
-                  <th>Category</th>
-                  <th>Document Number</th>
-                  <th>Description</th>
-                  <th>Issue Date</th>
-                  <th>Valid Until</th>
-                  <th>Attachments</th>
-                  <th>Tags</th>
-                  <th>Status</th>
-                  <th>Default</th>
-                  <th>Created Date</th>
-                  <th>Created By</th>
-                  <th>Updated Date</th>
-                  <th>Updated By</th>
-                </tr>
-              </thead>
-              <tbody>${rows}</tbody>
-            </table>
-            <script>
-              window.onload = function () {
-                window.focus();
-                window.print();
-              };
-            </script>
-          </body>
-        </html>
-      `);
+            <!doctype html>
+            <html>
+                <head>
+                    <title>Documents Report</title>
+                    <meta charset="utf-8">
+
+                    <style>
+                        body {
+                            font-family: Arial, sans-serif;
+                            padding: 24px;
+                            color: #222;
+                        }
+
+                        h1 {
+                            font-size: 22px;
+                            margin-bottom: 6px;
+                        }
+
+                        p {
+                            color: #555;
+                            font-size: 12px;
+                        }
+
+                        table {
+                            width: 100%;
+                            border-collapse: collapse;
+                            margin-top: 20px;
+                        }
+
+                        th, td {
+                            border: 1px solid #ccc;
+                            padding: 6px;
+                            text-align: left;
+                            font-size: 10px;
+                            word-break: break-word;
+                        }
+
+                        th {
+                            background: #f2f2f2;
+                        }
+
+                        tr {
+                            break-inside: avoid;
+                        }
+
+                        @media print {
+                            body {
+                                padding: 0;
+                            }
+                        }
+                    </style>
+                </head>
+
+                <body>
+                    <h1>Documents Report</h1>
+
+                    <p>
+                        Generated: ${escapeHtml(new Date().toLocaleString())}
+                    </p>
+
+                    <p>Total records: ${items.length}</p>
+
+                    <table>
+                        <thead>
+                            <tr>${headers}</tr>
+                        </thead>
+
+                        <tbody>
+                            ${rows}
+                        </tbody>
+                    </table>
+
+                    <script>
+                        window.onload = function () {
+                            window.focus();
+                            window.print();
+                        };
+                    </script>
+                </body>
+            </html>
+        `);
 
             printWindow.document.close();
         } catch (error) {
@@ -688,12 +926,9 @@ const DocumentList = () => {
                 "",
                 "Please find the Documents report for your review.",
                 "",
-                "The report includes the document title, category, number, issue and expiry dates, tags, status, and creation and update details.",
+                "The report includes the document title, category, URLs, number, version, issue and expiry dates, tags, status, and creation and update details.",
                 "",
                 "Please review the information and let us know if any corrections are required.",
-                "",
-                "Regards,",
-                "Document Management Team",
             ].join("\n"),
         );
         setEmailDialogOpen(true);
@@ -729,6 +964,10 @@ const DocumentList = () => {
                         createdTo,
                         updatedFrom,
                         updatedTo,
+                        issueDateFrom,
+                        issueDateTo,
+                        validUntilFrom,
+                        validUntilTo,
                         createdBy: createdByFilter,
                         updatedBy: updatedByFilter,
                     },
@@ -767,6 +1006,10 @@ const DocumentList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        issueDateFrom,
+        issueDateTo,
+        validUntilFrom,
+        validUntilTo,
         createdByFilter,
         updatedByFilter,
     ]);
@@ -894,6 +1137,10 @@ const DocumentList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        issueDateFrom,
+        issueDateTo,
+        validUntilFrom,
+        validUntilTo,
         createdByFilter,
         updatedByFilter,
         searchQuery,
@@ -910,6 +1157,10 @@ const DocumentList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        issueDateFrom,
+        issueDateTo,
+        validUntilFrom,
+        validUntilTo,
         createdByFilter,
         updatedByFilter,
     ]);
@@ -994,7 +1245,7 @@ const DocumentList = () => {
         const params = new URLSearchParams({
             page: "1",
             limit: "10000",
-            sort: "createdAt",
+            sort: "documentNumber",
             dir: "desc",
         });
 
@@ -1039,7 +1290,8 @@ const DocumentList = () => {
                 setCopyTitle(copiedTitle);
                 // Document numbers are normally unique, so start blank.
                 setCopyNumber("");
-                setCopyDescription(document.documentDescription || "");
+                // Document-level description.
+                setCopyDescription(document.description || "");
                 setCopyDialogOpen(true);
             } catch (error) {
                 console.error("OPEN COPY DIALOG ERROR", error);
@@ -1069,6 +1321,16 @@ const DocumentList = () => {
             return;
         }
 
+        if (!copyNumber.trim()) {
+            toast.error("Please enter a document number.");
+            return;
+        }
+
+        if (!copyDescription.trim()) {
+            toast.error("Please enter a description.");
+            return;
+        }
+
         try {
             setCopyLoading(true);
 
@@ -1083,16 +1345,24 @@ const DocumentList = () => {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
+                    // Document level
                     documentTitle: finalTitle,
+                    documentUrl: copySourceItem.documentUrl || null,
                     categoryId: copySourceItem.categoryId ?? null,
-                    documentNumber: copyNumber.trim(),
-                    documentDescription: copyDescription,
-                    issueDate: copySourceItem.issueDate || null,
-                    validUntil: copySourceItem.validUntil || null,
+                    description: copyDescription.trim(),
                     tags: toArray(copySourceItem.tags),
                     customFields: parseCustomFields(copySourceItem.customFields),
                     status: Boolean(copySourceItem.status),
                     isDefault: false,
+                    // First version
+                    documentNumber: copyNumber.trim(),
+                    versionDocumentUrl: copySourceItem.versionDocumentUrl || null,
+                    documentDescription: copySourceItem.documentDescription || "",
+                    issueDate: copySourceItem.issueDate || null,
+                    isLifetime: Boolean(copySourceItem.isLifetime),
+                    validUntil: copySourceItem.isLifetime
+                        ? null
+                        : copySourceItem.validUntil || null,
                     // Attachments are intentionally not copied.
                 }),
             });
@@ -1368,23 +1638,29 @@ const DocumentList = () => {
                 enableHiding: false,
             },
             {
-                accessorKey: "id",
-                id: "id",
+                accessorKey: "categoryName",
+                id: "categoryName",
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="ID" column={column} visibility />
+                    <DataGridColumnHeader
+                        title="Document Category"
+                        column={column}
+                        visibility
+                    />
                 ),
                 cell: ({ row }) => (
-                    <span>#{String(row.original.id).substring(0, 8)}</span>
+                    <span className="font-medium">
+                        {row.original.categoryName || "-"}
+                    </span>
                 ),
-                size: 120,
-                enableHiding: false,
+                size: 200,
+                enableSorting: true,
             },
             {
                 accessorKey: "documentTitle",
                 id: "documentTitle",
                 header: ({ column }) => (
                     <DataGridColumnHeader
-                        title="Document Title"
+                        title="Title"
                         column={column}
                         visibility
                     />
@@ -1406,21 +1682,42 @@ const DocumentList = () => {
                 size: 250,
             },
             {
-                accessorKey: "categoryName",
-                id: "categoryName",
+                // Document-level URL
+                accessorKey: "documentUrl",
+                id: "documentUrl",
                 header: ({ column }) => (
                     <DataGridColumnHeader
-                        title="Document Category"
+                        title="Document URL"
+                        column={column}
+                        visibility
+                    />
+                ),
+                cell: ({ row }) => <UrlLink href={row.original.documentUrl} />,
+                size: 240,
+                enableSorting: true,
+                meta: { headerTitle: "Document URL" },
+            },
+            {
+                // Document-level description
+                accessorKey: "description",
+                id: "description",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Description"
                         column={column}
                         visibility
                     />
                 ),
                 cell: ({ row }) => (
-                    <span className="font-medium">
-                        {row.original.categoryName || "-"}
+                    <span
+                        className="block max-w-[300px] truncate"
+                        title={row.original.description || ""}
+                    >
+                        {row.original.description || "-"}
                     </span>
                 ),
-                size: 200,
+                size: 280,
+                enableSorting: true,
             },
             {
                 accessorKey: "documentNumber",
@@ -1436,21 +1733,44 @@ const DocumentList = () => {
                 size: 180,
             },
             {
-                accessorKey: "documentDescription",
-                id: "documentDescription",
+                // Version-level URL (current version)
+                accessorKey: "versionDocumentUrl",
+                id: "versionDocumentUrl",
                 header: ({ column }) => (
                     <DataGridColumnHeader
-                        title="Description"
+                        title="Version Document URL"
                         column={column}
                         visibility
                     />
                 ),
                 cell: ({ row }) => (
-                    <span className="block max-w-[350px] truncate">
+                    <UrlLink href={row.original.versionDocumentUrl} />
+                ),
+                size: 240,
+                enableSorting: true,
+                meta: { headerTitle: "Version Document URL" },
+            },
+            {
+                // Version-level description
+                accessorKey: "documentDescription",
+                id: "documentDescription",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Document Description"
+                        column={column}
+                        visibility
+                    />
+                ),
+                cell: ({ row }) => (
+                    <span
+                        className="block max-w-[300px] truncate"
+                        title={row.original.documentDescription || ""}
+                    >
                         {row.original.documentDescription || "-"}
                     </span>
                 ),
-                size: 300,
+                size: 280,
+                enableSorting: true,
             },
             {
                 accessorKey: "issueDate",
@@ -1479,8 +1799,26 @@ const DocumentList = () => {
                         visibility
                     />
                 ),
-                cell: ({ row }) => formatDate(row.original.validUntil),
-                size: 140,
+                cell: ({ row }) => {
+                    const expiry = getExpiryState(row.original);
+
+                    return (
+                        <div className="flex items-center gap-2">
+                            <span>{formatValidUntil(row.original)}</span>
+
+                            {row.original.isLifetime && (
+                                <Badge variant="outline">Lifetime</Badge>
+                            )}
+
+                            {expiry && (
+                                <Badge variant="outline" className={expiry.className}>
+                                    {expiry.label}
+                                </Badge>
+                            )}
+                        </div>
+                    );
+                },
+                size: 200,
                 meta: {
                     headerTitle: "Valid Until",
                     skeleton: <Skeleton className="h-7 w-24" />,
@@ -1506,7 +1844,7 @@ const DocumentList = () => {
                     );
                 },
                 size: 130,
-                enableSorting: false,
+                enableSorting: true,
                 meta: { headerTitle: "Attachments" },
             },
             {
@@ -1534,9 +1872,52 @@ const DocumentList = () => {
                     );
                 },
                 size: 220,
-                enableSorting: false,
+                enableSorting: true,
                 meta: { headerTitle: "Tags" },
             },
+            // ===================================================
+            // DYNAMIC CUSTOM FIELDS COLUMNS
+            // ===================================================
+
+            ...customFieldKeys.map((key) => ({
+                id: `customFields.${key}`,
+
+                accessorFn: (row) => {
+                    const customFields = parseCustomFields(row.customFields);
+                    return customFields[key];
+                },
+
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title={formatCustomFieldLabel(key)}
+                        column={column}
+                        visibility
+                    />
+                ),
+
+                meta: {
+                    headerTitle: formatCustomFieldLabel(key),
+                },
+
+                cell: ({ row }) => {
+                    const customFields = parseCustomFields(
+                        row.original.customFields
+                    );
+
+                    return (
+                        <span
+                            className="block max-w-[220px] truncate"
+                            title={formatCustomFieldValue(customFields[key])}
+                        >
+                            {formatCustomFieldValue(customFields[key])}
+                        </span>
+                    );
+                },
+
+                size: 180,
+                enableSorting: true,
+                enableHiding: true,
+            })),
             {
                 accessorKey: "status",
                 id: "status",
@@ -1556,43 +1937,6 @@ const DocumentList = () => {
                 ),
                 size: 110,
             },
-            {
-                accessorKey: "isDefault",
-                id: "isDefault",
-                header: "Default",
-                cell: ({ row }) => <span>{row.original.isDefault ? "Yes" : "No"}</span>,
-                size: 100,
-            },
-            // ===================================================
-            // DYNAMIC CUSTOM FIELD COLUMNS
-            // ===================================================
-            ...customFieldKeys.map((key) => ({
-                id: `customFields.${key}`,
-                accessorFn: (row) => parseCustomFields(row.customFields)[key],
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title={formatCustomFieldLabel(key)}
-                        column={column}
-                        visibility
-                    />
-                ),
-                meta: {
-                    headerTitle: formatCustomFieldLabel(key),
-                },
-                cell: ({ row }) => {
-                    const value = formatCustomFieldValue(
-                        parseCustomFields(row.original.customFields)[key],
-                    );
-
-                    return (
-                        <span className="block max-w-[220px] truncate" title={value}>
-                            {value}
-                        </span>
-                    );
-                },
-                size: 180,
-                enableSorting: false,
-            })),
             {
                 accessorKey: "createdAt",
                 id: "createdAt",
@@ -1623,7 +1967,7 @@ const DocumentList = () => {
                 ),
                 cell: ({ row }) => <span>{row.original.createdByName || "-"}</span>,
                 size: 180,
-                enableSorting: false,
+                enableSorting: true,
                 meta: {
                     headerTitle: "Created By",
                     skeleton: <Skeleton className="h-7 w-24" />,
@@ -1659,7 +2003,7 @@ const DocumentList = () => {
                 ),
                 cell: ({ row }) => <span>{row.original.updatedByName || "-"}</span>,
                 size: 180,
-                enableSorting: false,
+                enableSorting: true,
                 meta: {
                     headerTitle: "Updated By",
                     skeleton: <Skeleton className="h-7 w-24" />,
@@ -1697,6 +2041,18 @@ const DocumentList = () => {
                                     </DropdownMenuItem>
                                 )}
 
+                                {/* {canView && (
+                                    <DropdownMenuItem
+                                        onClick={() => {
+                                            setSelectedDocument(document);
+                                            setHistoryDialogOpen(true);
+                                        }}
+                                    >
+                                        <History className="mr-2 size-4" />
+                                        Version History
+                                    </DropdownMenuItem>
+                                )} */}
+
                                 {canEdit && (
                                     <DropdownMenuItem
                                         onClick={() => {
@@ -1706,6 +2062,19 @@ const DocumentList = () => {
                                     >
                                         <Pencil className="mr-2 size-4" />
                                         Edit
+                                    </DropdownMenuItem>
+                                )}
+
+                                {(canManage || canEdit) && (
+                                    <DropdownMenuItem
+                                        disabled={Boolean(document.isLifetime)}
+                                        onClick={() => {
+                                            setSelectedDocument(document);
+                                            setVersionDialogOpen(true);
+                                        }}
+                                    >
+                                        <FilePlus2 className="mr-2 size-4" />
+                                        Add Version
                                     </DropdownMenuItem>
                                 )}
 
@@ -1765,6 +2134,7 @@ const DocumentList = () => {
             handleDelete,
             handleCopyDocument,
             handleToggleDocumentStatus,
+            customFieldKeys,
         ],
     );
 
@@ -1823,52 +2193,15 @@ const DocumentList = () => {
                     </TooltipTrigger>
 
                     <TooltipContent>
-                        <p>Search by document title, category, number or description.</p>
+                        <p>
+                            Search by title, document URL, description, document
+                            number or document description.
+                        </p>
                     </TooltipContent>
                 </Tooltip>
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
-                {selectedIds.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                        {(canManage || canEdit) && (
-                            <>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={bulkLoading}
-                                    onClick={() => setActiveDialogOpen(true)}
-                                >
-                                    <CheckCircle className="mr-2 size-4" />
-                                    {selectedIds.length} Mark Active
-                                </Button>
-
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={bulkLoading}
-                                    onClick={() => setInactiveDialogOpen(true)}
-                                >
-                                    <XCircle className="mr-2 size-4" />
-                                    {selectedIds.length} Mark Inactive
-                                </Button>
-                            </>
-                        )}
-
-                        {canDelete && (
-                            <Button
-                                type="button"
-                                variant="destructive"
-                                disabled={bulkLoading}
-                                onClick={handleBulkDelete}
-                            >
-                                <Trash2 className="mr-2 size-4" />
-                                {deletableSelectedIds.length} Delete Selected
-                            </Button>
-                        )}
-                    </div>
-                )}
-
                 <div
                     className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
                     role="status"
@@ -1926,7 +2259,7 @@ const DocumentList = () => {
                     }
                 />
 
-                {/* <StoreClientFiltersSheet
+                <DocumentFiltersSheet
                     trigger={
                         <Button type="button" variant="outline">
                             <Funnel className="mr-2 size-4" />
@@ -1935,6 +2268,14 @@ const DocumentList = () => {
                     }
                     statusFilter={statusFilter}
                     setStatusFilter={setStatusFilter}
+                    issueDateFrom={issueDateFrom}
+                    setIssueDateFrom={setIssueDateFrom}
+                    issueDateTo={issueDateTo}
+                    setIssueDateTo={setIssueDateTo}
+                    validUntilFrom={validUntilFrom}
+                    setValidUntilFrom={setValidUntilFrom}
+                    validUntilTo={validUntilTo}
+                    setValidUntilTo={setValidUntilTo}
                     createdFrom={createdFrom}
                     setCreatedFrom={setCreatedFrom}
                     createdTo={createdTo}
@@ -1950,7 +2291,48 @@ const DocumentList = () => {
                     searchInput={searchInput}
                     setSearchInput={setSearchInput}
                     handleSearch={handleSearch}
-                /> */}
+                />
+            </div>
+            <div className="w-full">
+                {selectedIds.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                        {(canManage || canEdit) && (
+                            <>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={bulkLoading}
+                                    onClick={() => setActiveDialogOpen(true)}
+                                >
+                                    <CheckCircle className="mr-2 size-4" />
+                                    {selectedIds.length} Mark Active
+                                </Button>
+
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={bulkLoading}
+                                    onClick={() => setInactiveDialogOpen(true)}
+                                >
+                                    <XCircle className="mr-2 size-4" />
+                                    {selectedIds.length} Mark Inactive
+                                </Button>
+                            </>
+                        )}
+
+                        {canDelete && (
+                            <Button
+                                type="button"
+                                variant="destructive"
+                                disabled={bulkLoading}
+                                onClick={handleBulkDelete}
+                            >
+                                <Trash2 className="mr-2 size-4" />
+                                {deletableSelectedIds.length} Delete Selected
+                            </Button>
+                        )}
+                    </div>
+                )}
             </div>
         </CardHeader>
     );
@@ -2026,18 +2408,35 @@ const DocumentList = () => {
                 }}
             />
 
-            {/* <DocumentViewDialog
-                open={viewDialogOpen}
-                Document={selectedDocument}
+            <DocumentVersionDialog
+                open={versionDialogOpen}
+                documentItem={selectedDocument}
                 closeDialog={() => {
-                    setViewDialogOpen(false);
+                    setVersionDialogOpen(false);
                     setSelectedDocument(null);
                 }}
-            /> */}
+                onSuccess={async (updatedDocument) => {
+                    const title =
+                        updatedDocument?.documentTitle ||
+                        selectedDocument?.documentTitle ||
+                        "Document";
 
-            {/* <DocumentEditDialog
+                    await createDocumentNotification({
+                        action: "updated",
+                        title: "Document Renewed",
+                        message: `${title} has a new version.`,
+                        documentId: updatedDocument?.id || selectedDocument?.id,
+                        documentName: title,
+                    });
+
+                    await refreshDocuments();
+                    await syncDocuments();
+                }}
+            />
+
+            <DocumentEditDialog
                 open={editDialogOpen}
-                Document={selectedDocument}
+                item={selectedDocument}
                 closeDialog={() => {
                     setEditDialogOpen(false);
                     setSelectedDocument(null);
@@ -2046,20 +2445,31 @@ const DocumentList = () => {
                     await createDocumentNotification({
                         action: "updated",
                         title: "Document Updated",
-                        message: `${updatedDocument?.documentTitle || selectedDocument?.documentTitle
-                            } has been updated.`,
+                        message: `${updatedDocument?.documentTitle || selectedDocument?.documentTitle} has been updated.`,
                         documentId: updatedDocument?.id || selectedDocument?.id,
-                        documentName:
-                            updatedDocument?.documentTitle ||
-                            selectedDocument?.documentTitle,
+                        documentName: updatedDocument?.documentTitle || selectedDocument?.documentTitle,
                     });
 
                     await refreshDocuments();
                     await syncDocuments();
                 }}
-            /> */}
+            />
 
-            {/* <DocumentDeleteDialog
+            <DocumentViewDialog
+                open={viewDialogOpen}
+                closeDialog={() => {
+                    setViewDialogOpen(false);
+                    setSelectedDocument(null);
+                }}
+                DocumentItem={selectedDocument}
+                onChanged={() => {
+                    queryClient.invalidateQueries({
+                        queryKey: ["documents"],
+                    });
+                }}
+            />
+
+            <DocumentDeleteDialog
                 open={deleteDialogOpen}
                 Document={selectedDocument}
                 loading={deleteLoading}
@@ -2068,7 +2478,7 @@ const DocumentList = () => {
                     setDeleteDialogOpen(false);
                     setSelectedDocument(null);
                 }}
-            /> */}
+            />
 
             {/* Email report dialog */}
             <Dialog open={emailDialogOpen} onOpenChange={setEmailDialogOpen}>
@@ -2359,8 +2769,9 @@ const DocumentList = () => {
                     <DialogHeader>
                         <DialogTitle>Copy Document</DialogTitle>
                         <DialogDescription>
-                            Enter a unique title for the copied document. Attachments are not
-                            copied.
+                            Enter a unique title and document number for the copied
+                            document. Attachments and older versions are not copied.
+                            Document URLs are copied from the current version.
                         </DialogDescription>
                     </DialogHeader>
 
@@ -2373,7 +2784,7 @@ const DocumentList = () => {
                     >
                         <div className="space-y-2">
                             <label htmlFor="copy-document-title" className="text-sm font-medium">
-                                Document Title <span className="text-destructive">*</span>
+                                Title <span className="text-destructive">*</span>
                             </label>
 
                             <Input
@@ -2396,7 +2807,7 @@ const DocumentList = () => {
 
                         <div className="space-y-2">
                             <label htmlFor="copy-document-number" className="text-sm font-medium">
-                                Document Number
+                                Document Number <span className="text-destructive">*</span>
                             </label>
 
                             <Input
@@ -2405,6 +2816,7 @@ const DocumentList = () => {
                                 onChange={(event) => setCopyNumber(event.target.value)}
                                 placeholder="Enter document number"
                                 maxLength={100}
+                                required
                                 disabled={copyLoading}
                             />
                         </div>
@@ -2414,7 +2826,7 @@ const DocumentList = () => {
                                 htmlFor="copy-document-description"
                                 className="text-sm font-medium"
                             >
-                                Description
+                                Description <span className="text-destructive">*</span>
                             </label>
 
                             <Textarea
@@ -2423,6 +2835,7 @@ const DocumentList = () => {
                                 value={copyDescription}
                                 onChange={(event) => setCopyDescription(event.target.value)}
                                 placeholder="Enter description"
+                                required
                                 disabled={copyLoading}
                             />
                         </div>
@@ -2439,7 +2852,12 @@ const DocumentList = () => {
 
                             <Button
                                 type="submit"
-                                disabled={copyLoading || !copyTitle.trim()}
+                                disabled={
+                                    copyLoading ||
+                                    !copyTitle.trim() ||
+                                    !copyNumber.trim() ||
+                                    !copyDescription.trim()
+                                }
                             >
                                 <Copy className="mr-2 size-4" />
                                 {copyLoading ? "Copying..." : "Copy"}
@@ -2449,31 +2867,30 @@ const DocumentList = () => {
                 </DialogContent>
             </Dialog>
 
-            {/* <DocumentsActiveDialog
+            <DocumentsActiveDialog
                 open={activeDialogOpen}
                 onOpenChange={setActiveDialogOpen}
                 selectedCount={selectedIds.length}
                 loading={bulkLoading}
                 onConfirm={() => handleBulkStatus(true)}
-            /> */}
+            />
 
-            {/* <DocumentsInactiveDialog
+            <DocumentsInactiveDialog
                 open={inactiveDialogOpen}
                 onOpenChange={setInactiveDialogOpen}
                 selectedCount={selectedIds.length}
                 loading={bulkLoading}
                 onConfirm={() => handleBulkStatus(false)}
-            /> */}
+            />
 
-            {/* <DocumentsDeleteDialog
+            <DocumentsDeleteDialog
                 open={bulkDeleteDialogOpen}
                 onOpenChange={setBulkDeleteDialogOpen}
                 selectedCount={deletableSelectedIds.length}
                 loading={bulkLoading}
                 onConfirm={handleConfirmBulkDelete}
-            /> */}
+            />
         </>
     );
 };
-
 export default DocumentList;

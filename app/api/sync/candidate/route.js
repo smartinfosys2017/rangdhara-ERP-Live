@@ -382,7 +382,7 @@ export async function POST() {
         };
 
         // =====================================================
-        // LOCAL → LIVE
+        // LOCAL - LIVE
         // =====================================================
 
         const localToLive = await syncCandidates({
@@ -393,7 +393,7 @@ export async function POST() {
         });
 
         // =====================================================
-        // LIVE → LOCAL
+        // LIVE - LOCAL
         // =====================================================
 
         const liveToLocal = await syncCandidates({

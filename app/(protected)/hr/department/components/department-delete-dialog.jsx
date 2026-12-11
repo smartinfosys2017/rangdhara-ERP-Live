@@ -25,12 +25,13 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 
-import { LoaderCircleIcon } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 
 const DepartmentDeleteDialog = ({
   open,
@@ -148,31 +149,28 @@ const DepartmentDeleteDialog = ({
         }
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle className="flex items-center gap-2 text-destructive">
+            <Trash2 className="h-5 w-5" />
             Delete Department
           </DialogTitle>
+
+          <DialogDescription>
+            Are you sure you want to delete this department?
+          </DialogDescription>
         </DialogHeader>
 
-        <div className="px-6 py-5">
-          <p className="text-sm text-muted-foreground">
-            Are you sure you want to
-            delete this department?
+        <div className="rounded-md border bg-muted/30 p-4">
+          <p className="font-medium">
+            {department?.name
+              ? department.name.length > 100
+                ? `${department.name.slice(0, 100)}...`
+                : department.name
+              : '-'}
           </p>
 
-          <div className="mt-4 rounded-lg border p-4">
-            <div className="text-sm font-medium">
-              {department?.name ||
-                '-'}
-            </div>
-
-            <div className="mt-1 text-xs text-muted-foreground">
-              ID: #{department?.id}
-            </div>
-          </div>
-
-          <p className="mt-4 text-xs text-destructive">
+          <p className="mt-2 text-sm text-muted-foreground">
             This action cannot be undone.
           </p>
         </div>
@@ -195,11 +193,9 @@ const DepartmentDeleteDialog = ({
             }
             disabled={isProcessing}
           >
-            {isProcessing && (
-              <LoaderCircleIcon className="animate-spin" />
-            )}
+            <Trash2 className="mr-2 h-4 w-4" />
 
-            Delete Department
+            {isProcessing ? 'Deleting...' : 'Delete'}
           </Button>
         </DialogFooter>
       </DialogContent>

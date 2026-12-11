@@ -140,7 +140,7 @@ function parseBoolean(value) {
 }
 
 // -------------------------------------------------
-// CSV → INVENTORY
+// CSV - INVENTORY
 // -------------------------------------------------
 
 export function csvToInventory(csv) {

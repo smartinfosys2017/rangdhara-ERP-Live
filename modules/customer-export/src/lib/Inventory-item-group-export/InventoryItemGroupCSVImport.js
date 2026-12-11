@@ -103,7 +103,7 @@ function parseBoolean(value) {
 }
 
 // -------------------------------------------------
-// CSV → ITEM GROUPS
+// CSV - ITEM GROUPS
 // -------------------------------------------------
 
 export function csvToItemGroups(csv) {

@@ -234,7 +234,7 @@ const getReportColumns = (customFieldKeys = []) => [
     ["Tax 1", (i) => i.Tax1 ?? "-"],
     ["Tax 2", (i) => i.Tax2 ?? "-"],
     ["Description", (i) => i.Description || "-"],
-    ["Is Default", (i) => getYesNo(i.isDefault)],
+    ["Default", (i) => getYesNo(i.isDefault)],
 
     // Dynamic custom fields before Status
     ...customFieldKeys.map((key) => [
@@ -549,12 +549,24 @@ export default function ProductionItemList() {
         return result.data || [];
     }, [selectedIds, items, buildListParams]);
 
+    const getReportCustomFieldKeys = (rows) => [
+        ...new Set(
+            rows.flatMap((item) =>
+                Object.keys(parseCustomFields(item.customFields))
+            )
+        ),
+    ];
+
     const buildExcel = useCallback((rowsData) => {
-        const reportColumns = getReportColumns(customFieldKeys);
+        const reportCustomFieldKeys = getReportCustomFieldKeys(rowsData);
+        const reportColumns = getReportColumns(reportCustomFieldKeys);
 
         const rows = rowsData.map((item) =>
             Object.fromEntries(
-                reportColumns.map(([header, get]) => [header, get(item)])
+                reportColumns.map(([header, get]) => [
+                    header,
+                    get(item),
+                ])
             )
         );
 
@@ -573,7 +585,7 @@ export default function ProductionItemList() {
         );
 
         return workbook;
-    }, [customFieldKeys]);
+    }, []);
 
     const handleExportExcel = useCallback(async () => {
         try {
@@ -612,7 +624,8 @@ export default function ProductionItemList() {
 
         try {
             const rows = await getReportRows();
-            const reportColumns = getReportColumns(customFieldKeys);
+            const reportCustomFieldKeys = getReportCustomFieldKeys(rows);
+            const reportColumns = getReportColumns(reportCustomFieldKeys);
             if (!rows.length) {
                 printWindow.close();
                 showErrorToast("No production items to print");
@@ -1115,7 +1128,7 @@ export default function ProductionItemList() {
                 "",
                 "Please find the Production Item report for your review.",
                 "",
-                "The report includes the item name, description, rate, status, default setting, and creation and update dates.",
+                "The report includes item details, stock information, restock levels, custom fields, rate, status, and creation and update dates.",
                 "",
                 "Please review the information and let us know if any corrections are required.",
                 "",
@@ -1157,9 +1170,11 @@ export default function ProductionItemList() {
 
             // NOTE: this reuses the Item Master email endpoint. It is not limited to
             // production groups unless rows are selected (selectedIds).
-            const response = await fetch("/api/inventory/item-master/email-report", {
+            const response = await fetch("/api/production-item/email-report", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                    "Content-Type": "application/json",
+                },
                 body: JSON.stringify({
                     recipients: selectedRecipientEmails,
                     subject: emailSubject.trim(),
@@ -1173,13 +1188,23 @@ export default function ProductionItemList() {
                         createdTo,
                         updatedFrom,
                         updatedTo,
+                        createdBy,
+                        updatedBy,
+                        itemGroupIds: selectedGroupIds,
+                        restockFilter,
+                        restockLevelMin,
+                        restockLevelMax,
+                        closingBalanceFrom,
+                        closingBalanceTo,
                     },
                 }),
             });
 
             const result = await response.json().catch(() => ({}));
 
-            if (!response.ok) throw new Error(result.error || "Failed to send email.");
+            if (!response.ok || !result.success) {
+                throw new Error(result.message || "Failed to send email.");
+            }
 
             showSuccessToast(
                 attachExcel

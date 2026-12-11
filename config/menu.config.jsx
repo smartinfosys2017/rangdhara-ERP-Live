@@ -175,7 +175,7 @@ export const MENU_SIDEBAR = [
                 permission: "shift.list",
               },
               {
-                title: "BreakTime",
+                title: "Rest/Break Time",
                 path: "/setup/settings/hr/BreakTime",
                 permission: "breaktime.list",
               },
@@ -190,7 +190,7 @@ export const MENU_SIDEBAR = [
                 permission: "checklist.list",
               },
               {
-                title: "Position",
+                title: "Job Position/Designation",
                 path: "/setup/settings/hr/Position",
                 permission: "position.list",
               },
@@ -374,12 +374,12 @@ export const MENU_SIDEBAR = [
             permission: "shift.list",
           },
           {
-            title: "BreakTime",
+            title: "Rest/Break Time",
             path: "/hr/Masters/BreakTime",
             permission: "breaktime.list",
           },
           {
-            title: "Security",
+            title: "Employment Bond/Security Deposit",
             path: "/hr/Masters/Security",
             permission: "security.list",
           },
@@ -389,7 +389,7 @@ export const MENU_SIDEBAR = [
             permission: "checklist.list",
           },
           {
-            title: "Position",
+            title: "Job Position/Designation",
             path: "/hr/Masters/Position",
             permission: "position.list",
           },
@@ -526,6 +526,11 @@ export const MENU_SIDEBAR = [
         title: "Warehouse",
         path: "/inventory/location",
         permission: "location.list",
+      },
+      {
+        title: "Reports",
+        path: "/inventory/reports",
+        permission: "report.list",
       },
     ],
     permission: "inventory.list",
@@ -1240,7 +1245,7 @@ export const MENU_SIDEBAR_COMPACT = [
         permission: "shift.list",
       },
       {
-        title: "BreakTime",
+        title: "Rest/Break Time",
         path: "/hr/BreakTime",
         permission: "breaktime.list",
       },
@@ -1255,7 +1260,7 @@ export const MENU_SIDEBAR_COMPACT = [
         permission: "checklist.list",
       },
       {
-        title: "Position",
+        title: "Job Position/Designation",
         path: "/hr/Position",
         permission: "position.list",
       },

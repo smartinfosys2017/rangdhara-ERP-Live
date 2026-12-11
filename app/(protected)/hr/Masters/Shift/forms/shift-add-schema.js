@@ -1,10 +1,20 @@
 
 import { z } from "zod";
 
+const TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export const computeCrossesMidnight = (inTime, outTime) => {
+  if (!TIME_REGEX.test(inTime || "") || !TIME_REGEX.test(outTime || "")) {
+    return "false";
+  }
+
+  return outTime <= inTime ? "true" : "false";
+};
+
 const timeSchema = z
   .string()
   .min(1, { message: "Time is required." })
-  .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, {
+  .regex(TIME_REGEX, {
     message: "Please enter a valid time in HH:mm format.",
   });
 
@@ -63,6 +73,10 @@ export const ShiftAddSchema = z
 
     status: z.enum(["true", "false"], {
       message: "Please select a valid status.",
+    }),
+
+    isDefault: z.enum(["true", "false"], {
+      message: "Please select whether this shift is default.",
     }),
   })
   .refine(

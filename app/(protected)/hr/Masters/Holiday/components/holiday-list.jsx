@@ -68,6 +68,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
+import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 
 import HolidayAddDialog from "./holiday-add-dialog";
 import HolidayEditDialog from "./holiday-edit-dialog";
@@ -254,6 +256,10 @@ export default function HolidayList() {
   const [searchQuery, setSearchQuery] = useState("");
 
   const [statusFilter, setStatusFilter] = useState("all");
+  const [fromDateFrom, setFromDateFrom] = useState("");
+  const [fromDateTo, setFromDateTo] = useState("");
+  const [toDateFrom, setToDateFrom] = useState("");
+  const [toDateTo, setToDateTo] = useState("");
   const [createdFrom, setCreatedFrom] = useState("");
   const [createdTo, setCreatedTo] = useState("");
   const [updatedFrom, setUpdatedFrom] = useState("");
@@ -275,6 +281,29 @@ export default function HolidayList() {
     }));
   }, [
     statusFilter,
+    fromDateFrom,
+    fromDateTo,
+    toDateFrom,
+    toDateTo,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+  ]);
+
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [
+    pagination.pageIndex,
+    pagination.pageSize,
+    searchQuery,
+    statusFilter,
+    fromDateFrom,
+    fromDateTo,
+    toDateFrom,
+    toDateTo,
     createdFrom,
     createdTo,
     updatedFrom,
@@ -440,6 +469,10 @@ export default function HolidayList() {
         limit: String(limit),
         query: searchQuery,
         status: statusFilter,
+        fromDateFrom,
+        fromDateTo,
+        toDateFrom,
+        toDateTo,
         createdFrom,
         createdTo,
         updatedFrom,
@@ -452,6 +485,10 @@ export default function HolidayList() {
     [
       searchQuery,
       statusFilter,
+      fromDateFrom,
+      fromDateTo,
+      toDateFrom,
+      toDateTo,
       createdFrom,
       createdTo,
       updatedFrom,
@@ -493,6 +530,10 @@ export default function HolidayList() {
       sorting,
       searchQuery,
       statusFilter,
+      fromDateFrom,
+      fromDateTo,
+      toDateFrom,
+      toDateTo,
       createdFrom,
       createdTo,
       updatedFrom,
@@ -561,6 +602,10 @@ export default function HolidayList() {
       const params = buildListParams({ page: 1, limit: 10000 });
       params.set("query", "");
       params.set("status", "all");
+      params.set("fromDateFrom", "");
+      params.set("fromDateTo", "");
+      params.set("toDateFrom", "");
+      params.set("toDateTo", "");
       params.set("createdFrom", "");
       params.set("createdTo", "");
       params.set("updatedFrom", "");
@@ -806,7 +851,12 @@ export default function HolidayList() {
 
   const handleBulkStatus = useCallback(async (status) => {
     if (!selectedIds.length) {
-      toast.error("Please select at least one holiday.");
+      toast.error("Select at least one holiday");
+      return;
+    }
+
+    if (!(canManage || canEdit)) {
+      toast.error("You do not have permission to change holiday status");
       return;
     }
 
@@ -825,35 +875,70 @@ export default function HolidayList() {
       const result = await response.json().catch(() => ({}));
 
       if (!response.ok || result.success === false) {
-        throw new Error(result.message || "Failed to update holidays.");
+        throw new Error(result.message || "Bulk status update failed.");
       }
 
-      setSelectedIds([]);
+      toast.custom(
+        () => (
+          <Alert variant="mono" icon="success" close={false}>
+            <AlertIcon>
+              <RiCheckboxCircleFill />
+            </AlertIcon>
+            <AlertTitle>
+              {`${result.count ?? selectedIds.length} holiday(s) marked ${status ? "active" : "inactive"}`}
+            </AlertTitle>
+          </Alert>
+        ),
+        {
+          id: "holiday-status-update",
+          position: "top-center",
+        },
+      );
+
       setActiveDialogOpen(false);
       setInactiveDialogOpen(false);
+      setSelectedIds([]);
 
       await refreshHolidays();
       await syncHrHoliday();
-
-      toast.success(
-        result.message ||
-        `${result.count || selectedIds.length} holiday(s) marked ${status ? "Active" : "Inactive"}.`
-      );
     } catch (error) {
-      toast.error(error.message || "Unable to update selected holidays.");
+      console.error("BULK HOLIDAY STATUS ERROR:", error);
+      toast.custom(
+        () => (
+          <Alert variant="mono" icon="destructive" close={false}>
+            <AlertIcon>
+              <RiErrorWarningFill />
+            </AlertIcon>
+            <AlertTitle>{error.message || "Unable to update selected holidays."}</AlertTitle>
+          </Alert>
+        ),
+        { position: "top-center" },
+      );
       await refreshHolidays();
     } finally {
       setBulkLoading(false);
     }
-  }, [selectedIds, refreshHolidays, syncHrHoliday]);
+  }, [selectedIds, canManage, canEdit, refreshHolidays, syncHrHoliday]);
 
 
-
-  const handleBulkDelete = useCallback(async () => {
+  const handleBulkDelete = useCallback(() => {
     if (!selectedIds.length) {
-      toast.error("Please select at least one holiday.");
+      toast.error("Select at least one holiday");
       return;
     }
+
+    if (!canDelete) {
+      toast.error("You do not have permission to delete holidays");
+      return;
+    }
+
+    setBulkDeleteDialogOpen(true);
+  }, [selectedIds, canDelete]);
+
+  const handleConfirmBulkDelete = useCallback(async () => {
+    if (!selectedIds.length || bulkLoading) return;
+
+    const idsToDelete = [...selectedIds];
 
     try {
       setBulkLoading(true);
@@ -862,32 +947,63 @@ export default function HolidayList() {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ids: selectedIds,
+          ids: idsToDelete,
         }),
       });
 
       const result = await response.json().catch(() => ({}));
 
       if (!response.ok || result.success === false) {
-        throw new Error(result.message || "Failed to delete holidays.");
+        throw new Error(result.message || "Bulk delete failed.");
       }
 
-      setSelectedIds([]);
+      toast.custom(
+        () => (
+          <Alert variant="mono" icon="success" close={false}>
+            <AlertIcon>
+              <RiCheckboxCircleFill />
+            </AlertIcon>
+            <AlertTitle>
+              {`${result.count ?? idsToDelete.length} holiday(s) deleted`}
+            </AlertTitle>
+          </Alert>
+        ),
+        {
+          id: "holiday-delete",
+          position: "top-center",
+        },
+      );
+
       setBulkDeleteDialogOpen(false);
+      setSelectedIds([]);
+
+      if (holidays.length === idsToDelete.length && pagination.pageIndex > 0) {
+        setPagination((previous) => ({
+          ...previous,
+          pageIndex: previous.pageIndex - 1,
+        }));
+      }
 
       await refreshHolidays();
       await syncHrHoliday();
-
-      toast.success(
-        result.message || `${result.count || selectedIds.length} holiday(s) deleted.`
-      );
     } catch (error) {
-      toast.error(error.message || "Unable to delete selected holidays.");
+      console.error("BULK HOLIDAY DELETE ERROR:", error);
+      toast.custom(
+        () => (
+          <Alert variant="mono" icon="destructive" close={false}>
+            <AlertIcon>
+              <RiErrorWarningFill />
+            </AlertIcon>
+            <AlertTitle>{error.message || "Unable to delete selected holidays."}</AlertTitle>
+          </Alert>
+        ),
+        { position: "top-center" },
+      );
       await refreshHolidays();
     } finally {
       setBulkLoading(false);
     }
-  }, [selectedIds, refreshHolidays, syncHrHoliday]);
+  }, [selectedIds, bulkLoading, holidays.length, pagination.pageIndex, refreshHolidays, syncHrHoliday]);
 
 
   const openCopyDialog = useCallback((holiday) => {
@@ -1044,6 +1160,10 @@ export default function HolidayList() {
           filters: {
             query: searchQuery,
             status: statusFilter,
+            fromDateFrom,
+            fromDateTo,
+            toDateFrom,
+            toDateTo,
             createdFrom,
             createdTo,
             updatedFrom,
@@ -1078,6 +1198,10 @@ export default function HolidayList() {
     buildHolidayExcel,
     searchQuery,
     statusFilter,
+    fromDateFrom,
+    fromDateTo,
+    toDateFrom,
+    toDateTo,
     createdFrom,
     createdTo,
     updatedFrom,
@@ -1470,20 +1594,16 @@ export default function HolidayList() {
       >
         <Card>
           <CardHeader className="flex-col flex-wrap items-stretch gap-3 py-5 sm:flex-row sm:items-center">
-            <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center">
-              {/* SEARCH */}
-              <form
-                className="relative flex w-full sm:w-64"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  handleSearch(searchInput);
-                }}
-              >
+            {/* SEARCH */}
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <div className="relative flex-1 sm:w-[250px] sm:flex-none">
                 <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+
                 <Input
+                  type="text"
                   placeholder="Search holidays"
                   value={searchInput}
-                  onChange={(event) => setSearchInput(event.target.value)}
+                  onChange={(event) => handleSearch(event.target.value)}
                   className="w-full pl-9 pr-9"
                   autoComplete="off"
                 />
@@ -1498,7 +1618,8 @@ export default function HolidayList() {
                     <X className="size-4" />
                   </button>
                 )}
-              </form>
+              </div>
+
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
@@ -1510,49 +1631,15 @@ export default function HolidayList() {
                 </TooltipTrigger>
 
                 <TooltipContent>
-                  <p>Search by holiday name, description or custom fields.</p>
+                  <p>
+                    Search by holiday name, from date, to date, description, or custom fields.
+                  </p>
                 </TooltipContent>
               </Tooltip>
             </div>
 
             {/* ACTIONS */}
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {(canManage || canEdit) && selectedIds.length > 0 && (
-                <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={bulkLoading}
-                    onClick={() => setActiveDialogOpen(true)}
-                  >
-                    <CheckCircle className="mr-2 size-4" />
-                    {selectedIds.length} Mark Active
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={bulkLoading}
-                    onClick={() => setInactiveDialogOpen(true)}
-                  >
-                    <XCircle className="mr-2 size-4" />
-                    {selectedIds.length} Mark Inactive
-                  </Button>
-                </>
-              )}
-
-              {canDelete && selectedIds.length > 0 && (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={bulkLoading}
-                  onClick={() => setBulkDeleteDialogOpen(true)}
-                >
-                  <Trash2 className="mr-2 size-4" />
-                  {selectedIds.length} Delete Selected
-                </Button>
-              )}
-
               <div
                 className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
                 role="status"
@@ -1609,7 +1696,7 @@ export default function HolidayList() {
                     Columns
                   </Button>
                 } />
-              {/* SAME FILTER SHEET STRUCTURE AS Holiday */}
+              {/* SAME FILTER SHEET STRUCTURE AS Department */}
               {/* FILTERS */}
               <StoreClientFiltersSheet
                 trigger={
@@ -1620,6 +1707,14 @@ export default function HolidayList() {
                 }
                 statusFilter={statusFilter}
                 setStatusFilter={setStatusFilter}
+                fromDateFrom={fromDateFrom}
+                setFromDateFrom={setFromDateFrom}
+                fromDateTo={fromDateTo}
+                setFromDateTo={setFromDateTo}
+                toDateFrom={toDateFrom}
+                setToDateFrom={setToDateFrom}
+                toDateTo={toDateTo}
+                setToDateTo={setToDateTo}
                 createdFrom={createdFrom}
                 setCreatedFrom={setCreatedFrom}
                 createdTo={createdTo}
@@ -1635,9 +1730,53 @@ export default function HolidayList() {
                 searchInput={searchInput}
                 setSearchInput={setSearchInput}
                 handleSearch={handleSearch}
+                onFiltersChange={() =>
+                  setPagination((previous) => ({ ...previous, pageIndex: 0 }))
+                }
               />
+            </div>
 
+            {/* BULK ACTIONS */}
+            <div className="w-full">
+              {selectedIds.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {(canManage || canEdit) && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={bulkLoading}
+                        onClick={() => setActiveDialogOpen(true)}
+                      >
+                        <CheckCircle className="mr-2 size-4" />
+                        {selectedIds.length} Mark Active
+                      </Button>
 
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={bulkLoading}
+                        onClick={() => setInactiveDialogOpen(true)}
+                      >
+                        <XCircle className="mr-2 size-4" />
+                        {selectedIds.length} Mark Inactive
+                      </Button>
+                    </>
+                  )}
+
+                  {canDelete && (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={bulkLoading}
+                      onClick={handleBulkDelete}
+                    >
+                      <Trash2 className="mr-2 size-4" />
+                      {selectedIds.length} Delete Selected
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           </CardHeader>
 
@@ -1810,13 +1949,13 @@ export default function HolidayList() {
         </DialogContent>
       </Dialog>
 
-      {/* BULK ACTIVE DIALOG - SAME PATTERN AS Holiday */}
+      {/* BULK ACTIVE DIALOG - SAME PATTERN AS Department */}
       <HolidaysActiveDialog
         open={activeDialogOpen}
         onOpenChange={setActiveDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
-        onConfirm={() => handleBulkStatus(true)}
+        onConfirm={() => void handleBulkStatus(true)}
       />
 
       {/* BULK INACTIVE DIALOG */}
@@ -1825,7 +1964,7 @@ export default function HolidayList() {
         onOpenChange={setInactiveDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
-        onConfirm={() => handleBulkStatus(false)}
+        onConfirm={() => void handleBulkStatus(false)}
       />
 
       {/* BULK DELETE DIALOG */}
@@ -1834,7 +1973,7 @@ export default function HolidayList() {
         onOpenChange={setBulkDeleteDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
-        onConfirm={handleBulkDelete}
+        onConfirm={() => void handleConfirmBulkDelete()}
       />
 
       {/* Email report dialog */}

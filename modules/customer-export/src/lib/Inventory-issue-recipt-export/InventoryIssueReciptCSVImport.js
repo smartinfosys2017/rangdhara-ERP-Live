@@ -113,7 +113,7 @@ function parseDate(value) {
 }
 
 // -------------------------------------------------
-// CSV → Stock Movement
+// CSV - Stock Movement
 // -------------------------------------------------
 
 export function csvToInventory(csv) {

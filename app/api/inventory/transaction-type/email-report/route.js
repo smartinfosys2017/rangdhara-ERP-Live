@@ -314,7 +314,7 @@ export async function POST(request) {
         "Effect On Transaction": item.EffectOnTransaction ?? "",
         Status: item.status ? "Active" : "Inactive",
         Default: item.isDefault ? "Yes" : "No",
-        "Added Date": formatDate(item.createdAt),
+        "Created Date": formatDate(item.createdAt),
         "Updated Date": formatDate(item.updatedAt),
       }));
 

@@ -198,6 +198,20 @@ const DepartmentViewDialog = ({
                 />
               </div>
 
+              {/* STATUS */}
+              <ViewField
+                label="Status"
+                value={
+                  <Badge
+                    size="sm"
+                    appearance="light"
+                    variant={department.status !== false ? 'success' : 'destructive'}
+                  >
+                    {department.status !== false ? 'Active' : 'Inactive'}
+                  </Badge>
+                }
+              />
+
               {/* DEFAULT */}
               <ViewField
                 label="Default"

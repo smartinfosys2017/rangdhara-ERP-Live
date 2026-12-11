@@ -422,28 +422,62 @@ const validateRelatedRecords = async (data) => {
 // ======================================================
 
 const getItemRateWhere = (searchParams, options = {}) => {
-  const query =
-    searchParams.get("query")?.trim() || "";
+  const query = searchParams.get("query")?.trim() || "";
 
-  const createdFrom =
-    searchParams.get("createdFrom") || "";
+  const createdFrom = searchParams.get("createdFrom") || "";
+  const createdTo = searchParams.get("createdTo") || "";
 
-  const createdTo =
-    searchParams.get("createdTo") || "";
+  const updatedFrom = searchParams.get("updatedFrom") || "";
+  const updatedTo = searchParams.get("updatedTo") || "";
 
-  const updatedFrom =
-    searchParams.get("updatedFrom") || "";
+  // Applicable date filters
+  const applicableFromDate =
+    searchParams.get("applicableFromDate") ||
+    searchParams.get("applicableFrom") ||
+    "";
 
-  const updatedTo =
-    searchParams.get("updatedTo") || "";
+  const applicableFromDateTo =
+    searchParams.get("applicableFromDateTo") ||
+    searchParams.get("applicableTo") ||
+    "";
 
-  const applicableFrom =
-    searchParams.get("applicableFrom") || "";
+  const applicableToDate =
+    searchParams.get("applicableToDate") || "";
 
-  const applicableTo =
-    searchParams.get("applicableTo") || "";
+  const applicableToDateTo =
+    searchParams.get("applicableToDateTo") || "";
+
+  // Rate filters
+  const rateMinValue = searchParams.get("rateMin");
+  const rateMaxValue = searchParams.get("rateMax");
 
   const andConditions = [];
+
+  // Validate rate range
+  const rateMin =
+    rateMinValue !== null && rateMinValue.trim() !== ""
+      ? Number(rateMinValue)
+      : null;
+
+  const rateMax =
+    rateMaxValue !== null && rateMaxValue.trim() !== ""
+      ? Number(rateMaxValue)
+      : null;
+
+  if (
+    (rateMin !== null && (!Number.isFinite(rateMin) || rateMin < 0)) ||
+    (rateMax !== null && (!Number.isFinite(rateMax) || rateMax < 0))
+  ) {
+    return { error: "Rate filter must contain valid non-negative numbers." };
+  }
+
+  if (
+    rateMin !== null &&
+    rateMax !== null &&
+    rateMin > rateMax
+  ) {
+    return { error: "Minimum rate cannot be greater than maximum rate." };
+  }
 
   // Global search
   if (query) {
@@ -458,50 +492,38 @@ const getItemRateWhere = (searchParams, options = {}) => {
 
     if (options.searchGroupIds?.length) {
       searchConditions.push({
-        ItemGroupid: {
-          in: options.searchGroupIds,
-        },
+        ItemGroupid: { in: options.searchGroupIds },
       });
     }
 
     if (options.searchItemIds?.length) {
       searchConditions.push({
-        ItemMasterid: {
-          in: options.searchItemIds,
-        },
+        ItemMasterid: { in: options.searchItemIds },
       });
     }
 
     if (options.searchBrandIds?.length) {
       searchConditions.push({
-        BrandManufacturerid: {
-          in: options.searchBrandIds,
-        },
+        BrandManufacturerid: { in: options.searchBrandIds },
       });
     }
 
     if (options.searchUnitIds?.length) {
       searchConditions.push({
-        Unitid: {
-          in: options.searchUnitIds,
-        },
+        Unitid: { in: options.searchUnitIds },
       });
     }
 
     if (options.searchConditionIds?.length) {
       searchConditions.push({
-        ItemConditionid: {
-          in: options.searchConditionIds,
-        },
+        ItemConditionid: { in: options.searchConditionIds },
       });
     }
 
-    andConditions.push({
-      OR: searchConditions,
-    });
+    andConditions.push({ OR: searchConditions });
   }
 
-  // Group filter
+  // Item Group filter
   if (options.groupIds?.length) {
     andConditions.push({
       ItemGroupid: {
@@ -510,14 +532,24 @@ const getItemRateWhere = (searchParams, options = {}) => {
     });
   }
 
-  // Created by filter
+  // Rate filter
+  if (rateMin !== null || rateMax !== null) {
+    andConditions.push({
+      Rate: {
+        ...(rateMin !== null ? { gte: rateMin } : {}),
+        ...(rateMax !== null ? { lte: rateMax } : {}),
+      },
+    });
+  }
+
+  // Created By
   if (options.createdBy) {
     andConditions.push({
       createby: options.createdBy,
     });
   }
 
-  // Updated by filter
+  // Updated By
   if (options.updatedBy) {
     andConditions.push({
       updateby: options.updatedBy,
@@ -525,10 +557,7 @@ const getItemRateWhere = (searchParams, options = {}) => {
   }
 
   // Created date range
-  const createdDate = getDateRange(
-    createdFrom,
-    createdTo
-  );
+  const createdDate = getDateRange(createdFrom, createdTo);
 
   if (createdDate.error) {
     return { error: createdDate.error };
@@ -541,10 +570,7 @@ const getItemRateWhere = (searchParams, options = {}) => {
   }
 
   // Updated date range
-  const updatedDate = getDateRange(
-    updatedFrom,
-    updatedTo
-  );
+  const updatedDate = getDateRange(updatedFrom, updatedTo);
 
   if (updatedDate.error) {
     return { error: updatedDate.error };
@@ -557,18 +583,34 @@ const getItemRateWhere = (searchParams, options = {}) => {
   }
 
   // Applicable From date range
-  const applicableDate = getDateRange(
-    applicableFrom,
-    applicableTo
+  const fromDateRange = getDateRange(
+    applicableFromDate,
+    applicableFromDateTo
   );
 
-  if (applicableDate.error) {
-    return { error: applicableDate.error };
+  if (fromDateRange.error) {
+    return { error: fromDateRange.error };
   }
 
-  if (applicableDate.range) {
+  if (fromDateRange.range) {
     andConditions.push({
-      ApplicableFromDate: applicableDate.range,
+      ApplicableFromDate: fromDateRange.range,
+    });
+  }
+
+  // Applicable To date range
+  const toDateRange = getDateRange(
+    applicableToDate,
+    applicableToDateTo
+  );
+
+  if (toDateRange.error) {
+    return { error: toDateRange.error };
+  }
+
+  if (toDateRange.range) {
+    andConditions.push({
+      ApplicableToDate: toDateRange.range,
     });
   }
 

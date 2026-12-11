@@ -345,10 +345,10 @@ function SearchableDropdown({
 
     return (
         <div className="min-w-0 space-y-1.5">
-            <label className="block text-xs font-medium">
+            {/* <label className="block text-xs font-medium">
                 {toTitleCase(label)}{" "}
                 <span className="text-destructive">*</span>
-            </label>
+            </label> */}
 
             <Popover
                 open={open}
@@ -475,6 +475,8 @@ const DUPLICATE_SHIFT_MESSAGE =
 
 const DUPLICATE_ITEM_MESSAGE =
     "The same item cannot be selected more than once for the same production date. Kindly correct the entries.";
+
+const PRODUCTION_ROW_MIN_HEIGHT = 70;
 // ======================================================
 // COMPONENT
 // ======================================================
@@ -767,6 +769,60 @@ export default function ProductionBulkAddDialog({
 
         return duplicateRows;
     };
+    const getDuplicateDateItemRows = (entryList) => {
+        const combinations = new Map();
+        const duplicateRows = new Set();
+
+        entryList.forEach((entry) => {
+            const date = entry.productionDate?.slice(0, 10);
+            const itemId = entry.itemId ? String(entry.itemId) : "";
+
+            if (!date || !itemId) return;
+
+            const key = `${itemId}_${date}`;
+
+            if (combinations.has(key)) {
+                duplicateRows.add(entry.rowId);
+                duplicateRows.add(combinations.get(key));
+            } else {
+                combinations.set(key, entry.rowId);
+            }
+        });
+
+        return duplicateRows;
+    };
+
+    const updateDuplicateErrors = (updatedEntries) => {
+        const duplicateShiftRows =
+            getDuplicateDateShiftRows(updatedEntries);
+
+        const duplicateItemRows =
+            getDuplicateDateItemRows(updatedEntries);
+
+        setErrors((prev) => {
+            const next = { ...prev };
+
+            updatedEntries.forEach((entry) => {
+                const rowErrors = { ...(next[entry.rowId] || {}) };
+
+                if (duplicateShiftRows.has(entry.rowId)) {
+                    rowErrors.duplicateDateShift = true;
+                } else {
+                    delete rowErrors.duplicateDateShift;
+                }
+
+                if (duplicateItemRows.has(entry.rowId)) {
+                    rowErrors.duplicateDateItem = true;
+                } else {
+                    delete rowErrors.duplicateDateItem;
+                }
+
+                next[entry.rowId] = rowErrors;
+            });
+
+            return next;
+        });
+    };
 
     const updateEntry = (rowId, field, value) => {
         const updatedEntries = entries.map((entry) =>
@@ -789,28 +845,29 @@ export default function ProductionBulkAddDialog({
                 delete next[rowId].customFields;
             }
 
-            if (field === "productionDate" || field === "shiftId") {
-                const duplicateRows = getDuplicateDateShiftRows(updatedEntries);
-
-                updatedEntries.forEach((entry) => {
-                    const rowErrors = { ...(next[entry.rowId] || {}) };
-
-                    if (duplicateRows.has(entry.rowId)) {
-                        rowErrors.duplicateDateShift = true;
-                    } else {
-                        delete rowErrors.duplicateDateShift;
-                    }
-
-                    next[entry.rowId] = rowErrors;
-                });
-
-                if (duplicateRows.has(rowId)) {
-                    showErrorToast(DUPLICATE_SHIFT_MESSAGE);
-                }
-            }
-
             return next;
         });
+
+        // Check duplicate combinations immediately.
+        if (field === "productionDate" || field === "shiftId") {
+            const duplicateShiftRows =
+                getDuplicateDateShiftRows(updatedEntries);
+
+            if (duplicateShiftRows.has(rowId)) {
+                showErrorToast(DUPLICATE_SHIFT_MESSAGE);
+            }
+        }
+
+        if (field === "productionDate" || field === "itemId") {
+            const duplicateItemRows =
+                getDuplicateDateItemRows(updatedEntries);
+
+            if (duplicateItemRows.has(rowId)) {
+                showErrorToast(DUPLICATE_ITEM_MESSAGE);
+            }
+        }
+
+        updateDuplicateErrors(updatedEntries);
 
         setSaveErrors((prev) => {
             const next = { ...prev };
@@ -956,41 +1013,37 @@ export default function ProductionBulkAddDialog({
             (item) => String(getItemId(item)) === String(itemId)
         );
 
+        let updatedEntries;
+
         if (!selectedItem) {
-            setEntries((prev) =>
-                prev.map((entry) =>
-                    entry.rowId === rowId
-                        ? {
-                            ...entry,
-                            itemId: "",
-                            machineId: "",
-                            departmentIds: [],
-                            staffIds: [],
-                        }
-                        : entry
-                )
+            updatedEntries = entries.map((entry) =>
+                entry.rowId === rowId
+                    ? {
+                        ...entry,
+                        itemId: "",
+                        machineId: "",
+                        departmentIds: [],
+                        staffIds: [],
+                        unitId: "",
+                    }
+                    : entry
             );
-            return;
-        }
-
-        // First try the machine assigned directly to the item.
-        let matchedMachine = machines.find(
-            (machine) =>
-                String(machine.id) === String(selectedItem.Machineid)
-        );
-
-        // Fallback: match item through machine itemDetails.
-        if (!matchedMachine) {
-            matchedMachine = machines.find((machine) =>
-                machineHasItem(machine, selectedItem)
+        } else {
+            let matchedMachine = machines.find(
+                (machine) =>
+                    String(machine.id) === String(selectedItem.Machineid)
             );
-        }
 
-        const departmentIds = getMachineDepartmentIds(matchedMachine);
-        const staffIds = getMachineStaffIds(matchedMachine);
+            if (!matchedMachine) {
+                matchedMachine = machines.find((machine) =>
+                    machineHasItem(machine, selectedItem)
+                );
+            }
 
-        setEntries((prev) =>
-            prev.map((entry) =>
+            const departmentIds = getMachineDepartmentIds(matchedMachine);
+            const staffIds = getMachineStaffIds(matchedMachine);
+
+            updatedEntries = entries.map((entry) =>
                 entry.rowId === rowId
                     ? {
                         ...entry,
@@ -1003,8 +1056,10 @@ export default function ProductionBulkAddDialog({
                         staffIds,
                     }
                     : entry
-            )
-        );
+            );
+        }
+
+        setEntries(updatedEntries);
 
         setErrors((prev) => ({
             ...prev,
@@ -1014,6 +1069,16 @@ export default function ProductionBulkAddDialog({
                 machineId: "",
             },
         }));
+
+        // Immediately validate duplicate Item + Date.
+        const duplicateItemRows =
+            getDuplicateDateItemRows(updatedEntries);
+
+        if (duplicateItemRows.has(rowId)) {
+            showErrorToast(DUPLICATE_ITEM_MESSAGE);
+        }
+
+        updateDuplicateErrors(updatedEntries);
 
         setSaveErrors((prev) => {
             const next = { ...prev };
@@ -1173,9 +1238,12 @@ export default function ProductionBulkAddDialog({
     const handleSaveAll = async () => {
         if (saving || loadingDropdowns) return;
 
-        const entriesToSave = getEntriesToSave();
+        // Validate EVERY row, including empty rows.
+        const entriesToSave = entries;
 
-        if (!validateEntries(entriesToSave)) return;
+        if (!validateEntries(entriesToSave)) {
+            return;
+        }
 
         // Convert entries into the flat API payload.
         const payloadEntries = entriesToSave.map((entry) => ({
@@ -1319,9 +1387,7 @@ export default function ProductionBulkAddDialog({
     };
 
     // Entries that will actually be saved (ignores the empty waiting tab).
-    const totalEntries = entries.filter(
-        (entry) => !isPristineEntry(entry)
-    ).length;
+    const totalEntries = entries.length;
 
     // ======================================================
     // RENDER
@@ -1353,364 +1419,406 @@ export default function ProductionBulkAddDialog({
                     </div>
                 </DialogHeader>
 
-                <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-4 pe-3">
-                    <DialogBody className="w-full min-w-0 max-w-full space-y-5">
+                <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1 pe-1">
+                    <DialogBody className="w-full min-w-0 max-w-full space-y-2">
 
-                        <div className="rounded-md border border-border bg-card shadow-xs">
-                            {entries.map((entry, index) => {
-                                const rowErrors =
-                                    errors[entry.rowId] || {};
+                        <div className="flex w-full min-w-0 overflow-hidden rounded-md border border-border bg-card shadow-xs">
 
-                                const selectedItem = items.find(
-                                    (item) =>
-                                        String(getItemId(item)) ===
-                                        String(entry.itemId),
-                                );
+                            {/* SCROLLABLE HEADER + ALL INPUT ROWS */}
+                            <ScrollArea className="min-w-0 flex-1">
+                                <div
+                                    className="w-max min-w-full"
+                                    data-production-rows-container
+                                >
 
-                                const unitLabel = selectedItem
-                                    ? getItemUnitLabel(selectedItem, units)
-                                    : "";
-
-                                const staffList =
-                                    staffByEntry[entry.rowId] || [];
-
-                                const staffOptions = staffList.map((staff) => ({
-                                    label: capitalizeWords(getStaffName(staff, positions)),
-                                    value: String(staff.id),
-                                }));
-
-                                return (
-                                    <div
-                                        key={entry.rowId}
-                                        className=""
-                                    >
-                                        {saveErrors[entry.rowId] && (
-                                            <div className="mx-4 mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3">
-                                                <div className="flex items-start gap-2">
-                                                    <RiErrorWarningFill className="mt-0.5 size-4 shrink-0 text-destructive" />
-
-                                                    <div className="min-w-0">
-                                                        <p className="text-xs font-semibold text-destructive">
-                                                            Unable to save this production entry
-                                                        </p>
-
-                                                        <p className="mt-1 text-xs text-destructive">
-                                                            {saveErrors[entry.rowId]}
-                                                        </p>
-                                                    </div>
+                                    {/* COMMON HEADER */}
+                                    <div className="flex h-[42px] items-center gap-3 border-b bg-muted/50 px-2">
+                                        <div className="w-[170px] shrink-0 text-xs font-semibold">
+                                            Production Date <span className="text-destructive">*</span>
+                                        </div>
+                                        <div className="w-[190px] shrink-0 text-xs font-semibold">
+                                            Shift <span className="text-destructive">*</span>
+                                        </div>
+                                        <div className="w-[200px] shrink-0 text-xs font-semibold">
+                                            Item <span className="text-destructive">*</span>
+                                        </div>
+                                        <div className="w-[200px] shrink-0 text-xs font-semibold">
+                                            Machine <span className="text-destructive">*</span>
+                                        </div>
+                                        <div className="w-[200px] shrink-0 text-xs font-semibold">
+                                            Department
+                                        </div>
+                                        <div className="w-[200px] shrink-0 text-xs font-semibold">
+                                            Staff
+                                        </div>
+                                        <div className="w-[180px] shrink-0 text-xs font-semibold">
+                                            Quantity <span className="text-destructive">*</span>
+                                        </div>
+                                        <div className="w-[220px] shrink-0 text-xs font-semibold">
+                                            Remarks
+                                        </div>
+                                        {customFieldDefinitions
+                                            .filter((field) => field?.slug)
+                                            .map((field) => (
+                                                <div
+                                                    key={field.id}
+                                                    className="w-[180px] shrink-0 text-xs font-semibold"
+                                                >
+                                                    {field.name || field.label || field.slug}
+                                                    {field.required && (
+                                                        <span className="ml-1 text-destructive">*</span>
+                                                    )}
                                                 </div>
-                                            </div>
-                                        )}
+                                            ))}
+                                    </div>
 
-                                        <div className="flex w-full min-w-0 items-start gap-3 p-2">
-                                            {/* HORIZONTAL SCROLLABLE ENTRY FIELDS */}
-                                            <div className="min-w-0 flex-1">
-                                                <ScrollArea className="w-full min-w-0">
-                                                    <div className="flex w-max min-w-max items-start gap-3">
-                                                        {/* PRODUCTION DATE */}
-                                                        <div className="w-[170px] shrink-0 space-y-1.5">
-                                                            <label className="block text-xs font-medium">
-                                                                Production Date
-                                                                <span className="text-destructive">*</span>
-                                                            </label>
+                                    {/* DYNAMIC INPUT ROWS */}
+                                    {entries.map((entry, index) => {
+                                        const rowErrors = errors[entry.rowId] || {};
 
-                                                            <Popover>
-                                                                <PopoverTrigger asChild>
-                                                                    <Button
-                                                                        type="button"
-                                                                        variant="outline"
-                                                                        className={`h-9 w-full justify-between px-2.5 text-xs font-normal ${rowErrors.productionDate
-                                                                            ? "border-destructive"
-                                                                            : ""
-                                                                            }`}
-                                                                    >
-                                                                        <span className="truncate">
-                                                                            {entry.productionDate
-                                                                                ? format(
-                                                                                    new Date(`${entry.productionDate.slice(0, 10)}T00:00:00`),
-                                                                                    "dd MMM yyyy"
-                                                                                )
-                                                                                : "Pick a date"}
-                                                                        </span>
+                                        const selectedItem = items.find(
+                                            (item) =>
+                                                String(getItemId(item)) === String(entry.itemId),
+                                        );
 
-                                                                        <CalendarIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                                                                    </Button>
-                                                                </PopoverTrigger>
+                                        const unitLabel = selectedItem
+                                            ? getItemUnitLabel(selectedItem, units)
+                                            : "";
 
-                                                                <PopoverContent className="w-auto p-0" align="start">
-                                                                    <Calendar
-                                                                        mode="single"
-                                                                        selected={
-                                                                            entry.productionDate
-                                                                                ? new Date(`${entry.productionDate.slice(0, 10)}T00:00:00`)
-                                                                                : undefined
-                                                                        }
-                                                                        onSelect={(date) =>
-                                                                            updateEntry(
-                                                                                entry.rowId,
-                                                                                "productionDate",
-                                                                                date ? format(date, "yyyy-MM-dd") : ""
+                                        const staffList = staffByEntry[entry.rowId] || [];
+
+                                        const staffOptions = staffList.map((staff) => ({
+                                            label: capitalizeWords(getStaffName(staff, positions)),
+                                            value: String(staff.id),
+                                        }));
+
+                                        return (
+                                            <div
+                                                key={entry.rowId}
+                                                data-production-row={entry.rowId}
+                                                className="flex h-[70px] min-h-[70px] max-h-[70px] flex-col justify-center border-b last:border-b-0"
+                                            >
+                                                {/* RESERVE ERROR AREA FOR CONSISTENT BUTTON ALIGNMENT */}
+                                                <div className="flex h-5 min-h-5 shrink-0 items-center overflow-hidden px-1">
+                                                    {saveErrors[entry.rowId] && (
+                                                        <div className="flex items-center gap-2 text-xs text-destructive">
+                                                            <RiErrorWarningFill className="size-4 shrink-0" />
+                                                            <span className="font-medium">
+                                                                Unable to save this entry:
+                                                            </span>
+                                                            <span>{saveErrors[entry.rowId]}</span>
+                                                        </div>
+                                                    )}
+                                                </div>
+
+                                                <div className="flex min-h-[30px] items-start gap-3 px-2">
+
+                                                    {/* PRODUCTION DATE */}
+                                                    <div className="w-[170px] shrink-0 space-y-1">
+                                                        <Popover>
+                                                            <PopoverTrigger asChild>
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="outline"
+                                                                    className={`h-9 w-full justify-between px-2.5 text-xs font-normal ${rowErrors.productionDate
+                                                                        ? "border-destructive"
+                                                                        : ""
+                                                                        }`}
+                                                                >
+                                                                    <span className="truncate">
+                                                                        {entry.productionDate
+                                                                            ? format(
+                                                                                new Date(`${entry.productionDate.slice(0, 10)}T00:00:00`),
+                                                                                "dd MMM yyyy",
                                                                             )
-                                                                        }
-                                                                        initialFocus
-                                                                    />
-                                                                </PopoverContent>
-                                                            </Popover>
+                                                                            : "Pick a date"}
+                                                                    </span>
+                                                                    <CalendarIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                                                                </Button>
+                                                            </PopoverTrigger>
 
-                                                            {rowErrors.productionDate && (
-                                                                <p className="text-xs text-destructive">
-                                                                    {rowErrors.productionDate}
-                                                                </p>
-                                                            )}
-                                                        </div>
-
-                                                        {/* SHIFT */}
-                                                        <div className="w-[190px] shrink-0">
-                                                            <SearchableDropdown
-                                                                label="Shift"
-                                                                placeholder="Select shift"
-                                                                searchPlaceholder="Search shift..."
-                                                                value={entry.shiftId}
-                                                                options={shifts}
-                                                                getOptionId={(option) => option.id}
-                                                                getOptionLabel={getShiftLabel}
-                                                                onChange={(value) => updateEntry(entry.rowId, "shiftId", value)}
-                                                                loading={loadingDropdowns}
-                                                                error={null}
-                                                                invalid={
-                                                                    !!rowErrors.shiftId ||
-                                                                    !!rowErrors.duplicateDateShift
-                                                                }
-                                                            />
-                                                        </div>
-
-                                                        {/* ITEM */}
-                                                        <div className="w-[200px] shrink-0">
-                                                            <SearchableDropdown
-                                                                label="Item"
-                                                                placeholder="Select item"
-                                                                searchPlaceholder="Search item..."
-                                                                value={entry.itemId}
-                                                                options={items}
-                                                                getOptionId={getItemId}
-                                                                getOptionLabel={getItemName}
-                                                                onChange={(value) => handleItemChange(entry.rowId, value)}
-                                                                loading={loadingDropdowns}
-                                                                disabled={items.length === 0}
-                                                                error={null}
-                                                                invalid={
-                                                                    !!rowErrors.itemId ||
-                                                                    !!rowErrors.duplicateDateItem
-                                                                }
-                                                            />
-                                                        </div>
-
-                                                        {/* MACHINE */}
-                                                        <div className="w-[200px] shrink-0">
-                                                            <SearchableDropdown
-                                                                label="Machine"
-                                                                placeholder="Select machine"
-                                                                searchPlaceholder="Search machine..."
-                                                                value={entry.machineId}
-                                                                options={machines}
-                                                                getOptionId={(option) => option.id}
-                                                                getOptionLabel={(option) =>
-                                                                    `${option.machineName || ""} (${option.machineCode || ""})`
-                                                                }
-                                                                onChange={(value) =>
-                                                                    handleMachineChange(entry.rowId, value)
-                                                                }
-                                                                loading={loadingDropdowns}
-                                                                error={null}
-                                                                invalid={!!rowErrors.machineId}
-                                                            />
-                                                        </div>
-
-                                                        {/* DEPARTMENT */}
-                                                        <div className="w-[200px] shrink-0 space-y-1.5">
-                                                            <label className="block text-xs font-medium">
-                                                                Department
-                                                            </label>
-
-                                                            <MultiSelect
-                                                                options={departmentOptions}
-                                                                value={entry.departmentIds}
-                                                                onValueChange={(values) =>
-                                                                    handleDepartmentsChange(entry.rowId, values)
-                                                                }
-                                                                placeholder="Select departments"
-                                                                searchPlaceholder="Search departments..."
-                                                                className="w-full"
-                                                                disabled={loadingDropdowns}
-                                                            />
-                                                        </div>
-
-                                                        {/* STAFF */}
-                                                        <div className="w-[200px] shrink-0 space-y-1.5">
-                                                            <label className="block text-xs font-medium">
-                                                                Staff
-                                                            </label>
-
-                                                            <MultiSelect
-                                                                options={staffOptions}
-                                                                value={entry.staffIds}
-                                                                onValueChange={(values) =>
-                                                                    updateEntry(
-                                                                        entry.rowId,
-                                                                        "staffIds",
-                                                                        Array.isArray(values) ? values.map(String) : [],
-                                                                    )
-                                                                }
-                                                                placeholder={
-                                                                    entry.departmentIds.length
-                                                                        ? "Select staff"
-                                                                        : "Select department first"
-                                                                }
-                                                                searchPlaceholder="Search staff..."
-                                                                emptyMessage="No staff found in selected departments."
-                                                                className="w-full"
-                                                                disabled={
-                                                                    loadingDropdowns ||
-                                                                    loadingStaffByEntry[entry.rowId] ||
-                                                                    !entry.departmentIds.length
-                                                                }
-                                                            />
-                                                        </div>
-
-                                                        {/* QUANTITY */}
-                                                        <div className="w-[180px] shrink-0 space-y-1.5">
-                                                            <label className="block text-xs font-medium">
-                                                                Quantity <span className="text-destructive">*</span>
-                                                            </label>
-
-                                                            <div className="relative">
-                                                                <Input
-                                                                    type="number"
-                                                                    min="0"
-                                                                    step="any"
-                                                                    value={entry.productionQuantity}
-                                                                    placeholder="Enter quantity"
-                                                                    onChange={(event) =>
+                                                            <PopoverContent
+                                                                className="w-auto p-0"
+                                                                align="start"
+                                                            >
+                                                                <Calendar
+                                                                    mode="single"
+                                                                    selected={
+                                                                        entry.productionDate
+                                                                            ? new Date(`${entry.productionDate.slice(0, 10)}T00:00:00`)
+                                                                            : undefined
+                                                                    }
+                                                                    onSelect={(date) =>
                                                                         updateEntry(
                                                                             entry.rowId,
-                                                                            "productionQuantity",
-                                                                            event.target.value,
+                                                                            "productionDate",
+                                                                            date ? format(date, "yyyy-MM-dd") : "",
                                                                         )
                                                                     }
-                                                                    className={`h-9 text-xs ${unitLabel ? "pr-24" : ""
-                                                                        } ${rowErrors.productionQuantity
-                                                                            ? "border-destructive"
-                                                                            : ""
-                                                                        }`}
+                                                                    initialFocus
                                                                 />
+                                                            </PopoverContent>
+                                                        </Popover>
+                                                        {rowErrors.productionDate && (
+                                                            <p className="text-xs text-destructive">
+                                                                {rowErrors.productionDate}
+                                                            </p>
+                                                        )}
+                                                    </div>
 
-                                                                {unitLabel && (
-                                                                    <span className="pointer-events-none absolute right-2 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-xs text-muted-foreground">
-                                                                        {unitLabel}
-                                                                    </span>
-                                                                )}
-                                                            </div>
+                                                    {/* SHIFT */}
+                                                    <div className="w-[190px] shrink-0">
+                                                        <SearchableDropdown
+                                                            label="Shift"
+                                                            placeholder="Select shift"
+                                                            searchPlaceholder="Search shift..."
+                                                            value={entry.shiftId}
+                                                            options={shifts}
+                                                            getOptionId={(option) => option.id}
+                                                            getOptionLabel={getShiftLabel}
+                                                            onChange={(value) =>
+                                                                updateEntry(entry.rowId, "shiftId", value)
+                                                            }
+                                                            loading={loadingDropdowns}
+                                                            error={null}
+                                                            invalid={
+                                                                !!rowErrors.shiftId ||
+                                                                !!rowErrors.duplicateDateShift
+                                                            }
+                                                        />
+                                                    </div>
 
-                                                            {rowErrors.productionQuantity && (
-                                                                <p className="text-xs text-destructive">
-                                                                    {rowErrors.productionQuantity}
-                                                                </p>
-                                                            )}
-                                                        </div>
+                                                    {/* ITEM */}
+                                                    <div className="w-[200px] shrink-0 space-y-1">
+                                                        <SearchableDropdown
+                                                            label="Item"
+                                                            placeholder="Select item"
+                                                            searchPlaceholder="Search item..."
+                                                            value={entry.itemId}
+                                                            options={items}
+                                                            getOptionId={getItemId}
+                                                            getOptionLabel={getItemName}
+                                                            onChange={(value) =>
+                                                                handleItemChange(entry.rowId, value)
+                                                            }
+                                                            loading={loadingDropdowns}
+                                                            disabled={items.length === 0}
+                                                            error={null}
+                                                            invalid={
+                                                                !!rowErrors.itemId ||
+                                                                !!rowErrors.duplicateDateItem
+                                                            }
+                                                        />
+                                                    </div>
 
-                                                        {/* REMARKS */}
-                                                        <div className="w-[220px] shrink-0 space-y-1.5">
-                                                            <label className="block text-xs font-medium">
-                                                                Remarks
-                                                            </label>
+                                                    {/* MACHINE */}
+                                                    <div className="w-[200px] shrink-0">
+                                                        <SearchableDropdown
+                                                            label="Machine"
+                                                            placeholder="Select machine"
+                                                            searchPlaceholder="Search machine..."
+                                                            value={entry.machineId}
+                                                            options={machines}
+                                                            getOptionId={(option) => option.id}
+                                                            getOptionLabel={(option) =>
+                                                                `${option.machineName || ""} (${option.machineCode || ""})`
+                                                            }
+                                                            onChange={(value) =>
+                                                                handleMachineChange(entry.rowId, value)
+                                                            }
+                                                            loading={loadingDropdowns}
+                                                            error={null}
+                                                            invalid={!!rowErrors.machineId}
+                                                        />
+                                                    </div>
 
-                                                            <Textarea
-                                                                value={entry.remarks}
-                                                                placeholder="Enter remarks..."
-                                                                rows={1}
+                                                    {/* DEPARTMENT */}
+                                                    <div className="w-[200px] shrink-0">
+                                                        <MultiSelect
+                                                            options={departmentOptions}
+                                                            value={entry.departmentIds}
+                                                            onValueChange={(values) =>
+                                                                handleDepartmentsChange(entry.rowId, values)
+                                                            }
+                                                            placeholder="Select departments"
+                                                            searchPlaceholder="Search departments..."
+                                                            className="w-full"
+                                                            disabled={loadingDropdowns}
+                                                        />
+                                                    </div>
+
+                                                    {/* STAFF */}
+                                                    <div className="w-[200px] shrink-0">
+                                                        <MultiSelect
+                                                            options={staffOptions}
+                                                            value={entry.staffIds}
+                                                            onValueChange={(values) =>
+                                                                updateEntry(
+                                                                    entry.rowId,
+                                                                    "staffIds",
+                                                                    Array.isArray(values)
+                                                                        ? values.map(String)
+                                                                        : [],
+                                                                )
+                                                            }
+                                                            placeholder={
+                                                                entry.departmentIds.length
+                                                                    ? "Select staff"
+                                                                    : "Select department first"
+                                                            }
+                                                            searchPlaceholder="Search staff..."
+                                                            emptyMessage="No staff found in selected departments."
+                                                            className="w-full"
+                                                            disabled={
+                                                                loadingDropdowns ||
+                                                                loadingStaffByEntry[entry.rowId] ||
+                                                                !entry.departmentIds.length
+                                                            }
+                                                        />
+                                                    </div>
+
+                                                    {/* QUANTITY */}
+                                                    <div className="w-[180px] shrink-0 space-y-1">
+                                                        <div className="relative">
+                                                            <Input
+                                                                type="number"
+                                                                min="0"
+                                                                step="any"
+                                                                value={entry.productionQuantity}
+                                                                placeholder="Enter quantity"
                                                                 onChange={(event) =>
                                                                     updateEntry(
                                                                         entry.rowId,
-                                                                        "remarks",
+                                                                        "productionQuantity",
                                                                         event.target.value,
                                                                     )
                                                                 }
-                                                                className="min-h-9 resize-y text-xs"
-                                                            />
-                                                        </div>
-
-                                                        {/* CUSTOM FIELDS */}
-                                                        <div className="w-max shrink-0 space-y-2">
-                                                            <ProductionCustomFields
-                                                                moduleKey="production"
-                                                                moduleField="production"
-                                                                layout="horizontal-6"
-                                                                allowFieldSelection={false}
-                                                                values={entry.customFields || {}}
-                                                                onChange={(values) =>
-                                                                    updateEntry(
-                                                                        entry.rowId,
-                                                                        "customFields",
-                                                                        values,
-                                                                    )
-                                                                }
-                                                                onFieldsLoaded={setCustomFieldDefinitions}
+                                                                className={`h-9 text-xs ${unitLabel ? "pr-24" : ""
+                                                                    } ${rowErrors.productionQuantity
+                                                                        ? "border-destructive"
+                                                                        : ""
+                                                                    }`}
                                                             />
 
-                                                            {Array.isArray(rowErrors.customFields) &&
-                                                                rowErrors.customFields.length > 0 && (
-                                                                    <p className="text-xs text-destructive">
-                                                                        Required: {rowErrors.customFields.join(", ")}
-                                                                    </p>
-                                                                )}
+                                                            {unitLabel && (
+                                                                <span className="pointer-events-none absolute right-2 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-xs text-muted-foreground">
+                                                                    {unitLabel}
+                                                                </span>
+                                                            )}
                                                         </div>
 
+                                                        {rowErrors.productionQuantity && (
+                                                            <p className="text-xs text-destructive">
+                                                                {rowErrors.productionQuantity}
+                                                            </p>
+                                                        )}
                                                     </div>
 
-                                                    <ScrollBar orientation="horizontal" />
-                                                </ScrollArea>
-                                            </div>
+                                                    {/* REMARKS */}
+                                                    <div className="w-[220px] shrink-0">
+                                                        <Textarea
+                                                            value={entry.remarks}
+                                                            placeholder="Enter remarks..."
+                                                            rows={1}
+                                                            onChange={(event) =>
+                                                                updateEntry(
+                                                                    entry.rowId,
+                                                                    "remarks",
+                                                                    event.target.value,
+                                                                )
+                                                            }
+                                                            className="min-h-9 resize-y text-xs"
+                                                        />
+                                                    </div>
 
-                                            {/* ADD / REMOVE BUTTONS - OUTSIDE SCROLL */}
-                                            <div className="flex shrink-0 items-center gap-2 pt-[22px]">
-                                                {index > 0 && (
-                                                    <Button
-                                                        type="button"
-                                                        variant="destructive"
-                                                        size="icon"
-                                                        className="size-9"
-                                                        title="Remove Entry"
-                                                        onClick={() => removeEntry(entry.rowId)}
-                                                        disabled={saving}
-                                                    >
-                                                        <Minus className="size-4" />
-                                                    </Button>
-                                                )}
-                                                {index === entries.length - 1 && (
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        size="icon"
-                                                        className="size-9"
-                                                        title="Add Entry"
-                                                        onClick={() => addEntryAfter(entry.rowId)}
-                                                        disabled={saving}
-                                                    >
-                                                        <Plus className="size-4" />
-                                                    </Button>
-                                                )}
+                                                    {/* CUSTOM FIELDS */}
+                                                    <div className="w-max shrink-0 space-y-1">
+                                                        <ProductionCustomFields
+                                                            moduleKey="production"
+                                                            moduleField="production"
+                                                            layout="horizontal-6"
+                                                            allowFieldSelection={false}
+                                                            showLabels={false}
+                                                            values={entry.customFields || {}}
+                                                            onChange={(values) =>
+                                                                updateEntry(
+                                                                    entry.rowId,
+                                                                    "customFields",
+                                                                    values,
+                                                                )
+                                                            }
+                                                            onFieldsLoaded={setCustomFieldDefinitions}
+                                                        />
+
+                                                        {Array.isArray(rowErrors.customFields) &&
+                                                            rowErrors.customFields.length > 0 && (
+                                                                <p className="text-xs text-destructive">
+                                                                    Required: {rowErrors.customFields.join(", ")}
+                                                                </p>
+                                                            )}
+                                                    </div>
+                                                </div>
                                             </div>
-                                        </div>
+                                        );
+                                    })}
+                                </div>
+
+                                {/* ONE COMMON HORIZONTAL SCROLLBAR */}
+                                <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+                                <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
+                            </ScrollArea>
+
+                            {/* FIXED ACTION COLUMN - OUTSIDE SCROLL AREA */}
+                            <div className="z-10 w-[70px] shrink-0 border-l bg-card">
+
+                                {/* ACTION HEADER */}
+                                <div className="flex h-[42px] items-center justify-center border-b bg-muted/50 px-2 text-xs font-semibold">
+                                    Action
+                                </div>
+
+                                {/* ACTION BUTTONS - MATCH EXACT INPUT ROW HEIGHT */}
+                                {entries.map((entry, index) => (
+                                    <div
+                                        key={entry.rowId}
+                                        className="flex h-[70px] min-h-[70px] max-h-[70px] items-center justify-center gap-1 border-b px-1 last:border-b-0"
+                                    >
+                                        {index > 0 && (
+                                            <Button
+                                                type="button"
+                                                variant="destructive"
+                                                size="icon"
+                                                className="size-7 shrink-0"
+                                                title="Remove Entry"
+                                                onClick={() => removeEntry(entry.rowId)}
+                                                disabled={saving}
+                                            >
+                                                <Minus className="size-3" />
+                                            </Button>
+                                        )}
+
+                                        {index === entries.length - 1 && (
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="icon"
+                                                className="size-7 shrink-0"
+                                                title="Add Entry"
+                                                onClick={() => addEntryAfter(entry.rowId)}
+                                                disabled={saving}
+                                            >
+                                                <Plus className="size-3" />
+                                            </Button>
+                                        )}
                                     </div>
-                                );
-                            })}
+                                ))}
+                            </div>
                         </div>
                     </DialogBody>
                 </div>
 
                 {/* FOOTER */}
                 <DialogFooter className="gap-2 border-t pt-4">
-                    <div className="text-sm text-muted-foreground">
+                    <div className="flex items-center text-sm text-muted-foreground">
                         No of total entries ({totalEntries})
                     </div>
 

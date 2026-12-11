@@ -565,7 +565,7 @@ const CountryList = () => {
 
         enableSorting: true,
 
-        enableHiding: false,
+        enableHiding: true,
 
         meta: {
           headerTitle: "ID",

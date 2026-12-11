@@ -43,7 +43,10 @@ import {
 } from "@/components/ui/select";
 import { parseTime } from "@internationalized/date";
 import { Clock3 } from "lucide-react";
-import { ShiftAddSchema } from "../forms/shift-add-schema";
+import {
+  ShiftAddSchema,
+  computeCrossesMidnight,
+} from "../forms/shift-add-schema";
 import { DateInput, TimeField } from '@/components/ui/datefield';
 import DepartmentCustomFields, {
   validateRequiredCustomFields,
@@ -61,6 +64,7 @@ const DEFAULT_FORM = {
   crossesMidnight: "false",
   description: "",
   status: "true",
+  isDefault: "false",
 };
 
 export default function ShiftAddDialog({
@@ -80,41 +84,51 @@ export default function ShiftAddDialog({
     mode: "onSubmit",
   });
 
+  const inTime = form.watch("inTime");
+  const outTime = form.watch("outTime");
+
+  useEffect(() => {
+    const nextValue = computeCrossesMidnight(inTime, outTime);
+    if (form.getValues("crossesMidnight") !== nextValue) {
+      form.setValue("crossesMidnight", nextValue, {
+        shouldValidate: true,
+      });
+    }
+  }, [inTime, outTime, form]);
+
   // Reset the form when opening or changing the selected shift.
   useEffect(() => {
     if (!open) return;
 
+    const nextInTime = item?.inTime ?? "";
+    const nextOutTime = item?.outTime ?? "";
+
     form.reset({
       name: item?.name ?? "",
-      inTime: item?.inTime ?? "",
-      outTime: item?.outTime ?? "",
+      inTime: nextInTime,
+      outTime: nextOutTime,
       graceTime: String(item?.graceTime ?? 0),
       earlyInMinutes: String(item?.earlyInMinutes ?? 0),
       lateOutMinutes: String(item?.lateOutMinutes ?? 0),
       halfDayMinutes: String(item?.halfDayMinutes ?? 240),
       fullDayMinutes: String(item?.fullDayMinutes ?? 480),
-      crossesMidnight: item?.crossesMidnight ? "true" : "false",
+      crossesMidnight: computeCrossesMidnight(nextInTime, nextOutTime),
       description: item?.description ?? "",
       status:
         item?.status === false || item?.status === "false"
           ? "false"
           : "true",
+      isDefault:
+        item?.isDefault === true || item?.isDefault === "true"
+          ? "true"
+          : "false",
     });
+
+    setCustomFields(item?.customFields ?? {});
   }, [open, item, form]);
 
   const mutation = useMutation({
     mutationFn: async (values) => {
-      const missingCustomFields = validateRequiredCustomFields(
-        customFieldDefinitions,
-        customFields,
-      );
-
-      if (missingCustomFields.length > 0) {
-        showErrorToast(
-          `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
-        );
-        return;
-      }
       const shiftData = {
         name: values.name.trim(),
         inTime: values.inTime,
@@ -124,9 +138,11 @@ export default function ShiftAddDialog({
         lateOutMinutes: Number(values.lateOutMinutes),
         halfDayMinutes: Number(values.halfDayMinutes),
         fullDayMinutes: Number(values.fullDayMinutes),
-        crossesMidnight: values.crossesMidnight === "true",
+        crossesMidnight:
+          computeCrossesMidnight(values.inTime, values.outTime) === "true",
         description: (values.description ?? "").trim(),
         status: values.status === "true",
+        isDefault: values.isDefault === "true",
         customFields: customFields ?? {},
       };
 
@@ -198,6 +214,18 @@ export default function ShiftAddDialog({
   const isProcessing = mutation.isPending;
 
   const handleSave = (values) => {
+    const missingCustomFields = validateRequiredCustomFields(
+      customFieldDefinitions,
+      customFields,
+    );
+
+    if (missingCustomFields.length > 0) {
+      toast.error(
+        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
+      );
+      return;
+    }
+
     mutation.mutate(values);
   };
 
@@ -271,15 +299,22 @@ export default function ShiftAddDialog({
 
                             <TimeField
                               value={field.value ? parseTime(field.value) : null}
-                              onChange={(time) =>
-                                field.onChange(
-                                  time
-                                    ? `${String(time.hour).padStart(2, "0")}:${String(
-                                      time.minute
-                                    ).padStart(2, "0")}`
-                                    : ""
-                                )
-                              }
+                              onChange={(time) => {
+                                const nextInTime = time
+                                  ? `${String(time.hour).padStart(2, "0")}:${String(
+                                    time.minute
+                                  ).padStart(2, "0")}`
+                                  : "";
+                                field.onChange(nextInTime);
+                                form.setValue(
+                                  "crossesMidnight",
+                                  computeCrossesMidnight(
+                                    nextInTime,
+                                    form.getValues("outTime")
+                                  ),
+                                  { shouldValidate: true }
+                                );
+                              }}
                             >
                               <DateInput />
                             </TimeField>
@@ -309,15 +344,22 @@ export default function ShiftAddDialog({
 
                             <TimeField
                               value={field.value ? parseTime(field.value) : null}
-                              onChange={(time) =>
-                                field.onChange(
-                                  time
-                                    ? `${String(time.hour).padStart(2, "0")}:${String(
-                                      time.minute
-                                    ).padStart(2, "0")}`
-                                    : ""
-                                )
-                              }
+                              onChange={(time) => {
+                                const nextOutTime = time
+                                  ? `${String(time.hour).padStart(2, "0")}:${String(
+                                    time.minute
+                                  ).padStart(2, "0")}`
+                                  : "";
+                                field.onChange(nextOutTime);
+                                form.setValue(
+                                  "crossesMidnight",
+                                  computeCrossesMidnight(
+                                    form.getValues("inTime"),
+                                    nextOutTime
+                                  ),
+                                  { shouldValidate: true }
+                                );
+                              }}
                             >
                               <DateInput />
                             </TimeField>
@@ -338,10 +380,7 @@ export default function ShiftAddDialog({
                     <FormItem>
                       <FormLabel>Shift Crosses Midnight?</FormLabel>
                       <FormControl>
-                        <Select
-                          value={field.value}
-                          onValueChange={field.onChange}
-                        >
+                        <Select value={field.value} disabled>
                           <SelectTrigger>
                             <SelectValue placeholder="Select option" />
                           </SelectTrigger>
@@ -501,6 +540,32 @@ export default function ShiftAddDialog({
                           <SelectContent>
                             <SelectItem value="true">Active</SelectItem>
                             <SelectItem value="false">Inactive</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {/* DEFAULT */}
+                <FormField
+                  control={form.control}
+                  name="isDefault"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Default</FormLabel>
+                      <FormControl>
+                        <Select
+                          value={field.value}
+                          onValueChange={field.onChange}
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder="Select default" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="true">Yes</SelectItem>
+                            <SelectItem value="false">No</SelectItem>
                           </SelectContent>
                         </Select>
                       </FormControl>

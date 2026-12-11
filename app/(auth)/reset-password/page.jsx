@@ -16,17 +16,21 @@ import {
   FormField,
   FormItem,
   FormLabel,
-  FormMessage } from
-'@/components/ui/form';
+  FormMessage
+} from
+  '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { LoaderCircleIcon } from 'lucide-react';
 import { RecaptchaPopover } from '@/components/common/recaptcha-popover';
-
+import { useSettings } from '@/providers/settings-provider';
 export default function Page() {
   const [error, setError] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [success, setSuccess] = useState(null);
   const [showRecaptcha, setShowRecaptcha] = useState(false);
+  const { getOption, settingsLoading } = useSettings();
+
+  const companyName = getOption('company.company_name') || 'Rangdhara Fabrics';
 
   const formSchema = z.object({
     email: z.string().email({ message: 'Please enter a valid email address.' })
@@ -77,8 +81,8 @@ export default function Page() {
     } catch (err) {
       setError(
         err instanceof Error ?
-        err.message :
-        'An unexpected error occurred. Please try again.'
+          err.message :
+          'An unexpected error occurred. Please try again.'
       );
     } finally {
       setIsProcessing(false);
@@ -90,7 +94,7 @@ export default function Page() {
       <Form {...form}>
         <form onSubmit={handleSubmit} className="block w-full space-y-5">
           <div className="flex items-center justify-center w-full">
-            <img src={toAbsoluteUrl("/media/app/Logo.png")} className="h-[150px] object-contain" alt="Rangdhara Fabrics" />
+            <img src={toAbsoluteUrl("/media/app/Logo.png")} className="h-[150px] object-contain" alt="{companyName}" />
           </div>
           <div className="text-center space-y-1 pb-3">
             <h1 className="text-2xl font-semibold tracking-tight">
@@ -102,7 +106,7 @@ export default function Page() {
           </div>
 
           {error &&
-          <Alert variant="destructive" onClose={() => setError(null)}>
+            <Alert variant="destructive" onClose={() => setError(null)}>
               <AlertIcon>
                 <AlertCircle />
               </AlertIcon>
@@ -111,7 +115,7 @@ export default function Page() {
           }
 
           {success &&
-          <Alert onClose={() => setSuccess(null)}>
+            <Alert onClose={() => setSuccess(null)}>
               <AlertIcon>
                 <Check />
               </AlertIcon>
@@ -123,14 +127,14 @@ export default function Page() {
             control={form.control}
             name="email"
             render={({ field }) =>
-            <FormItem>
+              <FormItem>
                 <FormLabel>Email</FormLabel>
                 <FormControl>
                   <Input
-                  type="email"
-                  placeholder="Enter your email address"
-                  disabled={!!success || isProcessing}
-                  {...field} />
+                    type="email"
+                    placeholder="Enter your email address"
+                    disabled={!!success || isProcessing}
+                    {...field} />
 
                 </FormControl>
                 <FormMessage />
@@ -147,10 +151,10 @@ export default function Page() {
             }}
             onVerify={handleVerifiedSubmit}
             trigger={
-            <Button
-              type="submit"
-              disabled={!!success || isProcessing}
-              className="w-full">
+              <Button
+                type="submit"
+                disabled={!!success || isProcessing}
+                className="w-full">
 
                 {isProcessing ? <LoaderCircleIcon className="animate-spin" /> : null}
                 Submit

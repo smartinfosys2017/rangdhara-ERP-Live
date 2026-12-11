@@ -337,7 +337,7 @@ const UserProfileEditDialog = ({ open, closeDialog, user }) => {
                 name="email"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Email</FormLabel>
+                    <FormLabel>Email <span className="text-destructive">*</span></FormLabel>
                     <FormControl>
                       <Input
                         type="email"
@@ -357,7 +357,7 @@ const UserProfileEditDialog = ({ open, closeDialog, user }) => {
                   name="password"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>New Password (Optional)</FormLabel>
+                      <FormLabel>New Password</FormLabel>
                       <FormControl>
                         <div className="relative">
                           <Input

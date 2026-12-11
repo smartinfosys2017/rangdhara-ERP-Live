@@ -9,15 +9,14 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
-import { LoaderCircleIcon } from "lucide-react";
+import { LoaderCircleIcon, Clock3 } from "lucide-react";
 
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 import { Checkbox } from "@/components/ui/checkbox";
 import { parseTime } from "@internationalized/date";
-import { Clock3 } from "lucide-react";
-import { DateInput, TimeField } from '@/components/ui/datefield';
+import { DateInput, TimeField } from "@/components/ui/datefield";
 import DepartmentCustomFields, {
   validateRequiredCustomFields,
 } from "../../../custom-fields/import-custom-fields";
@@ -40,7 +39,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 
-import { Input, InputAddon, InputGroup } from '@/components/ui/input';
+import { Input, InputAddon, InputGroup } from "@/components/ui/input";
 
 import {
   Select,
@@ -49,14 +48,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { BreakTimeAddSchema } from "../forms/break-time-add-schema";
 
 const DEFAULT_FORM = {
   name: "",
   fromTime: "",
   toTime: "",
-  breakType: "REGULAR",
+  breakType: "paid",
   durationMinutes: "",
   isFlexible: false,
   status: "true",
@@ -71,6 +70,21 @@ const toTimeInputValue = (value) => {
   return match ? `${match[1]}:${match[2]}` : "";
 };
 
+const parseCustomFields = (value) => {
+  if (!value) return {};
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof value === "object" && !Array.isArray(value) ? value : {};
+};
+
 export default function BreakTimeAddDialog({
   open,
   closeDialog,
@@ -79,7 +93,6 @@ export default function BreakTimeAddDialog({
 }) {
   const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
   const [customFields, setCustomFields] = useState({});
-  const [customFieldsReady, setCustomFieldsReady] = useState(false);
   const queryClient = useQueryClient();
 
   const form = useForm({
@@ -95,7 +108,7 @@ export default function BreakTimeAddDialog({
       name: item?.name ?? "",
       fromTime: toTimeInputValue(item?.fromTime),
       toTime: toTimeInputValue(item?.toTime),
-      breakType: item?.breakType ?? "REGULAR",
+      breakType: item?.breakType ?? "paid",
       durationMinutes:
         item?.durationMinutes != null
           ? String(item.durationMinutes)
@@ -108,6 +121,9 @@ export default function BreakTimeAddDialog({
           ? "false"
           : "true",
     });
+
+    setCustomFields(parseCustomFields(item?.customFields));
+    setCustomFieldDefinitions([]);
   }, [open, item, form]);
 
   const mutation = useMutation({
@@ -118,11 +134,11 @@ export default function BreakTimeAddDialog({
       );
 
       if (missingCustomFields.length > 0) {
-        showErrorToast(
+        throw new Error(
           `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
         );
-        return;
       }
+
       const breakTimeData = {
         name: values.name.trim(),
         fromTime: values.fromTime,
@@ -144,7 +160,7 @@ export default function BreakTimeAddDialog({
           breakTimeData.durationMinutes < 0)
       ) {
         throw new Error(
-          "Duration must be a non-negative whole number of minutes."
+          "Duration must be a non-negative whole number of minutes.",
         );
       }
 
@@ -156,16 +172,16 @@ export default function BreakTimeAddDialog({
         body: JSON.stringify(
           item
             ? { ...breakTimeData, id: item.id }
-            : breakTimeData
+            : breakTimeData,
         ),
       });
 
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
 
       if (!response.ok || result.success === false) {
         throw new Error(
           result.message ||
-          `Failed to ${item ? "update" : "create"} break time.`
+          `Failed to ${item ? "update" : "create"} rest/break time.`,
         );
       }
 
@@ -181,12 +197,12 @@ export default function BreakTimeAddDialog({
             </AlertIcon>
             <AlertTitle>
               {item
-                ? "Break time updated successfully."
-                : "Break time added successfully."}
+                ? "Rest/Break time updated successfully."
+                : "Rest/Break time added successfully."}
             </AlertTitle>
           </Alert>
         ),
-        { position: "top-center" }
+        { position: "top-center" },
       );
 
       closeDialog?.();
@@ -210,7 +226,7 @@ export default function BreakTimeAddDialog({
             <AlertTitle>{error.message}</AlertTitle>
           </Alert>
         ),
-        { position: "top-center" }
+        { position: "top-center" },
       );
     },
   });
@@ -225,8 +241,14 @@ export default function BreakTimeAddDialog({
     if (isProcessing) return;
 
     form.reset(DEFAULT_FORM);
+    setCustomFields({});
+    setCustomFieldDefinitions([]);
     closeDialog?.();
   };
+
+  const hasCustomFieldChanges =
+    JSON.stringify(customFields ?? {}) !==
+    JSON.stringify(parseCustomFields(item?.customFields));
 
   return (
     <Dialog
@@ -236,21 +258,23 @@ export default function BreakTimeAddDialog({
       }}
     >
       <DialogContent>
-        <form className="flex flex-col h-full max-h-[90vh]" onSubmit={form.handleSubmit(handleSave)}>
+        <form
+          className="flex flex-col h-full max-h-[90vh]"
+          onSubmit={form.handleSubmit(handleSave)}
+        >
           <DialogHeader>
             <DialogTitle>
-              {item ? "Edit Break Time" : "Add Break Time"}
+              {item ? "Edit Rest/Break Time" : "Add Rest/Break Time"}
             </DialogTitle>
 
             <DialogDescription>
               {item
-                ? "Update break time information."
-                : "Create a new break time."}
+                ? "Update rest/break time information."
+                : "Create a new rest/break time."}
             </DialogDescription>
           </DialogHeader>
           <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
             <Form {...form}>
-
               <DialogBody className="space-y-6 min-h-0 flex-1 py-0 mb-5 pe-3">
                 {/* NAME */}
                 <FormField
@@ -259,12 +283,12 @@ export default function BreakTimeAddDialog({
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>
-                        Break Time Name{" "}
+                        Rest/Break Time Name{" "}
                         <span className="text-destructive">*</span>
                       </FormLabel>
                       <FormControl>
                         <Input
-                          placeholder="Enter break time name"
+                          placeholder="Enter rest/break time name"
                           maxLength={255}
                           {...field}
                         />
@@ -296,9 +320,9 @@ export default function BreakTimeAddDialog({
                               field.onChange(
                                 time
                                   ? `${String(time.hour).padStart(2, "0")}:${String(
-                                    time.minute
-                                  ).padStart(2, "0")}`
-                                  : ""
+                                      time.minute,
+                                    ).padStart(2, "0")}`
+                                  : "",
                               )
                             }
                           >
@@ -334,9 +358,9 @@ export default function BreakTimeAddDialog({
                               field.onChange(
                                 time
                                   ? `${String(time.hour).padStart(2, "0")}:${String(
-                                    time.minute
-                                  ).padStart(2, "0")}`
-                                  : ""
+                                      time.minute,
+                                    ).padStart(2, "0")}`
+                                  : "",
                               )
                             }
                           >
@@ -456,7 +480,7 @@ export default function BreakTimeAddDialog({
                     <h3 className="text-base font-semibold">Custom Fields</h3>
 
                     <p className="text-sm text-muted-foreground">
-                      Additional break time information.
+                      Additional rest/break time information.
                     </p>
                   </div>
 
@@ -465,37 +489,35 @@ export default function BreakTimeAddDialog({
                     moduleField="human_resource"
                     values={customFields}
                     onChange={setCustomFields}
-                    onFieldsLoaded={(loadedFields) => {
-                      setCustomFieldDefinitions(loadedFields);
-                      setCustomFieldsReady(true);
-                    }}
+                    onFieldsLoaded={setCustomFieldDefinitions}
                   />
                 </div>
               </DialogBody>
-
-
             </Form>
           </ScrollArea>
-              <DialogFooter className="gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleClose}
-                  disabled={isProcessing}
-                >
-                  Cancel
-                </Button>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleClose}
+              disabled={isProcessing}
+            >
+              Cancel
+            </Button>
 
-                <Button
-                  type="submit"
-                  disabled={!form.formState.isDirty || isProcessing}
-                >
-                  {isProcessing && (
-                    <LoaderCircleIcon className="animate-spin" />
-                  )}
-                  {item ? "Update Break Time" : "Add Break Time"}
-                </Button>
-              </DialogFooter>
+            <Button
+              type="submit"
+              disabled={
+                (!form.formState.isDirty && !hasCustomFieldChanges) ||
+                isProcessing
+              }
+            >
+              {isProcessing && (
+                <LoaderCircleIcon className="animate-spin" />
+              )}
+              {item ? "Update Rest/Break Time" : "Add Rest/Break Time"}
+            </Button>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

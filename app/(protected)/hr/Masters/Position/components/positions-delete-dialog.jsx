@@ -31,13 +31,13 @@ const PositionsDeleteDialog = ({
             <span className="flex size-9 items-center justify-center rounded-full bg-destructive/10">
               <Trash2 className="size-5 text-destructive" />
             </span>
-            Delete Position
+            Delete Job Position/Designation
           </DialogTitle>
 
           <DialogDescription>
             Are you sure you want to delete{" "}
             <strong className="text-foreground">
-              {selectedCount} position
+              {selectedCount} job position/designation
               {selectedCount !== 1 ? "s" : ""}
             </strong>
             ? This action cannot be undone.

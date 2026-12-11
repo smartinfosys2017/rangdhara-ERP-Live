@@ -90,7 +90,7 @@ export async function POST(request) {
         }
 
         // -------------------------------------------------
-        // ID EXISTS → UPDATE
+        // ID EXISTS - UPDATE
         // -------------------------------------------------
 
         if (issueReceipt.id) {
@@ -128,7 +128,7 @@ export async function POST(request) {
         }
 
         // -------------------------------------------------
-        // NO ID → CREATE NEW RECORD
+        // NO ID - CREATE NEW RECORD
         // -------------------------------------------------
 
         const createData = {

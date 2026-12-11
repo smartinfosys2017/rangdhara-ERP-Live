@@ -449,6 +449,8 @@ export default function CustomFieldInput({
   value,
   onChange,
   disabled = false,
+  showLabel = true,
+  layout = "default",
 }) {
   const inputRef = useRef(null);
 
@@ -671,13 +673,18 @@ export default function CustomFieldInput({
   |--------------------------------------------------------------------------
   */
 
-  const renderLabel = () => (
-    <Label>
-      {label}
+  const renderLabel = () => {
+    if (!showLabel || layout === "horizontal-6") return null;
 
-      {required && <span className="ml-1 text-destructive">*</span>}
-    </Label>
-  );
+    return (
+      <Label>
+        {label}
+        {required && (
+          <span className="ml-1 text-destructive">*</span>
+        )}
+      </Label>
+    );
+  };
 
   /*
   |--------------------------------------------------------------------------
@@ -761,10 +768,9 @@ export default function CustomFieldInput({
           flex min-h-28 flex-col items-center justify-center
           rounded-lg border border-dashed p-5 text-center
           transition hover:bg-muted/50
-          ${
-            disabled || uploading
-              ? "cursor-not-allowed opacity-60"
-              : "cursor-pointer"
+          ${disabled || uploading
+            ? "cursor-not-allowed opacity-60"
+            : "cursor-pointer"
           }
         `}
         onClick={() => {

@@ -710,76 +710,6 @@ const enrichProductions = async (input) => {
   return isArray ? result : result[0];
 };
 
-// ======================================================
-// SEARCH HELPERS
-// ======================================================
-
-// Ids of productions whose customFields contain the keyword.
-// Same query as the location route. If it fails, the search
-// still works on the other fields.
-// const findCustomFieldMatchIds = async (keyword) => {
-//   try {
-//     const rows = await prisma.$queryRaw`
-//       SELECT DISTINCT
-//         p."id"::text AS "id"
-//       FROM public.production AS p
-//       CROSS JOIN LATERAL jsonb_path_query(
-//         p."customFields"::jsonb,
-//         '$.**'
-//       ) AS json_value(value)
-//       WHERE
-//         p."deletedAt" IS NULL
-//         AND p."customFields" IS NOT NULL
-//         AND jsonb_typeof(json_value.value) IN (
-//           'string',
-//           'number',
-//           'boolean'
-//         )
-//         AND (json_value.value #>> '{}')
-//           ILIKE ${`%${keyword}%`}
-//     `;
-
-//     return rows.map((row) => row.id);
-//   } catch (error) {
-//     console.error("PRODUCTION CUSTOM FIELD SEARCH ERROR (ignored):", error.message);
-
-//     return [];
-//   }
-// };
-
-// // Ids of departments and staff whose name matches the keyword.
-// const findDepartmentStaffMatchIds = async (keyword) => {
-//   const contains = { contains: keyword, mode: "insensitive" };
-
-//   const [departments, staff] = await Promise.all([
-//     prisma.department
-//       .findMany({ where: { name: contains }, select: { id: true } })
-//       .catch(() => []),
-//     prisma.staffUser
-//       .findMany({
-//         where: {
-//           OR: [
-//             { firstName: contains },
-//             { lastName: contains },
-//             { email: contains },
-//           ],
-//         },
-//         select: { id: true },
-//       })
-//       .catch(() => []),
-//   ]);
-
-//   return {
-//     departmentIds: departments.map((item) => String(item.id)),
-//     staffIds: staff.map((item) => String(item.id)),
-//   };
-// };
-
-// ======================================================
-// SYSTEM LOG
-// A logging problem must never fail the request.
-// ======================================================
-
 const safeLog = async (payload) => {
   try {
     await systemLog(payload);
@@ -1404,7 +1334,6 @@ const createBulkProductions = async ({ request, entries, user }) => {
           lastSyncAt: new Date(),
           customFields: submittedCustomFields,
           createby: String(user.id),
-          updateby: String(user.id),
         },
         select: productionSelect,
       });
@@ -1585,7 +1514,6 @@ export async function POST(request) {
         lastSyncAt: new Date(),
         customFields: submittedCustomFields,
         createby: String(user.id),
-        updateby: String(user.id),
       },
       select: productionSelect,
     });
@@ -1657,6 +1585,7 @@ export async function PUT(request) {
     const updateData = {
       lastSyncAt: new Date(),
       updateby: String(user.id),
+      updatedAt: new Date(),
     };
 
     // Production date
@@ -1867,6 +1796,7 @@ export async function PATCH(request) {
       data: {
         status: body.status,
         updateby: String(user.id),
+        updatedAt: new Date(),
         lastSyncAt: new Date(),
       },
     });
@@ -1938,6 +1868,7 @@ export async function DELETE(request) {
       data: {
         deletedAt: now,
         updateby: String(user.id),
+        updatedAt: now,
         lastSyncAt: now,
       },
     });

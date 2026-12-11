@@ -12,12 +12,108 @@ import { getAuthenticatedUser } from "@/lib/auth-user";
 const getClientIp = (request) =>
   request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
 
-const validDate = (value) => {
-  if (!value) return null;
+function supportsCustomFieldsOnModel() {
+  return Boolean(
+    prisma?._runtimeDataModel?.models?.Security?.fields?.some?.(
+      (field) => field.name === "customFields",
+    ),
+  );
+}
 
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) ? null : date;
+async function hasCustomFieldsColumn() {
+  const rows = await prisma.$queryRaw`
+    SELECT column_name
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'security'
+      AND column_name = 'customFields'
+    LIMIT 1
+  `;
+
+  return rows.length > 0;
+}
+
+function validateCustomFields(value) {
+  if (value === undefined) return { provided: false };
+  if (value === null) return { provided: true, value: {} };
+
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return { error: "customFields must be a valid object." };
+  }
+
+  return {
+    provided: true,
+    value: JSON.parse(JSON.stringify(value)),
+  };
+}
+
+async function attachCustomFieldsFallback(items) {
+  if (!items.length || supportsCustomFieldsOnModel()) {
+    return items;
+  }
+
+  if (!(await hasCustomFieldsColumn())) {
+    return items;
+  }
+
+  const ids = items.map((item) => item.id);
+  const rows = await prisma.$queryRaw`
+    SELECT "id", "customFields"
+    FROM "security"
+    WHERE "id" = ANY(${ids})
+  `;
+
+  const customFieldsMap = new Map(
+    rows.map((row) => [row.id, row.customFields ?? {}]),
+  );
+
+  return items.map((item) => ({
+    ...item,
+    customFields: customFieldsMap.get(item.id) ?? {},
+  }));
+}
+
+const validDate = (value) => {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+
+  const date = new Date(`${value}T00:00:00+05:30`);
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) !== value
+  ) {
+    return null;
+  }
+
+  return date;
 };
+
+async function attachUserNames(items) {
+  const userIds = [
+    ...new Set(
+      items
+        .flatMap((item) => [item.createby, item.updateby])
+        .filter(Boolean)
+        .map(String),
+    ),
+  ];
+
+  const users = userIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: userIds } },
+        select: { id: true, name: true },
+      })
+    : [];
+
+  const userMap = new Map(
+    users.map((user) => [String(user.id), user.name || "-"]),
+  );
+
+  return items.map((item) => ({
+    ...item,
+    createdByName: userMap.get(String(item.createby)) || "-",
+    updatedByName: userMap.get(String(item.updateby)) || "-",
+  }));
+}
 
 const getDateRange = (from, to) => {
   const start = validDate(from);
@@ -49,6 +145,8 @@ const getDateRange = (from, to) => {
 const getSecurityWhere = (searchParams) => {
   const query = searchParams.get("query")?.trim() || "";
   const status = searchParams.get("status") || "all";
+  const createdBy = searchParams.get("createdBy")?.trim() || "";
+  const updatedBy = searchParams.get("updatedBy")?.trim() || "";
 
   const createdRange = getDateRange(
     searchParams.get("createdFrom"),
@@ -89,6 +187,10 @@ const getSecurityWhere = (searchParams) => {
         }
         : {}),
 
+      ...(createdBy ? { createby: createdBy } : {}),
+
+      ...(updatedBy ? { updateby: updatedBy } : {}),
+
       ...(status === "active"
         ? { status: true }
         : status === "inactive"
@@ -119,7 +221,7 @@ const logSecurity = async ({
     userId: String(user.id),
     entityId: String(Security.id),
     entityType: "hr.security",
-    description: `Security ${event === "create"
+    description: `Employment Bond/Security Deposit ${event === "create"
         ? "created"
         : event === "update"
           ? "updated"
@@ -186,9 +288,28 @@ export async function GET(request) {
       );
     }
 
-    const where = filterResult.where;
+    const where = { ...filterResult.where };
+    const query = searchParams.get("query")?.trim() || "";
 
-    const [total, data] = await Promise.all([
+    if (query && (await hasCustomFieldsColumn())) {
+      const matchingCustomFieldRows = await prisma.$queryRaw`
+        SELECT s."id"
+        FROM "security" AS s
+        WHERE s."deletedAt" IS NULL
+          AND s."customFields" IS NOT NULL
+          AND CAST(s."customFields" AS TEXT) ILIKE ${`%${query}%`}
+      `;
+
+      const customFieldIds = matchingCustomFieldRows.map((row) => row.id);
+      if (customFieldIds.length > 0) {
+        where.OR = [
+          ...(Array.isArray(where.OR) ? where.OR : []),
+          { id: { in: customFieldIds } },
+        ];
+      }
+    }
+
+    const [total, rawData] = await Promise.all([
       prisma.Security.count({ where }),
 
       prisma.Security.findMany({
@@ -199,9 +320,12 @@ export async function GET(request) {
       }),
     ]);
 
+    const withCustomFields = await attachCustomFieldsFallback(rawData);
+    const data = await attachUserNames(withCustomFields);
+
     return NextResponse.json({
       success: true,
-      message: "Security fetched successfully.",
+      message: "Employment Bond/Security Deposit fetched successfully.",
       data,
       pagination: {
         total,
@@ -216,7 +340,7 @@ export async function GET(request) {
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to fetch Security.",
+        message: error.message || "Failed to fetch Employment Bond/Security Deposit.",
       },
       { status: 500 },
     );
@@ -240,7 +364,7 @@ export async function POST(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Security Name is required.",
+          message: "Employment Bond/Security Deposit is required.",
         },
         { status: 400 },
       );
@@ -250,11 +374,48 @@ export async function POST(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Security name cannot exceed 255 characters.",
+          message: "Employment Bond/Security Deposit cannot exceed 255 characters.",
         },
         { status: 400 }
       );
     }
+
+    if (typeof body.status !== "boolean") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Status is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (typeof body.isDefault !== "boolean") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Default is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    const customFieldsCheck = validateCustomFields(body.customFields);
+    if (customFieldsCheck.error) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: customFieldsCheck.error,
+        },
+        { status: 400 },
+      );
+    }
+
+    const submittedCustomFields = customFieldsCheck.provided
+      ? customFieldsCheck.value
+      : {};
+    const modelSupportsCustomFields = supportsCustomFieldsOnModel();
+
     const user = await getAuthenticatedUser();
 
     if (!user) {
@@ -273,6 +434,7 @@ export async function POST(request) {
           equals: securityName,
           mode: "insensitive",
         },
+        deletedAt: null,
       },
     });
 
@@ -280,19 +442,23 @@ export async function POST(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "This Security name already exists. Please enter a unique Security name.",
+          message: "This Employment Bond/Security Deposit already exists. Please enter a unique name.",
         },
         { status: 409 }
       );
     }
-    const Security = await prisma.$transaction(async (tx) => {
+    let Security = await prisma.$transaction(async (tx) => {
       if (body.isDefault === true) {
         await tx.Security.updateMany({
           where: {
             isDefault: true,
             deletedAt: null,
           },
-          data: { isDefault: false },
+          data: {
+            isDefault: false,
+            updateby: String(user.id),
+            lastSyncAt: new Date(),
+          },
         });
       }
 
@@ -300,12 +466,28 @@ export async function POST(request) {
         data: {
           securityName,
           description: body.description?.trim() || null,
-          status: body.status ?? true,
-          isDefault: body.isDefault ?? false,
+          status: body.status,
+          isDefault: body.isDefault,
+          ...(modelSupportsCustomFields
+            ? { customFields: submittedCustomFields }
+            : {}),
+          createby: String(user.id),
           lastSyncAt: new Date(),
         },
       });
     });
+
+    if (!modelSupportsCustomFields && (await hasCustomFieldsColumn())) {
+      await prisma.$executeRaw`
+        UPDATE "security"
+        SET "customFields" = ${JSON.stringify(submittedCustomFields)}::jsonb
+        WHERE "id" = ${Security.id}
+      `;
+      Security = {
+        ...Security,
+        customFields: submittedCustomFields,
+      };
+    }
 
     await logSecurity({
       request,
@@ -314,10 +496,12 @@ export async function POST(request) {
       user,
     });
 
+    const [formatted] = await attachUserNames([Security]);
+
     return NextResponse.json({
       success: true,
-      message: "Security created successfully.",
-      data: Security,
+      message: "Employment Bond/Security Deposit created successfully.",
+      data: formatted,
     });
   } catch (error) {
     console.error("Security CREATE ERROR", error);
@@ -325,7 +509,7 @@ export async function POST(request) {
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to create Security.",
+        message: error.message || "Failed to create Employment Bond/Security Deposit.",
       },
       { status: 500 },
     );
@@ -348,11 +532,44 @@ export async function PUT(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Security ID required.",
+          message: "Employment Bond/Security Deposit ID required.",
         },
         { status: 400 },
       );
     }
+
+    if (typeof body.status !== "boolean") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Status is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (typeof body.isDefault !== "boolean") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Default is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    const customFieldsCheck = validateCustomFields(body.customFields);
+    if (customFieldsCheck.error) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: customFieldsCheck.error,
+        },
+        { status: 400 },
+      );
+    }
+
+    const modelSupportsCustomFields = supportsCustomFieldsOnModel();
 
     const user = await getAuthenticatedUser();
 
@@ -377,36 +594,59 @@ export async function PUT(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Security not found.",
+          message: "Employment Bond/Security Deposit not found.",
         },
         { status: 404 },
       );
     }
     // Check duplicate name, excluding the current Security
-    const duplicateSecurity = await prisma.Security.findFirst({
-      where: {
-        securityName: {
-          equals: body.securityName,
-          mode: "insensitive",
-        },
-        NOT: {
-          id: body.id
-        },
-      },
-    });
+    if (body.securityName !== undefined) {
+      const trimmedName = body.securityName?.trim();
+      if (!trimmedName) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Employment Bond/Security Deposit is required.",
+          },
+          { status: 400 },
+        );
+      }
+      if (trimmedName.length > 255) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Employment Bond/Security Deposit cannot exceed 255 characters.",
+          },
+          { status: 400 },
+        );
+      }
 
-    if (duplicateSecurity) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "This Security name already exists. Please enter a unique Security name.",
+      const duplicateSecurity = await prisma.Security.findFirst({
+        where: {
+          securityName: {
+            equals: trimmedName,
+            mode: "insensitive",
+          },
+          deletedAt: null,
+          NOT: {
+            id: body.id,
+          },
         },
-        { status: 409 }
-      );
+      });
+
+      if (duplicateSecurity) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              "This Employment Bond/Security Deposit already exists. Please enter a unique name.",
+          },
+          { status: 409 },
+        );
+      }
     }
 
-    const updated = await prisma.$transaction(async (tx) => {
+    let updated = await prisma.$transaction(async (tx) => {
       if (body.isDefault === true) {
         await tx.Security.updateMany({
           where: {
@@ -414,41 +654,57 @@ export async function PUT(request) {
             isDefault: true,
             deletedAt: null,
           },
-          data: { isDefault: false },
+          data: {
+            isDefault: false,
+            updateby: String(user.id),
+            lastSyncAt: new Date(),
+          },
         });
       }
 
       const updateData = {
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       };
 
       if (body.securityName !== undefined) {
-        const securityName = body.securityName?.trim();
-
-        if (!securityName) {
-          throw new Error("Security name is required.");
-        }
-
-        updateData.securityName = securityName;
+        updateData.securityName = body.securityName.trim();
       }
 
       if (body.description !== undefined) {
         updateData.description = body.description?.trim() || null;
       }
 
-      if (body.status !== undefined) {
-        updateData.status = body.status;
+      if (modelSupportsCustomFields && customFieldsCheck.provided) {
+        updateData.customFields = customFieldsCheck.value;
       }
 
-      if (body.isDefault !== undefined) {
-        updateData.isDefault = body.isDefault;
-      }
+      updateData.status = body.status;
+      updateData.isDefault = body.isDefault;
 
       return tx.Security.update({
         where: { id: body.id },
         data: updateData,
       });
     });
+
+    if (
+      !modelSupportsCustomFields &&
+      customFieldsCheck.provided &&
+      (await hasCustomFieldsColumn())
+    ) {
+      await prisma.$executeRaw`
+        UPDATE "security"
+        SET "customFields" = ${JSON.stringify(customFieldsCheck.value)}::jsonb
+        WHERE "id" = ${updated.id}
+      `;
+      updated = {
+        ...updated,
+        customFields: customFieldsCheck.value,
+      };
+    } else if (!modelSupportsCustomFields) {
+      [updated] = await attachCustomFieldsFallback([updated]);
+    }
 
     await logSecurity({
       request,
@@ -457,10 +713,12 @@ export async function PUT(request) {
       user,
     });
 
+    const [formatted] = await attachUserNames([updated]);
+
     return NextResponse.json({
       success: true,
-      message: "Security updated successfully.",
-      data: updated,
+      message: "Employment Bond/Security Deposit updated successfully.",
+      data: formatted,
       sync: true,
     });
   } catch (error) {
@@ -469,7 +727,7 @@ export async function PUT(request) {
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to update Security.",
+        message: error.message || "Failed to update Employment Bond/Security Deposit.",
       },
       { status: 500 },
     );
@@ -511,7 +769,7 @@ export async function PATCH(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "At least one Security ID is required.",
+          message: "At least one Employment Bond/Security Deposit ID is required.",
         },
         { status: 400 },
       );
@@ -544,7 +802,7 @@ export async function PATCH(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "No active Security were found.",
+          message: "No active Employment Bond/Security Deposit records were found.",
         },
         { status: 404 },
       );
@@ -557,6 +815,7 @@ export async function PATCH(request) {
       },
       data: {
         status: body.status,
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       },
     });
@@ -568,7 +827,7 @@ export async function PATCH(request) {
         userId: String(user.id),
         entityId: String(item.id),
         entityType: "hr.security",
-        description: `Security marked ${body.status ? "active" : "inactive"
+        description: `Employment Bond/Security Deposit marked ${body.status ? "active" : "inactive"
           }: ${item.securityName}`,
         ipAddress: getClientIp(request),
       });
@@ -576,7 +835,7 @@ export async function PATCH(request) {
 
     return NextResponse.json({
       success: true,
-      message: `Security(s) marked ${body.status ? "active" : "inactive"}.`,
+      message: `Employment Bond/Security Deposit(s) marked ${body.status ? "active" : "inactive"}.`,
       count: updateResult.count,
       sync: true,
     });
@@ -586,7 +845,7 @@ export async function PATCH(request) {
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to update Security status.",
+        message: error.message || "Failed to update Employment Bond/Security Deposit status.",
       },
       { status: 500 },
     );
@@ -618,7 +877,7 @@ export async function DELETE(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "At least one security ID is required.",
+          message: "At least one Employment Bond/Security Deposit ID is required.",
         },
         { status: 400 },
       );
@@ -651,7 +910,7 @@ export async function DELETE(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "No active security were found to delete.",
+          message: "No active Employment Bond/Security Deposit records were found to delete.",
         },
         { status: 404 },
       );
@@ -664,6 +923,7 @@ export async function DELETE(request) {
       },
       data: {
         deletedAt: new Date(),
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       },
     });
@@ -674,7 +934,7 @@ export async function DELETE(request) {
         userId: String(user.id),
         entityId: String(item.id),
         entityType: "hr.security",
-        description: `security deleted: ${item.securityName}`,
+        description: `Employment Bond/Security Deposit deleted: ${item.securityName}`,
         ipAddress: getClientIp(request),
       });
     }
@@ -683,8 +943,8 @@ export async function DELETE(request) {
       success: true,
       message:
         deleteResult.count === 1
-          ? "Security deleted successfully."
-          : `${deleteResult.count} Security deleted successfully.`,
+          ? "Employment Bond/Security Deposit deleted successfully."
+          : `${deleteResult.count} Employment Bond/Security Deposit records deleted successfully.`,
       count: deleteResult.count,
       sync: true,
     });
@@ -694,7 +954,7 @@ export async function DELETE(request) {
     return NextResponse.json(
       {
         success: false,
-        message: error.message || "Failed to delete security.",
+        message: error.message || "Failed to delete Employment Bond/Security Deposit.",
       },
       { status: 500 },
     );

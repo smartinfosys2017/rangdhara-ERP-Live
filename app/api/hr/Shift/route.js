@@ -22,11 +22,80 @@ function validTime(value) {
   return typeof value === "string" && TIME_REGEX.test(value);
 }
 
-function parseStatus(value, defaultValue) {
+function parseBooleanValue(value, defaultValue) {
   if (value === undefined) return defaultValue;
   if (value === true || value === "true") return true;
   if (value === false || value === "false") return false;
   return null;
+}
+
+function parseIntegerFilter(value) {
+  if (value === undefined || value === null) return undefined;
+  const trimmed = String(value).trim();
+  if (!trimmed) return undefined;
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+function buildTimeSearchConditions(query) {
+  const trimmed = query.trim();
+  const lower = trimmed.toLowerCase();
+  const conditions = [
+    { inTime: { contains: trimmed, mode: "insensitive" } },
+    { outTime: { contains: trimmed, mode: "insensitive" } },
+  ];
+
+  const timeMatch = /^(\d{1,2}):(\d{2})(?:\s*(am|pm))?$/i.exec(trimmed);
+  if (timeMatch) {
+    let hour = Number(timeMatch[1]);
+    const minute = timeMatch[2];
+    const meridiem = timeMatch[3]?.toLowerCase();
+
+    if (hour >= 0 && hour <= 23 && Number(minute) <= 59) {
+      if (meridiem === "am") {
+        if (hour === 12) hour = 0;
+        const hhmm = `${String(hour).padStart(2, "0")}:${minute}`;
+        conditions.push({ inTime: hhmm }, { outTime: hhmm });
+      } else if (meridiem === "pm") {
+        if (hour >= 1 && hour <= 11) hour += 12;
+        const hhmm = `${String(hour).padStart(2, "0")}:${minute}`;
+        conditions.push({ inTime: hhmm }, { outTime: hhmm });
+      } else {
+        const padded = `${String(hour).padStart(2, "0")}:${minute}`;
+        conditions.push({ inTime: padded }, { outTime: padded });
+        if (hour >= 1 && hour <= 11) {
+          const pm = `${String(hour + 12).padStart(2, "0")}:${minute}`;
+          conditions.push({ inTime: pm }, { outTime: pm });
+        }
+      }
+    }
+  } else if (/^(\d{1,2})\s*(am|pm)$/i.test(trimmed)) {
+    const hourMatch = /^(\d{1,2})\s*(am|pm)$/i.exec(trimmed);
+    let hour = Number(hourMatch[1]);
+    const meridiem = hourMatch[2].toLowerCase();
+    if (hour >= 1 && hour <= 12) {
+      if (meridiem === "am" && hour === 12) hour = 0;
+      if (meridiem === "pm" && hour < 12) hour += 12;
+      const prefix = `${String(hour).padStart(2, "0")}:`;
+      conditions.push(
+        { inTime: { startsWith: prefix } },
+        { outTime: { startsWith: prefix } },
+      );
+    }
+  } else if (lower === "am") {
+    conditions.push(
+      { inTime: { lt: "12:00" } },
+      { outTime: { lt: "12:00" } },
+    );
+  } else if (lower === "pm") {
+    conditions.push(
+      { inTime: { gte: "12:00" } },
+      { outTime: { gte: "12:00" } },
+    );
+  }
+
+  return conditions;
 }
 
 function validateShift(body, isUpdate = false) {
@@ -90,21 +159,21 @@ function validateShift(body, isUpdate = false) {
     };
   }
 
-  const crossesMidnight = body.crossesMidnight ?? false;
+  const crossesMidnight = body.outTime <= body.inTime;
 
-  if (
-    typeof crossesMidnight !== "boolean" &&
-    !["true", "false"].includes(crossesMidnight)
-  ) {
-    return {
-      error: "Crosses-midnight must be true or false.",
-    };
-  }
-
-  const status = parseStatus(body.status, true);
+  const status = parseBooleanValue(body.status, true);
 
   if (status === null) {
     return { error: "Status must be true or false." };
+  }
+
+  let isDefault;
+  if (!isUpdate || body.isDefault !== undefined) {
+    isDefault = parseBooleanValue(body.isDefault, false);
+
+    if (isDefault === null) {
+      return { error: "Default must be true or false." };
+    }
   }
 
   return {
@@ -114,9 +183,9 @@ function validateShift(body, isUpdate = false) {
       outTime: body.outTime,
       ...parsed,
       description: description.trim() || null,
-      crossesMidnight:
-        crossesMidnight === true || crossesMidnight === "true",
+      crossesMidnight,
       status,
+      ...(isDefault !== undefined ? { isDefault } : {}),
     },
   };
 }
@@ -137,14 +206,13 @@ async function getAccessAndUser() {
           success: false,
           message: "Unauthorized. Please log in again.",
         },
-        { status: 401 }
+        { status: 401 },
       ),
     };
   }
 
   return { user };
 }
-
 
 // GET /api/hr/Shift
 export async function GET(request) {
@@ -157,17 +225,24 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
 
-    const page = Math.max(
-      1,
-      Number(searchParams.get("page")) || 1
-    );
+    const page = Math.max(1, Number(searchParams.get("page")) || 1);
 
     const limit = Math.min(
       100,
-      Math.max(1, Number(searchParams.get("limit")) || 10)
+      Math.max(1, Number(searchParams.get("limit")) || 10),
     );
 
     const query = searchParams.get("query")?.trim() || "";
+    const name = searchParams.get("name")?.trim() || "";
+    const inTime = searchParams.get("inTime")?.trim() || "";
+    const outTime = searchParams.get("outTime")?.trim() || "";
+    const crossesMidnight = searchParams.get("crossesMidnight")?.trim() || "";
+    const graceTime = searchParams.get("graceTime")?.trim() || "";
+    const earlyInMinutes = searchParams.get("earlyInMinutes")?.trim() || "";
+    const lateOutMinutes = searchParams.get("lateOutMinutes")?.trim() || "";
+    const halfDayMinutes = searchParams.get("halfDayMinutes")?.trim() || "";
+    const fullDayMinutes = searchParams.get("fullDayMinutes")?.trim() || "";
+    const isDefault = searchParams.get("isDefault")?.trim() || "";
 
     const status = searchParams.get("status") || "";
 
@@ -180,8 +255,8 @@ export async function GET(request) {
     const updatedFrom = searchParams.get("updatedFrom") || "";
     const updatedTo = searchParams.get("updatedTo") || "";
 
-    const sort = searchParams.get("sort") || "createdAt";
-    const dir = searchParams.get("dir") === "asc" ? "asc" : "desc";
+    const sort = searchParams.get("sort") || "name";
+    const dir = searchParams.get("dir") === "desc" ? "desc" : "asc";
 
     const skip = (page - 1) * limit;
 
@@ -212,6 +287,52 @@ export async function GET(request) {
       deletedAt: null,
     };
 
+    if (name) {
+      where.name = {
+        contains: name,
+        mode: "insensitive",
+      };
+    }
+
+    if (inTime) {
+      where.inTime = {
+        contains: inTime,
+        mode: "insensitive",
+      };
+    }
+
+    if (outTime) {
+      where.outTime = {
+        contains: outTime,
+        mode: "insensitive",
+      };
+    }
+
+    if (crossesMidnight === "true" || crossesMidnight === "false") {
+      where.crossesMidnight = crossesMidnight === "true";
+    }
+
+    if (isDefault === "true" || isDefault === "false") {
+      where.isDefault = isDefault === "true";
+    }
+
+    const numericFilterParams = {
+      graceTime,
+      earlyInMinutes,
+      lateOutMinutes,
+      halfDayMinutes,
+      fullDayMinutes,
+    };
+
+    for (const [field, rawValue] of Object.entries(numericFilterParams)) {
+      const parsed = parseIntegerFilter(rawValue);
+      if (parsed === null) {
+        where[field] = -1;
+      } else if (parsed !== undefined) {
+        where[field] = parsed;
+      }
+    }
+
     if (status === "active") {
       where.status = true;
     } else if (status === "inactive") {
@@ -239,6 +360,8 @@ export async function GET(request) {
     }
 
     if (query) {
+      const lower = query.toLowerCase();
+
       const searchConditions = [
         {
           name: {
@@ -246,6 +369,7 @@ export async function GET(request) {
             mode: "insensitive",
           },
         },
+        ...buildTimeSearchConditions(query),
         {
           description: {
             contains: query,
@@ -253,6 +377,42 @@ export async function GET(request) {
           },
         },
       ];
+
+      if (lower === "yes" || lower === "true" || lower === "overnight") {
+        searchConditions.push({ crossesMidnight: true });
+      } else if (lower === "no" || lower === "false") {
+        searchConditions.push({ crossesMidnight: false });
+      }
+
+      const numericMatch = /^(\d+)(?:\s*(?:min|mins|minute|minutes))?$/i.exec(
+        query,
+      );
+
+      if (numericMatch) {
+        const digits = numericMatch[1];
+        const matchingNumericRows = await prisma.$queryRaw`
+          SELECT s."id"
+          FROM "Shift" AS s
+          WHERE s."deletedAt" IS NULL
+            AND (
+              CAST(s."graceTime" AS TEXT) ILIKE ${`%${digits}%`}
+              OR CAST(s."earlyInMinutes" AS TEXT) ILIKE ${`%${digits}%`}
+              OR CAST(s."lateOutMinutes" AS TEXT) ILIKE ${`%${digits}%`}
+              OR CAST(s."halfDayMinutes" AS TEXT) ILIKE ${`%${digits}%`}
+              OR CAST(s."fullDayMinutes" AS TEXT) ILIKE ${`%${digits}%`}
+            )
+        `;
+
+        const numericIds = matchingNumericRows.map((row) => row.id);
+
+        if (numericIds.length > 0) {
+          searchConditions.push({
+            id: {
+              in: numericIds,
+            },
+          });
+        }
+      }
 
       const customFieldsColumn = await prisma.$queryRaw`
         SELECT column_name
@@ -287,18 +447,24 @@ export async function GET(request) {
     }
 
     const allowedSortFields = [
+      "id",
       "name",
       "inTime",
       "outTime",
+      "crossesMidnight",
       "graceTime",
+      "earlyInMinutes",
+      "lateOutMinutes",
+      "halfDayMinutes",
+      "fullDayMinutes",
+      "description",
       "status",
+      "isDefault",
       "createdAt",
       "updatedAt",
     ];
 
-    const sortField = allowedSortFields.includes(sort)
-      ? sort
-      : "createdAt";
+    const sortField = allowedSortFields.includes(sort) ? sort : "name";
 
     const [data, total] = await Promise.all([
       prisma.shift.findMany({
@@ -318,11 +484,8 @@ export async function GET(request) {
     const userIds = [
       ...new Set(
         data
-          .flatMap((shift) => [
-            shift.createby,
-            shift.updateby,
-          ])
-          .filter(Boolean)
+          .flatMap((shift) => [shift.createby, shift.updateby])
+          .filter(Boolean),
       ),
     ];
 
@@ -340,9 +503,7 @@ export async function GET(request) {
         })
       : [];
 
-    const userMap = new Map(
-      users.map((user) => [user.id, user.name])
-    );
+    const userMap = new Map(users.map((user) => [user.id, user.name]));
 
     const formattedData = data.map((shift) => ({
       ...shift,
@@ -373,12 +534,9 @@ export async function GET(request) {
       {
         success: false,
         message: "Failed to fetch shifts.",
-        error:
-          error instanceof Error
-            ? error.message
-            : String(error),
+        error: error instanceof Error ? error.message : String(error),
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
@@ -399,7 +557,7 @@ export async function POST(request) {
 
     const userId = String(access.user.id);
     const now = new Date();
-    // Validate customFields.
+
     let submittedCustomFields = {};
 
     if (body.customFields !== undefined) {
@@ -419,13 +577,24 @@ export async function POST(request) {
 
       submittedCustomFields = body.customFields;
     }
-    const data = await prisma.shift.create({
-      data: {
-        ...result.data,
-        customFields: submittedCustomFields,
-        createby: userId,
-        lastSyncAt: now,
-      },
+
+    // Only one default shift allowed at a time
+    const data = await prisma.$transaction(async (tx) => {
+      if (result.data.isDefault) {
+        await tx.shift.updateMany({
+          where: { isDefault: true, deletedAt: null },
+          data: { isDefault: false },
+        });
+      }
+
+      return tx.shift.create({
+        data: {
+          ...result.data,
+          customFields: submittedCustomFields,
+          createby: userId,
+          lastSyncAt: now,
+        },
+      });
     });
 
     await systemLog({
@@ -443,7 +612,7 @@ export async function POST(request) {
         message: "Shift created successfully.",
         data,
       },
-      { status: 201 }
+      { status: 201 },
     );
   } catch (error) {
     console.error("POST /api/hr/Shift:", error);
@@ -474,8 +643,8 @@ export async function PUT(request) {
 
     if (!existing) {
       return errorResponse("Shift not found.", 404);
-    } 
-    // Validate customFields.
+    }
+
     if (
       body.customFields !== undefined &&
       (body.customFields === null ||
@@ -490,19 +659,34 @@ export async function PUT(request) {
         { status: 400 },
       );
     }
-    
+
     const userId = String(access.user.id);
 
-    const data = await prisma.shift.update({
-      where: {
-        id: body.id,
-      },
-      data: {
-        ...result.data,
-        customFields: body.customFields,
-        updateby: userId,
-        lastSyncAt: new Date(),
-      },
+    const data = await prisma.$transaction(async (tx) => {
+      if (result.data.isDefault) {
+        await tx.shift.updateMany({
+          where: {
+            isDefault: true,
+            deletedAt: null,
+            NOT: { id: body.id },
+          },
+          data: { isDefault: false },
+        });
+      }
+
+      return tx.shift.update({
+        where: {
+          id: body.id,
+        },
+        data: {
+          ...result.data,
+          ...(body.customFields !== undefined
+            ? { customFields: body.customFields }
+            : {}),
+          updateby: userId,
+          lastSyncAt: new Date(),
+        },
+      });
     });
 
     await systemLog({
@@ -525,51 +709,177 @@ export async function PUT(request) {
   }
 }
 
+// PATCH /api/hr/Shift - UPDATE SHIFT STATUS (SINGLE / BULK)
+export async function PATCH(request) {
+  try {
+    const access = await getAccessAndUser();
+    if (access.error) return access.error;
 
-// DELETE /api/hr/Shift
+    const body = await request.json();
+
+    if (typeof body.status !== "boolean") {
+      return errorResponse("A valid status (true or false) is required.");
+    }
+
+    const rawIds = Array.isArray(body.ids)
+      ? body.ids
+      : body.id !== undefined && body.id !== null
+        ? [body.id]
+        : [];
+
+    const ids = [
+      ...new Set(
+        rawIds.map((value) => String(value ?? "").trim()).filter(Boolean),
+      ),
+    ];
+
+    if (!ids.length) {
+      return errorResponse("At least one valid shift ID is required.");
+    }
+
+    const existingShifts = await prisma.shift.findMany({
+      where: {
+        id: { in: ids },
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        name: true,
+      },
+    });
+
+    if (!existingShifts.length) {
+      return errorResponse("No shifts were found.", 404);
+    }
+
+    const userId = String(access.user.id);
+
+    const updateResult = await prisma.shift.updateMany({
+      where: {
+        id: { in: existingShifts.map((item) => item.id) },
+      },
+      data: {
+        status: body.status,
+        updateby: userId,
+        lastSyncAt: new Date(),
+      },
+    });
+
+    for (const item of existingShifts) {
+      await systemLog({
+        event: "update",
+        userId,
+        entityId: String(item.id),
+        entityType: ENTITY_TYPE,
+        description: `Shift marked ${body.status ? "active" : "inactive"}: ${item.name}`,
+        ipAddress: getClientIp(request),
+      });
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: `Shift(s) marked ${body.status ? "active" : "inactive"}.`,
+      count: updateResult.count,
+      sync: true,
+    });
+  } catch (error) {
+    console.error("PATCH /api/hr/Shift:", error);
+    return errorResponse("Failed to update shift status.", 500);
+  }
+}
+
+// DELETE /api/hr/Shift - DELETE SHIFT(S)
 export async function DELETE(request) {
   try {
     const access = await getAccessAndUser();
 
     if (access.error) return access.error;
 
-    const body = await request.json();
+    const { searchParams } = new URL(request.url);
+    const queryId = searchParams.get("id");
 
-    if (!body.id) {
+    let body = {};
+    try {
+      const rawBody = await request.text();
+      if (rawBody) {
+        body = JSON.parse(rawBody);
+      }
+    } catch {
+      return errorResponse("Invalid JSON request body.");
+    }
+
+    const rawIds = [
+      ...(Array.isArray(body?.ids) ? body.ids : []),
+      ...(body?.id !== undefined && body?.id !== null ? [body.id] : []),
+      ...(queryId !== null ? [queryId] : []),
+    ];
+
+    const ids = [
+      ...new Set(
+        rawIds.map((value) => String(value ?? "").trim()).filter(Boolean),
+      ),
+    ];
+
+    if (!ids.length) {
       return errorResponse("Shift ID is required.");
     }
 
-    const existing = await prisma.shift.findFirst({
+    const existingShifts = await prisma.shift.findMany({
       where: {
-        id: body.id,
+        id: { in: ids },
         deletedAt: null,
       },
-    });
-
-    if (!existing) {
-      return errorResponse("Shift not found.", 404);
-    }
-
-    const deleted = await prisma.shift.update({
-      where: { id: body.id },
-      data: {
-        deletedAt: new Date(),
-        status: false,
+      select: {
+        id: true,
+        name: true,
       },
     });
 
-    await systemLog({
-      event: "delete",
-      userId: String(access.user.id),
-      entityId: String(deleted.id),
-      entityType: ENTITY_TYPE,
-      description: `Shift deleted: ${deleted.name}`,
-      ipAddress: getClientIp(request),
+    if (existingShifts.length !== ids.length) {
+      return errorResponse(
+        ids.length === 1
+          ? "Shift not found."
+          : "One or more shifts were not found.",
+        404,
+      );
+    }
+
+    const userId = String(access.user.id);
+    const now = new Date();
+
+    const deleteResult = await prisma.shift.updateMany({
+      where: {
+        id: { in: existingShifts.map((item) => item.id) },
+      },
+      data: {
+        deletedAt: now,
+        status: false,
+        isDefault: false,
+        updateby: userId,
+        lastSyncAt: now,
+      },
     });
+
+    for (const shift of existingShifts) {
+      await systemLog({
+        event: "delete",
+        userId,
+        entityId: String(shift.id),
+        entityType: ENTITY_TYPE,
+        description: `Shift deleted: ${shift.name}`,
+        ipAddress: getClientIp(request),
+      });
+    }
 
     return NextResponse.json({
       success: true,
-      message: "Shift deleted successfully.",
+      message:
+        deleteResult.count === 1
+          ? "Shift deleted successfully."
+          : `${deleteResult.count} shift(s) deleted successfully.`,
+      count: deleteResult.count,
+      deletedCount: deleteResult.count,
+      deletedIds: existingShifts.map((item) => item.id),
     });
   } catch (error) {
     console.error("DELETE /api/hr/Shift:", error);

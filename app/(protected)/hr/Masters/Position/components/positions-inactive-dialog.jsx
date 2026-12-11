@@ -29,13 +29,13 @@ const PositionsInactiveDialog = ({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <XCircle className="size-5 text-red-600" />
-            Mark Position Inactive
+            Mark Job Position/Designation Inactive
           </DialogTitle>
 
           <DialogDescription>
             Are you sure you want to mark{" "}
             <strong className="text-foreground">
-              {selectedCount} position
+              {selectedCount} job position/designation
               {selectedCount !== 1 ? "s" : ""}
             </strong>{" "}
             as inactive?

@@ -15,7 +15,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
+import { ScrollArea } from "@/components/ui/scroll-area";
+
 // =======================================================
 // FORMAT DATE
 // =======================================================
@@ -27,10 +28,12 @@ const formatDate = (value) => {
 
   if (Number.isNaN(date.getTime())) return "-";
 
-  return date.toLocaleDateString("en-US", {
+  return date.toLocaleString("en-US", {
     year: "numeric",
     month: "short",
     day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
   });
 };
 
@@ -64,6 +67,55 @@ const formatTime = (value) => {
 };
 
 // =======================================================
+// CUSTOM FIELDS HELPERS
+// =======================================================
+
+const parseCustomFields = (value) => {
+  if (!value) return {};
+
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  return typeof value === "object" && !Array.isArray(value)
+    ? value
+    : {};
+};
+
+const formatCustomFieldLabel = (key) =>
+  String(key)
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+
+const formatCustomFieldValue = (value) => {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (Array.isArray(value)) {
+    return value.length ? value.join(", ") : "-";
+  }
+
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
+};
+
+// =======================================================
 // COMPONENT
 // =======================================================
 
@@ -80,6 +132,8 @@ export default function BreakTimeViewDialog({
     BreakTime.status === 1;
 
   const breakType = String(BreakTime.breakType || "").toLowerCase();
+  const customFields = parseCustomFields(BreakTime.customFields);
+  const customFieldEntries = Object.entries(customFields);
 
   return (
     <Dialog
@@ -88,27 +142,31 @@ export default function BreakTimeViewDialog({
         if (!value) closeDialog?.();
       }}
     >
-      <DialogContent className="flex flex-col h-full max-h-[90vh] overflow-hidden">
-        <DialogHeader>
-          <DialogTitle>View Break Time</DialogTitle>
+      <DialogContent
+        variant="fullscreen"
+        className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden px-4 sm:px-6 md:px-10"
+      >
+        <DialogHeader className="shrink-0">
+          <DialogTitle>View Rest/Break Time</DialogTitle>
 
           <DialogDescription>
-            View break time information below.
+            View rest/break time information below.
           </DialogDescription>
         </DialogHeader>
-        <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
+
+        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
           <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
             <div className="space-y-4">
-              {/* BREAK TIME NAME */}
+              {/* REST/BREAK TIME NAME */}
               <div className="space-y-2">
                 <label className="text-sm font-medium">
-                  Break Time Name
+                  Rest/Break Time Name
                 </label>
 
                 <Input
                   value={BreakTime.name ?? ""}
                   readOnly
-                  placeholder="Break time name"
+                  placeholder="Rest/Break time name"
                 />
               </div>
 
@@ -193,7 +251,7 @@ export default function BreakTimeViewDialog({
                 />
               </div>
 
-              {/* CREATED Date */}
+              {/* CREATED DATE */}
               <div className="space-y-2">
                 <label className="flex items-center gap-2 text-sm font-medium">
                   <Calendar className="h-4 w-4" />
@@ -206,7 +264,19 @@ export default function BreakTimeViewDialog({
                 />
               </div>
 
-              {/* UPDATED Date */}
+              {/* CREATED BY */}
+              <div className="space-y-2">
+                <label className="text-sm font-medium">
+                  Created By
+                </label>
+
+                <Input
+                  value={BreakTime.createdByName || "-"}
+                  readOnly
+                />
+              </div>
+
+              {/* UPDATED DATE */}
               <div className="space-y-2">
                 <label className="flex items-center gap-2 text-sm font-medium">
                   <Calendar className="h-4 w-4" />
@@ -219,25 +289,58 @@ export default function BreakTimeViewDialog({
                 />
               </div>
 
+              {/* UPDATED BY */}
+              <div className="space-y-2">
+                <label className="text-sm font-medium">
+                  Updated By
+                </label>
+
+                <Input
+                  value={BreakTime.updatedByName || "-"}
+                  readOnly
+                />
+              </div>
+
               {/* ID */}
               <div className="space-y-2">
                 <label className="text-sm font-medium">ID</label>
 
                 <Input value={String(BreakTime.id ?? "")} readOnly />
               </div>
-            </div>
 
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={closeDialog}
-              >
-                Close
-              </Button>
-            </DialogFooter>
+              {/* CUSTOM FIELDS */}
+              {customFieldEntries.length > 0 && (
+                <div className="space-y-4 border-t pt-4">
+                  <h3 className="text-sm font-semibold">Custom Fields</h3>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {customFieldEntries.map(([key, value]) => (
+                      <div key={key} className="space-y-2">
+                        <label className="text-sm font-medium">
+                          {formatCustomFieldLabel(key)}
+                        </label>
+                        <Input
+                          value={formatCustomFieldValue(value)}
+                          readOnly
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </DialogBody>
         </ScrollArea>
+
+        <DialogFooter className="shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={closeDialog}
+          >
+            Close
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

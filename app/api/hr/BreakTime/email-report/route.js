@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 
@@ -29,6 +28,29 @@ function formatDate(value) {
     : date.toLocaleString("en-IN");
 }
 
+function formatTime(value) {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+
+  const match = String(value).match(/(\d{2}):(\d{2})/);
+  if (!match) return String(value);
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+
+  if (hours > 23 || minutes > 59) return String(value);
+
+  const date = new Date();
+  date.setHours(hours, minutes, 0, 0);
+
+  return date.toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
 function parseDate(value, fieldName) {
   if (!value) return null;
 
@@ -37,13 +59,12 @@ function parseDate(value, fieldName) {
   }
 
   const input = value.trim();
-
   if (!input) return null;
 
   const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(input);
 
   const date = isDateOnly
-    ? new Date(`${input}T00:00:00.000Z`)
+    ? new Date(`${input}T00:00:00.000+05:30`)
     : new Date(input);
 
   if (Number.isNaN(date.getTime())) {
@@ -52,7 +73,9 @@ function parseDate(value, fieldName) {
 
   if (
     isDateOnly &&
-    date.toISOString().slice(0, 10) !== input
+    date.toLocaleDateString("en-CA", {
+      timeZone: "Asia/Kolkata",
+    }) !== input
   ) {
     throw new Error(`Invalid date provided for ${fieldName}.`);
   }
@@ -61,16 +84,26 @@ function parseDate(value, fieldName) {
 }
 
 function endOfDateExclusive(value, fieldName) {
-  const date = parseDate(value, fieldName);
+  if (!value) return null;
 
-  if (!date) return null;
-
-  // Date-only filters use an exclusive next-day boundary.
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
-    date.setUTCDate(date.getUTCDate() + 1);
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value.trim())
+  ) {
+    throw new Error(`Invalid date provided for ${fieldName}.`);
   }
 
-  return date;
+  const input = value.trim();
+  const [year, month, day] = input.split("-").map(Number);
+  const nextDay = new Date(Date.UTC(year, month - 1, day + 1));
+
+  const nextDateString = [
+    nextDay.getUTCFullYear(),
+    String(nextDay.getUTCMonth() + 1).padStart(2, "0"),
+    String(nextDay.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+
+  return parseDate(nextDateString, fieldName);
 }
 
 function normalizeRecipients(input) {
@@ -82,14 +115,14 @@ function normalizeRecipients(input) {
     ...new Set(
       list
         .map((email) => String(email).trim())
-        .filter(Boolean)
+        .filter(Boolean),
     ),
   ];
 }
 
 function normalizeSelectedIds(input) {
   if (!Array.isArray(input)) {
-    throw new Error("selectedIds must be an array of break time IDs.");
+    throw new Error("selectedIds must be an array of rest/break time IDs.");
   }
 
   if (
@@ -98,10 +131,10 @@ function normalizeSelectedIds(input) {
         id === null ||
         id === undefined ||
         !["string", "number"].includes(typeof id) ||
-        !String(id).trim()
+        !String(id).trim(),
     )
   ) {
-    throw new Error("One or more break time IDs are invalid.");
+    throw new Error("One or more rest/break time IDs are invalid.");
   }
 
   return [...new Set(input.map((id) => String(id).trim()))];
@@ -119,8 +152,128 @@ function normalizeStatus(value) {
   return null;
 }
 
-// POST /api/hr/BreakTime/email-report
+function parseIntegerFilter(value) {
+  if (value === undefined || value === null) return undefined;
+  const trimmed = String(value).trim();
+  if (!trimmed) return undefined;
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
 
+function buildTimeSearchConditions(query) {
+  const trimmed = query.trim();
+  const lower = trimmed.toLowerCase();
+  const conditions = [
+    { fromTime: { contains: trimmed, mode: "insensitive" } },
+    { toTime: { contains: trimmed, mode: "insensitive" } },
+  ];
+
+  const timeMatch = /^(\d{1,2}):(\d{2})(?:\s*(am|pm))?$/i.exec(trimmed);
+  if (timeMatch) {
+    let hour = Number(timeMatch[1]);
+    const minute = timeMatch[2];
+    const meridiem = timeMatch[3]?.toLowerCase();
+
+    if (hour >= 0 && hour <= 23 && Number(minute) <= 59) {
+      if (meridiem === "am") {
+        if (hour === 12) hour = 0;
+        const hhmm = `${String(hour).padStart(2, "0")}:${minute}`;
+        conditions.push({ fromTime: hhmm }, { toTime: hhmm });
+      } else if (meridiem === "pm") {
+        if (hour >= 1 && hour <= 11) hour += 12;
+        const hhmm = `${String(hour).padStart(2, "0")}:${minute}`;
+        conditions.push({ fromTime: hhmm }, { toTime: hhmm });
+      } else {
+        const padded = `${String(hour).padStart(2, "0")}:${minute}`;
+        conditions.push({ fromTime: padded }, { toTime: padded });
+        if (hour >= 1 && hour <= 11) {
+          const pm = `${String(hour + 12).padStart(2, "0")}:${minute}`;
+          conditions.push({ fromTime: pm }, { toTime: pm });
+        }
+      }
+    }
+  } else if (/^(\d{1,2})\s*(am|pm)$/i.test(trimmed)) {
+    const hourMatch = /^(\d{1,2})\s*(am|pm)$/i.exec(trimmed);
+    let hour = Number(hourMatch[1]);
+    const meridiem = hourMatch[2].toLowerCase();
+    if (hour >= 1 && hour <= 12) {
+      if (meridiem === "am" && hour === 12) hour = 0;
+      if (meridiem === "pm" && hour < 12) hour += 12;
+      const prefix = `${String(hour).padStart(2, "0")}:`;
+      conditions.push(
+        { fromTime: { startsWith: prefix } },
+        { toTime: { startsWith: prefix } },
+      );
+    }
+  } else if (lower === "am") {
+    conditions.push(
+      { fromTime: { lt: "12:00" } },
+      { toTime: { lt: "12:00" } },
+    );
+  } else if (lower === "pm") {
+    conditions.push(
+      { fromTime: { gte: "12:00" } },
+      { toTime: { gte: "12:00" } },
+    );
+  }
+
+  return conditions;
+}
+
+function parseCustomFields(value) {
+  if (!value) return {};
+
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  return typeof value === "object" && !Array.isArray(value)
+    ? value
+    : {};
+}
+
+function formatCustomFieldLabel(key) {
+  return String(key)
+    .replace(/([A-Z])/g, " $1")
+    .replace(/[_-]/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function formatCustomFieldValue(value) {
+  if (value === null || value === undefined || value === "") {
+    return "";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (Array.isArray(value)) {
+    return value
+      .map((item) =>
+        typeof item === "object" && item !== null
+          ? JSON.stringify(item)
+          : String(item),
+      )
+      .join(", ");
+  }
+
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
+}
+
+// POST /api/hr/BreakTime/email-report
 export async function POST(request) {
   try {
     // 1. Authentication
@@ -132,7 +285,7 @@ export async function POST(request) {
           success: false,
           message: "Unauthorized. Please sign in again.",
         },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
@@ -157,14 +310,14 @@ export async function POST(request) {
           success: false,
           message: "Please provide at least one recipient email address.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     const invalidEmails = recipientEmails.filter(
-      (email) => !emailRegex.test(email)
+      (email) => !emailRegex.test(email),
     );
 
     if (invalidEmails.length > 0) {
@@ -174,7 +327,7 @@ export async function POST(request) {
           message: "One or more recipient email addresses are invalid.",
           invalidEmails,
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -184,7 +337,7 @@ export async function POST(request) {
           success: false,
           message: "Email subject is required.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -194,7 +347,7 @@ export async function POST(request) {
           success: false,
           message: "attachExcel must be true or false.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -208,7 +361,7 @@ export async function POST(request) {
           success: false,
           message: "Filters must be an object.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -222,13 +375,20 @@ export async function POST(request) {
           success: false,
           message: error.message,
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     // 3. Read filters
     const query = String(filters.query ?? "").trim();
+    const fromTime = String(filters.fromTime ?? "").trim();
+    const toTime = String(filters.toTime ?? "").trim();
+    const breakType = String(filters.breakType ?? "").trim().toLowerCase();
+    const durationMinutes = String(filters.durationMinutes ?? "").trim();
+    const isFlexible = String(filters.isFlexible ?? "").trim();
     const status = normalizeStatus(filters.status);
+    const createdBy = String(filters.createdBy ?? "").trim();
+    const updatedBy = String(filters.updatedBy ?? "").trim();
 
     if (!status) {
       return NextResponse.json(
@@ -236,7 +396,7 @@ export async function POST(request) {
           success: false,
           message: "Status must be all, active, or inactive.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -257,7 +417,7 @@ export async function POST(request) {
           success: false,
           message: error.message,
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -267,7 +427,7 @@ export async function POST(request) {
           success: false,
           message: "The creation date range is invalid.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -277,7 +437,7 @@ export async function POST(request) {
           success: false,
           message: "The update date range is invalid.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -286,11 +446,91 @@ export async function POST(request) {
       deletedAt: null,
     };
 
+    if (fromTime) {
+      where.fromTime = { contains: fromTime, mode: "insensitive" };
+    }
+
+    if (toTime) {
+      where.toTime = { contains: toTime, mode: "insensitive" };
+    }
+
+    if (breakType && breakType !== "all") {
+      where.breakType = breakType;
+    }
+
+    const parsedDuration = parseIntegerFilter(durationMinutes);
+    if (parsedDuration === null) {
+      where.durationMinutes = -1;
+    } else if (parsedDuration !== undefined) {
+      where.durationMinutes = parsedDuration;
+    }
+
+    if (isFlexible === "true" || isFlexible === "false") {
+      where.isFlexible = isFlexible === "true";
+    }
+
     if (query) {
-      where.name = {
-        contains: query,
-        mode: "insensitive",
-      };
+      const lower = query.toLowerCase();
+      const searchConditions = [
+        { name: { contains: query, mode: "insensitive" } },
+        ...buildTimeSearchConditions(query),
+      ];
+
+      if (lower === "paid" || lower === "unpaid") {
+        searchConditions.push({ breakType: lower });
+      } else {
+        searchConditions.push({
+          breakType: { contains: query, mode: "insensitive" },
+        });
+      }
+
+      if (["yes", "true", "flexible"].includes(lower)) {
+        searchConditions.push({ isFlexible: true });
+      } else if (["no", "false"].includes(lower)) {
+        searchConditions.push({ isFlexible: false });
+      }
+
+      const numericMatch = /^(\d+)(?:\s*(?:min|mins|minute|minutes))?$/i.exec(
+        query,
+      );
+      if (numericMatch) {
+        const digits = numericMatch[1];
+        const numericRows = await prisma.$queryRaw`
+          SELECT b."id"
+          FROM "BreakTime" AS b
+          WHERE b."deletedAt" IS NULL
+            AND CAST(b."durationMinutes" AS TEXT) ILIKE ${`%${digits}%`}
+        `;
+        const numericIds = numericRows.map((row) => row.id);
+        if (numericIds.length > 0) {
+          searchConditions.push({ id: { in: numericIds } });
+        }
+      }
+
+      const customFieldCol = await prisma.$queryRaw`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'BreakTime'
+          AND column_name = 'customFields'
+        LIMIT 1
+      `;
+
+      if (customFieldCol.length > 0) {
+        const customRows = await prisma.$queryRaw`
+          SELECT b."id"
+          FROM "BreakTime" AS b
+          WHERE b."deletedAt" IS NULL
+            AND b."customFields" IS NOT NULL
+            AND CAST(b."customFields" AS TEXT) ILIKE ${`%${query}%`}
+        `;
+        const customIds = customRows.map((row) => row.id);
+        if (customIds.length > 0) {
+          searchConditions.push({ id: { in: customIds } });
+        }
+      }
+
+      where.OR = searchConditions;
     }
 
     if (status === "active") {
@@ -299,7 +539,15 @@ export async function POST(request) {
       where.status = false;
     }
 
-    // If IDs are provided, report only those selected break times.
+    if (createdBy && createdBy !== "all") {
+      where.createby = createdBy;
+    }
+
+    if (updatedBy && updatedBy !== "all") {
+      where.updateby = updatedBy;
+    }
+
+    // If IDs are provided, report only those selected rest/break times.
     if (normalizedIds.length > 0) {
       where.id = {
         in: normalizedIds,
@@ -320,11 +568,11 @@ export async function POST(request) {
       };
     }
 
-    // 5. Fetch break times
-    const breakTimes = await prisma.breakTime.findMany({
+    // 5. Fetch rest/break times (default sort by name ASC)
+    const rawBreakTimes = await prisma.breakTime.findMany({
       where,
       orderBy: {
-        createdAt: "desc",
+        name: "asc",
       },
       select: {
         id: true,
@@ -335,60 +583,127 @@ export async function POST(request) {
         breakType: true,
         isFlexible: true,
         status: true,
+        createby: true,
+        updateby: true,
         createdAt: true,
         updatedAt: true,
       },
     });
 
-    if (breakTimes.length === 0) {
+    if (rawBreakTimes.length === 0) {
       return NextResponse.json(
         {
           success: false,
-          message: "No break times match the selected IDs and filters.",
+          message: "No rest/break times match the selected IDs and filters.",
         },
-        { status: 404 }
+        { status: 404 },
       );
     }
+
+    const customFieldCol = await prisma.$queryRaw`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_schema = current_schema()
+        AND table_name = 'BreakTime'
+        AND column_name = 'customFields'
+      LIMIT 1
+    `;
+
+    let breakTimes = rawBreakTimes;
+    if (customFieldCol.length > 0) {
+      const ids = rawBreakTimes.map((item) => item.id);
+      const cfRows = await prisma.$queryRaw`
+        SELECT "id", "customFields"
+        FROM "BreakTime"
+        WHERE "id" = ANY(${ids})
+      `;
+      const cfMap = new Map(cfRows.map((row) => [row.id, row.customFields ?? {}]));
+      breakTimes = rawBreakTimes.map((item) => ({
+        ...item,
+        customFields: cfMap.get(item.id) ?? {},
+      }));
+    }
+
+    // Fetch creator and updater names
+    const userIds = [
+      ...new Set(
+        breakTimes
+          .flatMap((item) => [item.createby, item.updateby])
+          .filter(Boolean)
+          .map(String),
+      ),
+    ];
+
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+
+    const userMap = new Map(
+      users.map((u) => [String(u.id), u.name || "-"]),
+    );
 
     // 6. Generate Excel attachment if requested
     let attachments = [];
     let fileName = null;
 
     if (attachExcel) {
-      const rows = breakTimes.map((breakTime) => ({
-        ID: breakTime.id,
-        "Break Name": breakTime.name ?? "",
-        "From Time": breakTime.fromTime ?? "",
-        "To Time": breakTime.toTime ?? "",
-        "Duration (Minutes)": breakTime.durationMinutes ?? "",
-        "Break Type": breakTime.breakType ?? "",
-        "Flexible": breakTime.isFlexible ? "Yes" : "No",
-        "Status": breakTime.status ? "Active" : "Inactive",
-        "Created Date": formatDate(breakTime.createdAt),
-        "Updated Date": formatDate(breakTime.updatedAt),
-      }));
+      const customFieldKeys = new Set();
+      breakTimes.forEach((item) => {
+        const cf = parseCustomFields(item.customFields);
+        Object.keys(cf).forEach((key) => customFieldKeys.add(key));
+      });
+      const customFieldColumns = Array.from(customFieldKeys);
+
+      const rows = breakTimes.map((breakTime) => {
+        const customFields = parseCustomFields(breakTime.customFields);
+
+        const row = {
+          ID: breakTime.id,
+          "Rest/Break Time Name": breakTime.name ?? "",
+          "From Time": formatTime(breakTime.fromTime),
+          "To Time": formatTime(breakTime.toTime),
+          "Break Type": breakTime.breakType
+            ? breakTime.breakType.charAt(0).toUpperCase() +
+              breakTime.breakType.slice(1)
+            : "",
+          "Duration (Minutes)": breakTime.durationMinutes ?? "",
+          Flexible: breakTime.isFlexible ? "Yes" : "No",
+        };
+
+        customFieldColumns.forEach((key) => {
+          row[formatCustomFieldLabel(key)] = formatCustomFieldValue(
+            customFields[key],
+          );
+        });
+
+        row.Status = breakTime.status ? "Active" : "Inactive";
+        row["Created Date"] = formatDate(breakTime.createdAt);
+        row["Created By"] = breakTime.createby
+          ? userMap.get(String(breakTime.createby)) || "-"
+          : "-";
+        row["Updated Date"] = formatDate(breakTime.updatedAt);
+        row["Updated By"] = breakTime.updateby
+          ? userMap.get(String(breakTime.updateby)) || "-"
+          : "-";
+
+        return row;
+      });
 
       const worksheet = XLSX.utils.json_to_sheet(rows);
 
-      worksheet["!cols"] = [
-        { wch: 14 },
-        { wch: 28 },
-        { wch: 16 },
-        { wch: 16 },
-        { wch: 22 },
-        { wch: 16 },
-        { wch: 14 },
-        { wch: 14 },
-        { wch: 24 },
-        { wch: 24 },
-      ];
+      worksheet["!cols"] = Object.keys(rows[0]).map((key) => ({
+        wch: Math.max(16, Math.min(36, key.length + 5)),
+      }));
 
       const workbook = XLSX.utils.book_new();
 
       XLSX.utils.book_append_sheet(
         workbook,
         worksheet,
-        "Break Times"
+        "Rest-Break Times",
       );
 
       const excelBuffer = XLSX.write(workbook, {
@@ -396,7 +711,7 @@ export async function POST(request) {
         bookType: "xlsx",
       });
 
-      fileName = `hr-break-times-${new Date()
+      fileName = `hr-rest-break-times-${new Date()
         .toISOString()
         .slice(0, 10)}.xlsx`;
 
@@ -414,12 +729,13 @@ export async function POST(request) {
     const plainMessage = String(message ?? "").trim();
 
     const emailMessage =
-      plainMessage || "Please find the Break Time report for your review.";
+      plainMessage ||
+      "Please find the Rest/Break Time report for your review.";
 
     const emailText = [
       emailMessage,
       "",
-      `Total break times: ${breakTimes.length}`,
+      `Total rest/break times: ${breakTimes.length}`,
       attachExcel
         ? `Attachment: ${fileName}`
         : "No Excel attachment included.",
@@ -430,17 +746,17 @@ export async function POST(request) {
 
     const safeMessage = escapeHtml(emailMessage).replace(
       /\r\n|\r|\n/g,
-      "<br>"
+      "<br>",
     );
 
     const emailHtml = `
       <div style="font-family:Arial,sans-serif;color:#333;line-height:1.7">
-        <h2 style="margin-bottom:16px">Break Time Report</h2>
+        <h2 style="margin-bottom:16px">Rest/Break Time Report</h2>
 
         <p>${safeMessage}</p>
 
         <p>
-          <strong>Total break times:</strong>
+          <strong>Total rest/break times:</strong>
           ${breakTimes.length}
         </p>
 
@@ -456,7 +772,7 @@ export async function POST(request) {
       </div>
     `;
 
-    // 8. Send email using your existing helper
+    // 8. Send email using existing helper
     const result = await sendEmail({
       to: recipientEmails.join(", "),
       subject: String(subject).trim(),
@@ -469,8 +785,8 @@ export async function POST(request) {
     return NextResponse.json({
       success: true,
       message: result.queued
-        ? "Break Time report added to the email queue."
-        : "Break Time report sent successfully.",
+        ? "Rest/Break Time report added to the email queue."
+        : "Rest/Break Time report sent successfully.",
       status: result.status,
       queued: result.queued,
       sent: result.sent,
@@ -481,7 +797,14 @@ export async function POST(request) {
       fileName,
       filters: {
         query,
+        fromTime,
+        toTime,
+        breakType,
+        durationMinutes,
+        isFlexible,
         status,
+        createdBy,
+        updatedBy,
         createdFrom: filters.createdFrom || "",
         createdTo: filters.createdTo || "",
         updatedFrom: filters.updatedFrom || "",
@@ -496,9 +819,9 @@ export async function POST(request) {
         success: false,
         message:
           error.message ||
-          "Failed to generate or send the Break Time report.",
+          "Failed to generate or send the Rest/Break Time report.",
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

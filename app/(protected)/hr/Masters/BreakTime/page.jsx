@@ -22,8 +22,8 @@ import {
 import BreakTimeList from "./components/break-time-list";
 
 export const metadata = {
-  title: "BreakTime",
-  description: "Manage BreakTime.",
+  title: "Rest/Break Time",
+  description: "Manage Rest/Break Time.",
 };
 
 export default async function Page() {
@@ -37,7 +37,7 @@ export default async function Page() {
       {/* <Container>
         <Toolbar>
           <ToolbarHeading>
-            <ToolbarTitle>BreakTime</ToolbarTitle>
+            <ToolbarTitle>Rest/Break Time</ToolbarTitle>
 
             <Breadcrumb>
               <BreadcrumbList>
@@ -48,7 +48,7 @@ export default async function Page() {
                 <BreadcrumbSeparator />
 
                 <BreadcrumbItem>
-                  <BreadcrumbPage>BreakTime Management</BreadcrumbPage>
+                  <BreadcrumbPage>Rest/Break Time Management</BreadcrumbPage>
                 </BreadcrumbItem>
               </BreadcrumbList>
             </Breadcrumb>
@@ -58,7 +58,9 @@ export default async function Page() {
         </Toolbar>
       </Container> */}
 
-      <BreakTimeList />
+      <Container>
+        <BreakTimeList />
+      </Container>
     </>
   );
 }

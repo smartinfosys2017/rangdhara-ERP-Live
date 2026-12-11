@@ -9,7 +9,7 @@ const ENTITY_TYPE = "breakTime";
 const getClientIp = (request) =>
   request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
 
-// UPDATE BREAK TIME STATUS
+// UPDATE REST/BREAK TIME STATUS
 export async function PATCH(request, { params }) {
   try {
     const accessError = await checkMenuAccess("breakTime");
@@ -24,7 +24,7 @@ export async function PATCH(request, { params }) {
           success: false,
           message: "Status must be true or false.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -36,7 +36,7 @@ export async function PATCH(request, { params }) {
           success: false,
           message: "Unauthorized. Please log in again.",
         },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
@@ -51,9 +51,9 @@ export async function PATCH(request, { params }) {
       return NextResponse.json(
         {
           success: false,
-          message: "Break time not found.",
+          message: "Rest/Break time not found.",
         },
-        { status: 404 }
+        { status: 404 },
       );
     }
 
@@ -61,6 +61,7 @@ export async function PATCH(request, { params }) {
       where: { id },
       data: {
         status: body.status,
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       },
     });
@@ -70,7 +71,7 @@ export async function PATCH(request, { params }) {
       userId: String(user.id),
       entityId: String(updated.id),
       entityType: ENTITY_TYPE,
-      description: `Break time marked ${
+      description: `Rest/Break time marked ${
         body.status ? "active" : "inactive"
       }: ${updated.name}`,
       ipAddress: getClientIp(request),
@@ -78,7 +79,7 @@ export async function PATCH(request, { params }) {
 
     return NextResponse.json({
       success: true,
-      message: `Break time marked ${
+      message: `Rest/Break time marked ${
         body.status ? "active" : "inactive"
       }.`,
       data: updated,
@@ -90,14 +91,14 @@ export async function PATCH(request, { params }) {
     return NextResponse.json(
       {
         success: false,
-        message: "Failed to update break time status.",
+        message: "Failed to update rest/break time status.",
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
 
-// SOFT DELETE BREAK TIME
+// SOFT DELETE REST/BREAK TIME
 export async function DELETE(request, { params }) {
   try {
     const accessError = await checkMenuAccess("breakTime");
@@ -112,7 +113,7 @@ export async function DELETE(request, { params }) {
           success: false,
           message: "Unauthorized. Please log in again.",
         },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
@@ -127,9 +128,9 @@ export async function DELETE(request, { params }) {
       return NextResponse.json(
         {
           success: false,
-          message: "Break time not found.",
+          message: "Rest/Break time not found.",
         },
-        { status: 404 }
+        { status: 404 },
       );
     }
 
@@ -137,6 +138,8 @@ export async function DELETE(request, { params }) {
       where: { id },
       data: {
         deletedAt: new Date(),
+        status: false,
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       },
     });
@@ -146,13 +149,13 @@ export async function DELETE(request, { params }) {
       userId: String(user.id),
       entityId: String(deleted.id),
       entityType: ENTITY_TYPE,
-      description: `Break time deleted: ${deleted.name}`,
+      description: `Rest/Break time deleted: ${deleted.name}`,
       ipAddress: getClientIp(request),
     });
 
     return NextResponse.json({
       success: true,
-      message: "Break time deleted successfully.",
+      message: "Rest/Break time deleted successfully.",
       sync: true,
     });
   } catch (error) {
@@ -161,9 +164,9 @@ export async function DELETE(request, { params }) {
     return NextResponse.json(
       {
         success: false,
-        message: "Failed to delete break time.",
+        message: "Failed to delete rest/break time.",
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

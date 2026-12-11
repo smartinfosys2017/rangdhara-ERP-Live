@@ -134,6 +134,7 @@ const EMPTY_VALUES = {
   whatsappSameAsMobile: false,
   roleId: '',
   staffIds: [],
+  status: 'true',
   isDefault: '',
   enableNameInTicketSection: false,
 };
@@ -160,6 +161,10 @@ const toFormValues = (department) => {
         getStaffRoleId(department.staff?.[0]),
     ),
     staffIds: (department.staff || []).map((s) => String(s.id ?? s)),
+    status:
+      typeof department.status === 'boolean'
+        ? String(department.status)
+        : 'true',
     isDefault:
       typeof department.isDefault === 'boolean'
         ? String(department.isDefault)
@@ -518,6 +523,14 @@ const DepartmentEditDialog = ({ open, closeDialog, department, onSuccess }) => {
       hasError = true;
     }
 
+    if (values.status !== 'true' && values.status !== 'false') {
+      form.setError('status', {
+        type: 'manual',
+        message: 'Status selection is required.',
+      });
+      hasError = true;
+    }
+
     if (values.isDefault !== 'true' && values.isDefault !== 'false') {
       form.setError('isDefault', {
         type: 'manual',
@@ -553,6 +566,7 @@ const DepartmentEditDialog = ({ open, closeDialog, department, onSuccess }) => {
       departmentWhatsapp: formattedWhatsapp || null,
       roleId: isEditMode ? values.roleId || null : null,
       staffIds: isEditMode ? values.staffIds || [] : [],
+      status: values.status === 'true',
       isDefault: values.isDefault === 'true',
       enableNameInTicketSection: Boolean(values.enableNameInTicketSection),
       customFields: customFields ?? {},
@@ -874,7 +888,36 @@ const DepartmentEditDialog = ({ open, closeDialog, department, onSuccess }) => {
                   </>
                 )}
 
-                {/* 8. DEFAULT */}
+                {/* 8. STATUS */}
+                <FormField
+                  control={form.control}
+                  name="status"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        Status <span className="text-destructive">*</span>
+                      </FormLabel>
+                      <Select
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        disabled={isProcessing}
+                      >
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue placeholder="Select status" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value="true">Active</SelectItem>
+                          <SelectItem value="false">Inactive</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {/* 9. DEFAULT */}
                 <FormField
                   control={form.control}
                   name="isDefault"

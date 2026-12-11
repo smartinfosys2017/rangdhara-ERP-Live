@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import {
   RiCheckboxCircleFill,
   RiErrorWarningFill,
+  RiRefreshLine,
 } from "@remixicon/react";
 
 import {
@@ -109,7 +110,7 @@ export default function ItemMasterAddDialog({
   const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
   const [customFields, setCustomFields] = useState({});
   const [errors, setErrors] = useState({});
-
+  const [refreshing, setRefreshing] = useState({});
   const [form, setForm] = useState(createInitialForm);
   // ====================================================
   // TOAST HELPERS
@@ -149,7 +150,42 @@ export default function ItemMasterAddDialog({
       { position: "top-center" },
     );
   }, []);
+  const refreshDropdown = useCallback(async (key, loadFunction) => {
+    try {
+      setRefreshing((prev) => ({
+        ...prev,
+        [key]: true,
+      }));
 
+      await loadFunction();
+
+      showSuccessToast("Dropdown refreshed successfully.");
+    } catch (error) {
+      console.error(`REFRESH ${key} ERROR:`, error);
+      showErrorToast(error?.message || "Failed to refresh dropdown.");
+    } finally {
+      setRefreshing((prev) => ({
+        ...prev,
+        [key]: false,
+      }));
+    }
+  }, [showErrorToast]);
+  const RefreshButton = ({ dropdownKey, loadFunction }) => (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-8 shrink-0"
+      disabled={loading || refreshing[dropdownKey]}
+      onClick={() => refreshDropdown(dropdownKey, loadFunction)}
+      title="Refresh options"
+    >
+      <RiRefreshLine
+        className={`size-4 ${refreshing[dropdownKey] ? "animate-spin" : ""
+          }`}
+      />
+    </Button>
+  );
   // ====================================================
   // BRAND LABEL
   // ====================================================
@@ -766,7 +802,10 @@ export default function ItemMasterAddDialog({
               Item Group{" "}
               <span className="text-destructive">*</span>
             </Label>
-
+            <RefreshButton
+              dropdownKey="itemGroups"
+              loadFunction={loadItemGroups}
+            />
             <SelectSearch
               options={itemGroups.map((item) => ({
                 value: String(item.id),
@@ -884,7 +923,10 @@ export default function ItemMasterAddDialog({
               Unit (Abbreviation){" "}
               <span className="text-destructive">*</span>
             </Label>
-
+            <RefreshButton
+              dropdownKey="units"
+              loadFunction={loadUnits}
+            />
             <SelectSearch
               options={units.map((unit) => ({
                 value: String(unit.id),
@@ -940,7 +982,10 @@ export default function ItemMasterAddDialog({
                 <span className="text-destructive"> *</span>
               )}
             </Label>
-
+            <RefreshButton
+              dropdownKey="locations"
+              loadFunction={loadLocations}
+            />
             <SelectSearch
               options={[
                 { value: "none", label: "No Location" },
@@ -984,13 +1029,16 @@ export default function ItemMasterAddDialog({
                 <span className="text-destructive"> *</span>
               )}
             </Label>
-
+            <RefreshButton
+              dropdownKey="machines"
+              loadFunction={loadMachines}
+            />
             <SelectSearch
               options={[
                 { value: "none", label: "No Machine" },
                 ...machines.map((machine) => ({
                   value: String(machine.id),
-                  label: `${machine.machineName} (${machine.machineCode})`,
+                  label: `${machine.machineName} - ${machine.machineNumber}`,
                 })),
               ]}
               value={form.Machineid || "none"}
@@ -1026,7 +1074,10 @@ export default function ItemMasterAddDialog({
               Item Condition{" "}
               <span className="text-destructive">*</span>
             </Label>
-
+            <RefreshButton
+              dropdownKey="itemCondition"
+              loadFunction={loadItemCondition}
+            />
             <SelectSearch
               options={itemCondition.map((item) => ({
                 value: String(item.id),
@@ -1055,7 +1106,10 @@ export default function ItemMasterAddDialog({
 
           <div className="space-y-2">
             <Label>Brand / Manufacturer</Label>
-
+            <RefreshButton
+              dropdownKey="brands"
+              loadFunction={loadBrandOptions}
+            />
             <MultiSelect
               options={brandOptions}
               value={form.BrandManufacturerids}
@@ -1152,7 +1206,10 @@ export default function ItemMasterAddDialog({
 
           <div>
             <Label>Tax 1</Label>
-
+            <RefreshButton
+              dropdownKey="taxes"
+              loadFunction={loadTaxes}
+            />
             <SelectSearch
               options={taxes
                 .filter(
@@ -1175,7 +1232,10 @@ export default function ItemMasterAddDialog({
 
           <div>
             <Label>Tax 2</Label>
-
+            <RefreshButton
+              dropdownKey="taxes"
+              loadFunction={loadTaxes}
+            />
             <SelectSearch
               options={taxes
                 .filter(

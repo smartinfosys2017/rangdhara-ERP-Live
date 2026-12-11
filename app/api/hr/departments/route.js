@@ -142,6 +142,21 @@ async function parseDepartmentBody(body, { isUpdate = false } = {}) {
     if (!isUpdate || hasKey(body, key)) data[key] = value;
   });
 
+  if (!isUpdate || hasKey(body, "status")) {
+    if (
+      hasKey(body, "status") &&
+      typeof body.status !== "boolean" &&
+      body.status !== "true" &&
+      body.status !== "false"
+    ) {
+      return { error: "A valid status (true or false) is required." };
+    }
+
+    data.status = hasKey(body, "status")
+      ? body.status === true || body.status === "true"
+      : true;
+  }
+
   if (!isUpdate || hasKey(body, "isDefault")) {
     data.isDefault = body.isDefault === true || body.isDefault === "true";
   }
@@ -252,6 +267,7 @@ export async function GET(request) {
     const roleId = searchParams.get("roleId")?.trim() || "";
     const staffId = searchParams.get("staffId")?.trim() || "";
     const isDefault = searchParams.get("isDefault")?.trim() || "";
+    const status = searchParams.get("status")?.trim() || "all";
     const enableNameInTicketSection =
       searchParams.get("enableNameInTicketSection")?.trim() || "";
 
@@ -376,6 +392,11 @@ export async function GET(request) {
         },
       };
     }
+    if (status === "active") {
+      where.status = true;
+    } else if (status === "inactive") {
+      where.status = false;
+    }
     if (isDefault === "true" || isDefault === "false") {
       where.isDefault = isDefault === "true";
     }
@@ -402,6 +423,7 @@ export async function GET(request) {
       "departmentEmail",
       "departmentMobile",
       "departmentWhatsapp",
+      "status",
       "isDefault",
       "enableNameInTicketSection",
       "createdAt",
@@ -447,6 +469,7 @@ export async function GET(request) {
         departmentWhatsapp,
         roleId,
         staffId,
+        status,
         isDefault,
         enableNameInTicketSection,
         createdBy,
@@ -713,7 +736,126 @@ export async function PUT(request) {
 }
 
 // ======================================================
-// DELETE - DELETE DEPARTMENT
+// PATCH - UPDATE DEPARTMENT STATUS (SINGLE / BULK)
+// ======================================================
+
+export async function PATCH(request) {
+  try {
+    const accessError = await checkMenuAccess("department");
+    if (accessError) return accessError;
+
+    const body = await request.json();
+
+    if (typeof body.status !== "boolean") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "A valid status (true or false) is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    const rawIds = Array.isArray(body.ids)
+      ? body.ids
+      : body.id !== undefined && body.id !== null
+        ? [body.id]
+        : [];
+
+    const ids = [
+      ...new Set(
+        rawIds
+          .map((value) => Number(value))
+          .filter((value) => Number.isInteger(value) && value > 0),
+      ),
+    ];
+
+    if (!ids.length) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "At least one valid department ID is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    const user = await getAuthenticatedUser();
+
+    if (!user?.id) {
+      return NextResponse.json(
+        { success: false, message: "Unauthorized. Please log in again." },
+        { status: 401 },
+      );
+    }
+
+    const existingDepartments = await prisma.department.findMany({
+      where: {
+        id: { in: ids },
+      },
+      select: {
+        id: true,
+        name: true,
+      },
+    });
+
+    if (!existingDepartments.length) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "No departments were found.",
+        },
+        { status: 404 },
+      );
+    }
+
+    const updateResult = await prisma.department.updateMany({
+      where: {
+        id: { in: existingDepartments.map((item) => item.id) },
+      },
+      data: {
+        status: body.status,
+        updateby: String(user.id),
+        lastSyncAt: new Date(),
+      },
+    });
+
+    for (const item of existingDepartments) {
+      await systemLog({
+        event: "update",
+        userId: String(user.id),
+        entityId: String(item.id),
+        entityType: "hr.department",
+        referenceCode: generateReferenceCode(),
+        description: `Department marked ${body.status ? "active" : "inactive"}: ${item.name}`,
+        ipAddress:
+          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+          null,
+      });
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: `Department(s) marked ${body.status ? "active" : "inactive"}.`,
+      count: updateResult.count,
+      sync: true,
+    });
+  } catch (error) {
+    console.error("UPDATE DEPARTMENT STATUS ERROR:", error);
+
+    return NextResponse.json(
+      {
+        success: false,
+        message: error?.message || "Failed to update department status.",
+      },
+      { status: 500 },
+    );
+  }
+}
+
+// ======================================================
+// DELETE - DELETE DEPARTMENT(S)
+// Supports ?id=... and JSON { id } / { ids: [] }.
 // ======================================================
 
 export async function DELETE(request) {
@@ -722,9 +864,39 @@ export async function DELETE(request) {
     if (accessError) return accessError;
 
     const { searchParams } = new URL(request.url);
-    const id = Number(searchParams.get("id"));
+    const queryId = searchParams.get("id");
 
-    if (!id || Number.isNaN(id)) {
+    let body = {};
+    try {
+      const rawBody = await request.text();
+      if (rawBody) {
+        body = JSON.parse(rawBody);
+      }
+    } catch {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid JSON request body.",
+        },
+        { status: 400 },
+      );
+    }
+
+    const rawIds = [
+      ...(Array.isArray(body?.ids) ? body.ids : []),
+      ...(body?.id !== undefined && body?.id !== null ? [body.id] : []),
+      ...(queryId !== null ? [queryId] : []),
+    ];
+
+    const ids = [
+      ...new Set(
+        rawIds
+          .map((value) => Number(value))
+          .filter((value) => Number.isInteger(value) && value > 0),
+      ),
+    ];
+
+    if (!ids.length) {
       return NextResponse.json(
         {
           success: false,
@@ -734,44 +906,55 @@ export async function DELETE(request) {
       );
     }
 
-    const department = await prisma.department.findUnique({
-      where: { id },
+    const existingDepartments = await prisma.department.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, name: true },
     });
 
-    if (!department) {
+    if (existingDepartments.length !== ids.length) {
       return NextResponse.json(
         {
           success: false,
-          message: "Department not found.",
+          message:
+            ids.length === 1
+              ? "Department not found."
+              : "One or more departments were not found.",
         },
         { status: 404 },
       );
     }
 
-    await prisma.department.delete({
-      where: { id },
+    const deleteResult = await prisma.department.deleteMany({
+      where: { id: { in: existingDepartments.map((item) => item.id) } },
     });
 
     const user = await getAuthenticatedUser();
-    const referenceCode = generateReferenceCode();
 
-    await systemLog({
-      event: "delete",
-      userId: user?.id ? String(user.id) : null,
-      entityId: String(department.id),
-      entityType: "hr.department",
-      referenceCode,
-      description: `Department deleted: ${department.name}`,
-      ipAddress:
-        request.headers
-          .get("x-forwarded-for")
-          ?.split(",")[0]
-          ?.trim() || null,
-    });
+    for (const department of existingDepartments) {
+      await systemLog({
+        event: "delete",
+        userId: user?.id ? String(user.id) : null,
+        entityId: String(department.id),
+        entityType: "hr.department",
+        referenceCode: generateReferenceCode(),
+        description: `Department deleted: ${department.name}`,
+        ipAddress:
+          request.headers
+            .get("x-forwarded-for")
+            ?.split(",")[0]
+            ?.trim() || null,
+      });
+    }
 
     return NextResponse.json({
       success: true,
-      message: "Department deleted successfully.",
+      message:
+        deleteResult.count === 1
+          ? "Department deleted successfully."
+          : `${deleteResult.count} department(s) deleted successfully.`,
+      count: deleteResult.count,
+      deletedCount: deleteResult.count,
+      deletedIds: existingDepartments.map((item) => item.id),
     });
   } catch (error) {
     console.error("DELETE DEPARTMENT ERROR:", error);

@@ -103,7 +103,7 @@ function parseBoolean(value) {
 }
 
 // -------------------------------------------------
-// CSV → UNITS
+// CSV - UNITS
 // -------------------------------------------------
 
 export function csvToUnits(csv) {

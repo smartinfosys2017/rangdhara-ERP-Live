@@ -1,4 +1,3 @@
-
 "use client";
 
 import {
@@ -30,20 +29,20 @@ const BreakTimesInactiveDialog = ({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <XCircle className="size-5 text-red-600" />
-            Mark BreakTimes Inactive
+            Mark Rest/Break Times Inactive
           </DialogTitle>
 
           <DialogDescription>
             Are you sure you want to mark{" "}
             <strong className="text-foreground">
-              {selectedCount} breaktime
+              {selectedCount} rest/break time
               {selectedCount !== 1 ? "s" : ""}
             </strong>{" "}
             as inactive?
           </DialogDescription>
         </DialogHeader>
 
-        <DialogFooter className="gap-2">
+        <DialogFooter className="gap-2 sm:gap-2">
           <Button
             type="button"
             variant="outline"

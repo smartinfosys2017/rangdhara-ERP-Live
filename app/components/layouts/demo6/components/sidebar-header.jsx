@@ -11,15 +11,19 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuTrigger } from
-'@/components/ui/dropdown-menu';
+  DropdownMenuTrigger
+} from
+  '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-
+import { useSettings } from '@/providers/settings-provider';
 export function SidebarHeader() {
   const pathname = usePathname();
   const [selectedMenuItem, setSelectedMenuItem] = useState(MENU_ROOT[1]);
+  const { getOption, settingsLoading } = useSettings();
 
-  const handleInputChange = () => {};
+  const companyName = getOption('company.company_name') || 'Rangdhara Fabrics';
+
+  const handleInputChange = () => { };
 
   useEffect(() => {
     MENU_ROOT.forEach((item) => {
@@ -47,15 +51,15 @@ export function SidebarHeader() {
 
         <DropdownMenu>
           <DropdownMenuTrigger className="cursor-pointer text-mono font-medium flex items-center justify-between gap-2 w-[250px]">
-          Rangdhara Fabrics
+            {companyName}
             <ChevronDown className="size-3.5! text-muted-foreground" />
           </DropdownMenuTrigger>
           <DropdownMenuContent sideOffset={10} side="bottom" align="start">
             {MENU_ROOT.map((item, index) =>
-            <DropdownMenuItem
-              key={index}
-              asChild
-              className={cn(item === selectedMenuItem && 'bg-accent')}>
+              <DropdownMenuItem
+                key={index}
+                asChild
+                className={cn(item === selectedMenuItem && 'bg-accent')}>
 
                 <Link href={item.path || ''}>
                   {item.icon && <item.icon />}

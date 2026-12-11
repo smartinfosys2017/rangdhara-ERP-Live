@@ -1,14 +1,24 @@
-
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { checkMenuAccess } from "@/lib/module-access";
+import { systemLog } from "@/services/system-log";
+import { getAuthenticatedUser } from "@/lib/auth-user";
 
+const ENTITY_TYPE = "breakTime";
 const TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const BREAK_TYPES = ["paid", "unpaid"];
 
 function errorResponse(message, status = 400) {
   return NextResponse.json(
     { success: false, message },
-    { status }
+    { status },
+  );
+}
+
+function getClientIp(request) {
+  return (
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    null
   );
 }
 
@@ -27,6 +37,15 @@ function parseStatus(value, defaultValue) {
   return null;
 }
 
+function parseIntegerFilter(value) {
+  if (value === undefined || value === null) return undefined;
+  const trimmed = String(value).trim();
+  if (!trimmed) return undefined;
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 function getDuration(fromTime, toTime) {
   const [fromHour, fromMinute] = fromTime.split(":").map(Number);
   const [toHour, toMinute] = toTime.split(":").map(Number);
@@ -42,12 +61,107 @@ function getDuration(fromTime, toTime) {
   return end - start;
 }
 
+function supportsCustomFieldsOnModel() {
+  return Boolean(
+    prisma?._runtimeDataModel?.models?.BreakTime?.fields?.some?.(
+      (field) => field.name === "customFields",
+    ),
+  );
+}
+
+async function hasCustomFieldsColumn() {
+  const rows = await prisma.$queryRaw`
+    SELECT column_name
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'BreakTime'
+      AND column_name = 'customFields'
+    LIMIT 1
+  `;
+
+  return rows.length > 0;
+}
+
+function validateCustomFields(value) {
+  if (value === undefined) return { provided: false };
+  if (value === null) return { provided: true, value: {} };
+
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return { error: "customFields must be a valid object." };
+  }
+
+  return {
+    provided: true,
+    value: JSON.parse(JSON.stringify(value)),
+  };
+}
+
+function buildTimeSearchConditions(query) {
+  const trimmed = query.trim();
+  const lower = trimmed.toLowerCase();
+  const conditions = [
+    { fromTime: { contains: trimmed, mode: "insensitive" } },
+    { toTime: { contains: trimmed, mode: "insensitive" } },
+  ];
+
+  const timeMatch = /^(\d{1,2}):(\d{2})(?:\s*(am|pm))?$/i.exec(trimmed);
+  if (timeMatch) {
+    let hour = Number(timeMatch[1]);
+    const minute = timeMatch[2];
+    const meridiem = timeMatch[3]?.toLowerCase();
+
+    if (hour >= 0 && hour <= 23 && Number(minute) <= 59) {
+      if (meridiem === "am") {
+        if (hour === 12) hour = 0;
+        const hhmm = `${String(hour).padStart(2, "0")}:${minute}`;
+        conditions.push({ fromTime: hhmm }, { toTime: hhmm });
+      } else if (meridiem === "pm") {
+        if (hour >= 1 && hour <= 11) hour += 12;
+        const hhmm = `${String(hour).padStart(2, "0")}:${minute}`;
+        conditions.push({ fromTime: hhmm }, { toTime: hhmm });
+      } else {
+        const padded = `${String(hour).padStart(2, "0")}:${minute}`;
+        conditions.push({ fromTime: padded }, { toTime: padded });
+        if (hour >= 1 && hour <= 11) {
+          const pm = `${String(hour + 12).padStart(2, "0")}:${minute}`;
+          conditions.push({ fromTime: pm }, { toTime: pm });
+        }
+      }
+    }
+  } else if (/^(\d{1,2})\s*(am|pm)$/i.test(trimmed)) {
+    const hourMatch = /^(\d{1,2})\s*(am|pm)$/i.exec(trimmed);
+    let hour = Number(hourMatch[1]);
+    const meridiem = hourMatch[2].toLowerCase();
+    if (hour >= 1 && hour <= 12) {
+      if (meridiem === "am" && hour === 12) hour = 0;
+      if (meridiem === "pm" && hour < 12) hour += 12;
+      const prefix = `${String(hour).padStart(2, "0")}:`;
+      conditions.push(
+        { fromTime: { startsWith: prefix } },
+        { toTime: { startsWith: prefix } },
+      );
+    }
+  } else if (lower === "am") {
+    conditions.push(
+      { fromTime: { lt: "12:00" } },
+      { toTime: { lt: "12:00" } },
+    );
+  } else if (lower === "pm") {
+    conditions.push(
+      { fromTime: { gte: "12:00" } },
+      { toTime: { gte: "12:00" } },
+    );
+  }
+
+  return conditions;
+}
+
 function validateBreak(body, isUpdate = false) {
   const name =
     typeof body.name === "string" ? body.name.trim() : "";
 
   if (isUpdate && !body.id) {
-    return { error: "Break time ID is required." };
+    return { error: "Rest/Break time ID is required." };
   }
 
   if (!name || name.length > 255) {
@@ -64,12 +178,13 @@ function validateBreak(body, isUpdate = false) {
 
   const calculatedDuration = getDuration(
     body.fromTime,
-    body.toTime
+    body.toTime,
   );
 
   const durationMinutes =
     body.durationMinutes === undefined ||
-      body.durationMinutes === ""
+      body.durationMinutes === "" ||
+      body.durationMinutes === null
       ? calculatedDuration
       : Number(body.durationMinutes);
 
@@ -129,30 +244,26 @@ function validateBreak(body, isUpdate = false) {
 }
 
 /**
- * Parse a date query parameter.
+ * Parse a date query parameter (IST, UTC+05:30).
  * Date-only end values include the entire selected day.
  */
 function parseFilterDate(value, endOfDay = false) {
   if (!value) return null;
 
-  // Avoid accepting malformed date-only values that JavaScript
-  // might otherwise normalize.
-  if (
-    /^\d{4}-\d{2}-\d{2}$/.test(value)
-  ) {
-    const [year, month, day] = value.split("-").map(Number);
-    const date = new Date(year, month - 1, day);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const date = new Date(`${value}T00:00:00+05:30`);
 
     if (
-      date.getFullYear() !== year ||
-      date.getMonth() !== month - 1 ||
-      date.getDate() !== day
+      Number.isNaN(date.getTime()) ||
+      date.toLocaleDateString("en-CA", {
+        timeZone: "Asia/Kolkata",
+      }) !== value
     ) {
       return null;
     }
 
     if (endOfDay) {
-      date.setHours(23, 59, 59, 999);
+      date.setTime(date.getTime() + 24 * 60 * 60 * 1000 - 1);
     }
 
     return date;
@@ -167,15 +278,81 @@ function parseFilterDate(value, endOfDay = false) {
   return date;
 }
 
+async function attachUserNames(breakTimes) {
+  const userIds = [
+    ...new Set(
+      breakTimes
+        .flatMap((item) => [item.createby, item.updateby])
+        .filter(Boolean)
+        .map(String),
+    ),
+  ];
+
+  const users = userIds.length
+    ? await prisma.user.findMany({
+        where: {
+          id: { in: userIds },
+        },
+        select: {
+          id: true,
+          name: true,
+        },
+      })
+    : [];
+
+  const userMap = new Map(
+    users.map((user) => [
+      String(user.id),
+      user.name || "-",
+    ]),
+  );
+
+  return breakTimes.map((item) => ({
+    ...item,
+    createdByName: item.createby
+      ? userMap.get(String(item.createby)) || "-"
+      : "-",
+    updatedByName: item.updateby
+      ? userMap.get(String(item.updateby)) || "-"
+      : "-",
+  }));
+}
+
+async function attachCustomFieldsFallback(breakTimes) {
+  if (!breakTimes.length || supportsCustomFieldsOnModel()) {
+    return breakTimes;
+  }
+
+  const hasColumn = await hasCustomFieldsColumn();
+  if (!hasColumn) {
+    return breakTimes;
+  }
+
+  const ids = breakTimes.map((item) => item.id);
+  const rows = await prisma.$queryRaw`
+    SELECT "id", "customFields"
+    FROM "BreakTime"
+    WHERE "id" = ANY(${ids})
+  `;
+
+  const customFieldsMap = new Map(
+    rows.map((row) => [row.id, row.customFields ?? {}]),
+  );
+
+  return breakTimes.map((item) => ({
+    ...item,
+    customFields: customFieldsMap.get(item.id) ?? {},
+  }));
+}
+
 /**
  * GET /api/hr/BreakTime
- *
- * Supported query parameters:
- * page, limit, query, sort, dir, status,
- * createdFrom, createdTo, updatedFrom, updatedTo
  */
 export async function GET(request) {
   try {
+    const accessError = await checkMenuAccess("breaktime");
+    if (accessError) return accessError;
+
     const { searchParams } = new URL(request.url);
 
     // Pagination
@@ -185,18 +362,18 @@ export async function GET(request) {
     const page = Math.max(1, Math.floor(requestedPage));
     const limit = Math.min(
       100,
-      Math.max(1, Math.floor(requestedLimit))
+      Math.max(1, Math.floor(requestedLimit)),
     );
 
     // Search
     const query = (searchParams.get("query") || "").trim();
 
-    // Sorting
-    const sort = searchParams.get("sort") || "createdAt";
-    const dir =
-      searchParams.get("dir") === "asc" ? "asc" : "desc";
+    // Sorting (default: name ascending)
+    const sort = searchParams.get("sort") || "name";
+    const dir = searchParams.get("dir") === "desc" ? "desc" : "asc";
 
     const allowedSort = [
+      "id",
       "name",
       "fromTime",
       "toTime",
@@ -210,30 +387,64 @@ export async function GET(request) {
 
     const orderBy = allowedSort.includes(sort)
       ? sort
-      : "createdAt";
+      : "name";
 
     // Filter parameters
+    const fromTimeFilter = searchParams.get("fromTime")?.trim() || "";
+    const toTimeFilter = searchParams.get("toTime")?.trim() || "";
+    const breakTypeFilter = searchParams.get("breakType")?.trim() || "";
+    const durationMinutesFilter =
+      searchParams.get("durationMinutes")?.trim() || "";
+    const isFlexibleFilter = searchParams.get("isFlexible")?.trim() || "";
     const statusFilter = searchParams.get("status");
-    const createdFrom = searchParams.get("createdFrom");
-    const createdTo = searchParams.get("createdTo");
-    const updatedFrom = searchParams.get("updatedFrom");
-    const updatedTo = searchParams.get("updatedTo");
+    const createdBy = searchParams.get("createdBy")?.trim() || "";
+    const updatedBy = searchParams.get("updatedBy")?.trim() || "";
+    const createdFrom = searchParams.get("createdFrom")?.trim() || "";
+    const createdTo = searchParams.get("createdTo")?.trim() || "";
+    const updatedFrom = searchParams.get("updatedFrom")?.trim() || "";
+    const updatedTo = searchParams.get("updatedTo")?.trim() || "";
 
     // Base query: exclude soft-deleted records.
     const where = {
       deletedAt: null,
     };
 
-    // Search by break name.
-    if (query) {
-      where.name = {
-        contains: query,
+    if (fromTimeFilter) {
+      where.fromTime = {
+        contains: fromTimeFilter,
         mode: "insensitive",
       };
     }
 
+    if (toTimeFilter) {
+      where.toTime = {
+        contains: toTimeFilter,
+        mode: "insensitive",
+      };
+    }
+
+    if (breakTypeFilter && breakTypeFilter.toLowerCase() !== "all") {
+      const normalizedType = breakTypeFilter.toLowerCase();
+      if (!BREAK_TYPES.includes(normalizedType)) {
+        return errorResponse(
+          "Invalid breakType filter. Use all, paid, or unpaid.",
+        );
+      }
+      where.breakType = normalizedType;
+    }
+
+    const parsedDuration = parseIntegerFilter(durationMinutesFilter);
+    if (parsedDuration === null) {
+      where.durationMinutes = -1;
+    } else if (parsedDuration !== undefined) {
+      where.durationMinutes = parsedDuration;
+    }
+
+    if (isFlexibleFilter === "true" || isFlexibleFilter === "false") {
+      where.isFlexible = isFlexibleFilter === "true";
+    }
+
     // Status filter.
-    // Supported values: active, inactive, true, false, 1, 0.
     if (
       statusFilter !== null &&
       statusFilter !== "" &&
@@ -249,9 +460,17 @@ export async function GET(request) {
         where.status = false;
       } else {
         return errorResponse(
-          "Invalid status filter. Use all, active, or inactive."
+          "Invalid status filter. Use all, active, or inactive.",
         );
       }
+    }
+
+    if (createdBy && createdBy !== "all") {
+      where.createby = createdBy;
+    }
+
+    if (updatedBy && updatedBy !== "all") {
+      where.updateby = updatedBy;
     }
 
     // Created date range.
@@ -313,7 +532,7 @@ export async function GET(request) {
       createdFromDate > createdToDate
     ) {
       return errorResponse(
-        "Created-from date cannot be after created-to date."
+        "Created-from date cannot be after created-to date.",
       );
     }
 
@@ -323,12 +542,79 @@ export async function GET(request) {
       updatedFromDate > updatedToDate
     ) {
       return errorResponse(
-        "Updated-from date cannot be after updated-to date."
+        "Updated-from date cannot be after updated-to date.",
       );
     }
 
+    // Search across visible fields and customFields.
+    if (query) {
+      const lower = query.toLowerCase();
+      const searchConditions = [
+        {
+          name: {
+            contains: query,
+            mode: "insensitive",
+          },
+        },
+        ...buildTimeSearchConditions(query),
+      ];
+
+      if (lower === "paid" || lower === "unpaid") {
+        searchConditions.push({ breakType: lower });
+      } else {
+        searchConditions.push({
+          breakType: {
+            contains: query,
+            mode: "insensitive",
+          },
+        });
+      }
+
+      if (["yes", "true", "flexible"].includes(lower)) {
+        searchConditions.push({ isFlexible: true });
+      } else if (["no", "false"].includes(lower)) {
+        searchConditions.push({ isFlexible: false });
+      }
+
+      const numericMatch = /^(\d+)(?:\s*(?:min|mins|minute|minutes))?$/i.exec(
+        query,
+      );
+
+      if (numericMatch) {
+        const digits = numericMatch[1];
+        const matchingNumericRows = await prisma.$queryRaw`
+          SELECT b."id"
+          FROM "BreakTime" AS b
+          WHERE b."deletedAt" IS NULL
+            AND CAST(b."durationMinutes" AS TEXT) ILIKE ${`%${digits}%`}
+        `;
+
+        const numericIds = matchingNumericRows.map((row) => row.id);
+        if (numericIds.length > 0) {
+          searchConditions.push({ id: { in: numericIds } });
+        }
+      }
+
+      if (await hasCustomFieldsColumn()) {
+        const matchingCustomFieldRows = await prisma.$queryRaw`
+          SELECT b."id"
+          FROM "BreakTime" AS b
+          WHERE b."deletedAt" IS NULL
+            AND b."customFields" IS NOT NULL
+            AND CAST(b."customFields" AS TEXT) ILIKE ${`%${query}%`}
+        `;
+
+        const customFieldIds = matchingCustomFieldRows.map((row) => row.id);
+        if (customFieldIds.length > 0) {
+          searchConditions.push({ id: { in: customFieldIds } });
+        }
+      }
+
+      where.OR = searchConditions;
+    }
+
     // Fetch records and count using the same filters.
-    const [data, total] = await Promise.all([
+    const [rawData, total] = await Promise.all([
       prisma.breakTime.findMany({
         where,
         skip: (page - 1) * limit,
@@ -343,6 +629,9 @@ export async function GET(request) {
       }),
     ]);
 
+    const withCustomFields = await attachCustomFieldsFallback(rawData);
+    const data = await attachUserNames(withCustomFields);
+
     return NextResponse.json({
       success: true,
       data,
@@ -352,6 +641,10 @@ export async function GET(request) {
         total,
         totalPages: Math.ceil(total / limit),
       },
+      sorting: {
+        sort: orderBy,
+        dir,
+      },
     });
   } catch (error) {
     console.error("GET /api/hr/BreakTime:", error);
@@ -359,9 +652,9 @@ export async function GET(request) {
     return NextResponse.json(
       {
         success: false,
-        message: "Failed to fetch break times.",
+        message: "Failed to fetch rest/break times.",
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
@@ -371,32 +664,82 @@ export async function GET(request) {
  */
 export async function POST(request) {
   try {
+    const accessError = await checkMenuAccess("breaktime");
+    if (accessError) return accessError;
+
+    const user = await getAuthenticatedUser();
+    if (!user?.id) {
+      return errorResponse("Unauthorized. Please log in again.", 401);
+    }
+
     const body = await request.json();
 
     const result = validateBreak(body);
-
     if (result.error) {
       return errorResponse(result.error);
     }
 
-    const data = await prisma.breakTime.create({
-      data: result.data,
+    const customFieldsCheck = validateCustomFields(body.customFields);
+    if (customFieldsCheck.error) {
+      return errorResponse(customFieldsCheck.error);
+    }
+
+    const userId = String(user.id);
+    const now = new Date();
+    const submittedCustomFields = customFieldsCheck.provided
+      ? customFieldsCheck.value
+      : {};
+
+    const modelSupportsCustomFields = supportsCustomFieldsOnModel();
+
+    let created = await prisma.breakTime.create({
+      data: {
+        ...result.data,
+        ...(modelSupportsCustomFields
+          ? { customFields: submittedCustomFields }
+          : {}),
+        createby: userId,
+        lastSyncAt: now,
+      },
     });
+
+    if (!modelSupportsCustomFields && (await hasCustomFieldsColumn())) {
+      await prisma.$executeRaw`
+        UPDATE "BreakTime"
+        SET "customFields" = ${JSON.stringify(submittedCustomFields)}::jsonb
+        WHERE "id" = ${created.id}
+      `;
+      created = {
+        ...created,
+        customFields: submittedCustomFields,
+      };
+    }
+
+    await systemLog({
+      event: "create",
+      userId,
+      entityId: String(created.id),
+      entityType: ENTITY_TYPE,
+      description: `Rest/Break time created: ${created.name}`,
+      ipAddress: getClientIp(request),
+    });
+
+    const [data] = await attachUserNames([created]);
 
     return NextResponse.json(
       {
         success: true,
-        message: "Break time created successfully.",
+        message: "Rest/Break time created successfully.",
         data,
       },
-      { status: 201 }
+      { status: 201 },
     );
   } catch (error) {
     console.error("POST /api/hr/BreakTime:", error);
 
     return errorResponse(
-      "Failed to create break time.",
-      500
+      "Failed to create rest/break time.",
+      500,
     );
   }
 }
@@ -407,12 +750,24 @@ export async function POST(request) {
  */
 export async function PUT(request) {
   try {
+    const accessError = await checkMenuAccess("breaktime");
+    if (accessError) return accessError;
+
+    const user = await getAuthenticatedUser();
+    if (!user?.id) {
+      return errorResponse("Unauthorized. Please log in again.", 401);
+    }
+
     const body = await request.json();
 
     const result = validateBreak(body, true);
-
     if (result.error) {
       return errorResponse(result.error);
+    }
+
+    const customFieldsCheck = validateCustomFields(body.customFields);
+    if (customFieldsCheck.error) {
+      return errorResponse(customFieldsCheck.error);
     }
 
     const existing = await prisma.breakTime.findFirst({
@@ -423,74 +778,270 @@ export async function PUT(request) {
     });
 
     if (!existing) {
-      return errorResponse("Break time not found.", 404);
+      return errorResponse("Rest/Break time not found.", 404);
     }
 
-    const data = await prisma.breakTime.update({
+    const userId = String(user.id);
+    const modelSupportsCustomFields = supportsCustomFieldsOnModel();
+
+    let updated = await prisma.breakTime.update({
       where: {
         id: body.id,
       },
-      data: result.data,
+      data: {
+        ...result.data,
+        ...(modelSupportsCustomFields && customFieldsCheck.provided
+          ? { customFields: customFieldsCheck.value }
+          : {}),
+        updateby: userId,
+        lastSyncAt: new Date(),
+      },
     });
+
+    if (
+      !modelSupportsCustomFields &&
+      customFieldsCheck.provided &&
+      (await hasCustomFieldsColumn())
+    ) {
+      await prisma.$executeRaw`
+        UPDATE "BreakTime"
+        SET "customFields" = ${JSON.stringify(customFieldsCheck.value)}::jsonb
+        WHERE "id" = ${updated.id}
+      `;
+      updated = {
+        ...updated,
+        customFields: customFieldsCheck.value,
+      };
+    } else if (!modelSupportsCustomFields) {
+      [updated] = await attachCustomFieldsFallback([updated]);
+    }
+
+    await systemLog({
+      event: "update",
+      userId,
+      entityId: String(updated.id),
+      entityType: ENTITY_TYPE,
+      description: `Rest/Break time updated: ${updated.name}`,
+      ipAddress: getClientIp(request),
+    });
+
+    const [data] = await attachUserNames([updated]);
 
     return NextResponse.json({
       success: true,
-      message: "Break time updated successfully.",
+      message: "Rest/Break time updated successfully.",
       data,
     });
   } catch (error) {
     console.error("PUT /api/hr/BreakTime:", error);
 
     return errorResponse(
-      "Failed to update break time.",
-      500
+      "Failed to update rest/break time.",
+      500,
+    );
+  }
+}
+
+/**
+ * PATCH /api/hr/BreakTime
+ * Update status (single or bulk).
+ */
+export async function PATCH(request) {
+  try {
+    const accessError = await checkMenuAccess("breaktime");
+    if (accessError) return accessError;
+
+    const user = await getAuthenticatedUser();
+    if (!user?.id) {
+      return errorResponse("Unauthorized. Please log in again.", 401);
+    }
+
+    const body = await request.json();
+
+    if (typeof body.status !== "boolean") {
+      return errorResponse("A valid status (true or false) is required.");
+    }
+
+    const rawIds = Array.isArray(body.ids)
+      ? body.ids
+      : body.id !== undefined && body.id !== null
+        ? [body.id]
+        : [];
+
+    const ids = [
+      ...new Set(
+        rawIds.map((value) => String(value ?? "").trim()).filter(Boolean),
+      ),
+    ];
+
+    if (!ids.length) {
+      return errorResponse("At least one valid rest/break time ID is required.");
+    }
+
+    const existingRecords = await prisma.breakTime.findMany({
+      where: {
+        id: { in: ids },
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        name: true,
+      },
+    });
+
+    if (!existingRecords.length) {
+      return errorResponse("No rest/break times were found.", 404);
+    }
+
+    const userId = String(user.id);
+
+    const updateResult = await prisma.breakTime.updateMany({
+      where: {
+        id: { in: existingRecords.map((item) => item.id) },
+      },
+      data: {
+        status: body.status,
+        updateby: userId,
+        lastSyncAt: new Date(),
+      },
+    });
+
+    for (const item of existingRecords) {
+      await systemLog({
+        event: "update",
+        userId,
+        entityId: String(item.id),
+        entityType: ENTITY_TYPE,
+        description: `Rest/Break time marked ${
+          body.status ? "active" : "inactive"
+        }: ${item.name}`,
+        ipAddress: getClientIp(request),
+      });
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: `Rest/Break time(s) marked ${
+        body.status ? "active" : "inactive"
+      }.`,
+      count: updateResult.count,
+      sync: true,
+    });
+  } catch (error) {
+    console.error("PATCH /api/hr/BreakTime:", error);
+
+    return errorResponse(
+      "Failed to update rest/break time status.",
+      500,
     );
   }
 }
 
 /**
  * DELETE /api/hr/BreakTime
- * Expects the record ID in the JSON body.
+ * Supports ?id=..., JSON { id }, or JSON { ids: [] }.
  */
 export async function DELETE(request) {
   try {
-    const body = await request.json();
+    const accessError = await checkMenuAccess("breaktime");
+    if (accessError) return accessError;
 
-    if (!body.id) {
-      return errorResponse("Break time ID is required.");
+    const user = await getAuthenticatedUser();
+    if (!user?.id) {
+      return errorResponse("Unauthorized. Please log in again.", 401);
     }
 
-    const existing = await prisma.breakTime.findFirst({
+    const { searchParams } = new URL(request.url);
+    const queryId = searchParams.get("id");
+
+    let body = {};
+    try {
+      const rawBody = await request.text();
+      if (rawBody) {
+        body = JSON.parse(rawBody);
+      }
+    } catch {
+      return errorResponse("Invalid JSON request body.");
+    }
+
+    const rawIds = [
+      ...(Array.isArray(body?.ids) ? body.ids : []),
+      ...(body?.id !== undefined && body?.id !== null ? [body.id] : []),
+      ...(queryId !== null ? [queryId] : []),
+    ];
+
+    const ids = [
+      ...new Set(
+        rawIds.map((value) => String(value ?? "").trim()).filter(Boolean),
+      ),
+    ];
+
+    if (!ids.length) {
+      return errorResponse("Rest/Break time ID is required.");
+    }
+
+    const existingRecords = await prisma.breakTime.findMany({
       where: {
-        id: body.id,
+        id: { in: ids },
         deletedAt: null,
       },
+      select: {
+        id: true,
+        name: true,
+      },
     });
 
-    if (!existing) {
-      return errorResponse("Break time not found.", 404);
+    if (existingRecords.length !== ids.length) {
+      return errorResponse(
+        ids.length === 1
+          ? "Rest/Break time not found."
+          : "One or more rest/break times were not found.",
+        404,
+      );
     }
 
-    await prisma.breakTime.update({
+    const userId = String(user.id);
+    const now = new Date();
+
+    const deleteResult = await prisma.breakTime.updateMany({
       where: {
-        id: body.id,
+        id: { in: existingRecords.map((item) => item.id) },
       },
       data: {
-        deletedAt: new Date(),
+        deletedAt: now,
         status: false,
+        updateby: userId,
+        lastSyncAt: now,
       },
     });
+
+    for (const item of existingRecords) {
+      await systemLog({
+        event: "delete",
+        userId,
+        entityId: String(item.id),
+        entityType: ENTITY_TYPE,
+        description: `Rest/Break time deleted: ${item.name}`,
+        ipAddress: getClientIp(request),
+      });
+    }
 
     return NextResponse.json({
       success: true,
-      message: "Break time deleted successfully.",
+      message:
+        deleteResult.count === 1
+          ? "Rest/Break time deleted successfully."
+          : `${deleteResult.count} rest/break time(s) deleted successfully.`,
+      count: deleteResult.count,
+      deletedCount: deleteResult.count,
+      deletedIds: existingRecords.map((item) => item.id),
     });
   } catch (error) {
     console.error("DELETE /api/hr/BreakTime:", error);
 
     return errorResponse(
-      "Failed to delete break time.",
-      500
+      "Failed to delete rest/break time.",
+      500,
     );
   }
 }

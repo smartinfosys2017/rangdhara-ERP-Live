@@ -22,8 +22,8 @@ import {
 import PositionList from "./components/position-list";
 
 export const metadata = {
-  title: "Position",
-  description: "Manage Position.",
+  title: "Job Position/Designation",
+  description: "Manage Job Position/Designation.",
 };
 
 export default async function Page() {

@@ -292,6 +292,26 @@ export async function POST(request) {
       );
     }
 
+    const fromDateFrom = parseDate(
+      filters?.fromDateFrom,
+      "fromDateFrom"
+    );
+
+    const fromDateTo = endOfDateExclusive(
+      filters?.fromDateTo,
+      "fromDateTo"
+    );
+
+    const toDateFrom = parseDate(
+      filters?.toDateFrom,
+      "toDateFrom"
+    );
+
+    const toDateTo = endOfDateExclusive(
+      filters?.toDateTo,
+      "toDateTo"
+    );
+
     const createdFrom = parseDate(
       filters?.createdFrom,
       "createdFrom"
@@ -311,6 +331,26 @@ export async function POST(request) {
       filters?.updatedTo,
       "updatedTo"
     );
+
+    if (fromDateFrom && fromDateTo && fromDateFrom >= fromDateTo) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "The From Date range is invalid.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (toDateFrom && toDateTo && toDateFrom >= toDateTo) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "The To Date range is invalid.",
+        },
+        { status: 400 }
+      );
+    }
 
     if (createdFrom && createdTo && createdFrom >= createdTo) {
       return NextResponse.json(
@@ -338,6 +378,38 @@ export async function POST(request) {
     };
 
     if (query) {
+      const pattern = `%${query}%`;
+      const matchingRows = await prisma.$queryRaw`
+        SELECT h."id"
+        FROM "Holiday" AS h
+        WHERE h."deletedAt" IS NULL
+          AND (
+            TO_CHAR(h."fromDate", 'YYYY-MM-DD') ILIKE ${pattern}
+            OR TO_CHAR(h."fromDate", 'DD/MM/YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."fromDate", 'FMDD/FMMM/YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."fromDate", 'MM/DD/YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."fromDate", 'FMMM/FMDD/YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."fromDate", 'DD-MM-YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."fromDate", 'MM-DD-YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."fromDate", 'DD Mon YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."fromDate", 'Mon DD, YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."toDate", 'YYYY-MM-DD') ILIKE ${pattern}
+            OR TO_CHAR(h."toDate", 'DD/MM/YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."toDate", 'FMDD/FMMM/YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."toDate", 'MM/DD/YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."toDate", 'FMMM/FMDD/YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."toDate", 'DD-MM-YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."toDate", 'MM-DD-YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."toDate", 'DD Mon YYYY') ILIKE ${pattern}
+            OR TO_CHAR(h."toDate", 'Mon DD, YYYY') ILIKE ${pattern}
+            OR (
+              h."customFields" IS NOT NULL
+              AND CAST(h."customFields" AS TEXT) ILIKE ${pattern}
+            )
+          )
+      `;
+      const matchingQueryIds = matchingRows.map((row) => row.id);
+
       where.OR = [
         {
           name: {
@@ -351,6 +423,15 @@ export async function POST(request) {
             mode: "insensitive",
           },
         },
+        ...(matchingQueryIds.length > 0
+          ? [
+            {
+              id: {
+                in: matchingQueryIds,
+              },
+            },
+          ]
+          : []),
       ];
     }
 
@@ -364,6 +445,20 @@ export async function POST(request) {
     if (normalizedIds.length > 0) {
       where.id = {
         in: normalizedIds,
+      };
+    }
+
+    if (fromDateFrom || fromDateTo) {
+      where.fromDate = {
+        ...(fromDateFrom ? { gte: fromDateFrom } : {}),
+        ...(fromDateTo ? { lt: fromDateTo } : {}),
+      };
+    }
+
+    if (toDateFrom || toDateTo) {
+      where.toDate = {
+        ...(toDateFrom ? { gte: toDateFrom } : {}),
+        ...(toDateTo ? { lt: toDateTo } : {}),
       };
     }
 

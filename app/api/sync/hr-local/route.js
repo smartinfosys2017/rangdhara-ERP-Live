@@ -29,12 +29,7 @@ const getDb = (cacheKey, envVar) => {
 // =====================================================
 
 const SYNC_MODELS = [
-  { key: "securities", model: "security", label: "Security", required: ["securityName"] },
-  { key: "positions", model: "position", label: "Position", required: ["positionName"] },
-  { key: "checklistItems", model: "checklistItem", label: "Checklist Item", required: ["itemName"] },
-  { key: "holidays", model: "holiday", label: "Holiday", required: ["name", "fromDate", "toDate"], json: ["customFields"], },
-  { key: "breakTimes", model: "breakTime", label: "Break Time", required: ["name", "fromTime", "toTime"], json: ["customFields"], },
-  { key: "shifts", model: "shift", label: "Shift", required: ["name", "inTime", "outTime"], json: ["customFields"], },
+  { key: "securities", model: "security", label: "Employment Bond/Security Deposit", required: ["securityName"], json: ["customFields"] },
   {
     key: "departments",
     model: "department",
@@ -43,6 +38,18 @@ const SYNC_MODELS = [
     json: ["customFields"],
     softDelete: false,
   },
+  {
+    key: "positions",
+    model: "position",
+    label: "Job Position/Designation",
+    required: ["positionName"],
+    json: ["customFields"],
+    parent: { model: "department", field: "departmentId", optional: true },
+  },
+  { key: "checklistItems", model: "checklistItem", label: "Checklist Item", required: ["itemName"] },
+  { key: "holidays", model: "holiday", label: "Holiday", required: ["name", "fromDate", "toDate"], json: ["customFields"], },
+  { key: "breakTimes", model: "breakTime", label: "Break Time", required: ["name", "fromTime", "toTime"], json: ["customFields"], },
+  { key: "shifts", model: "shift", label: "Shift", required: ["name", "inTime", "outTime"], json: ["customFields"], },
 ];
 
 const CHUNK_SIZE = 200;

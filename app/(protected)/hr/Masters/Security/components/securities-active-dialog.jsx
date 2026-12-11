@@ -29,13 +29,13 @@ const SecuritysActiveDialog = ({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CheckCircle className="size-5 text-green-600" />
-            Mark Security Active
+            Mark Employment Bond/Security Deposit Active
           </DialogTitle>
 
           <DialogDescription>
             Are you sure you want to mark{" "}
             <strong className="text-foreground">
-              {selectedCount} security
+              {selectedCount} employment bond/security deposit
               {selectedCount !== 1 ? "s" : ""}
             </strong>{" "}
             as active?

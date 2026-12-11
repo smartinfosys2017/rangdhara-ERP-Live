@@ -6,14 +6,13 @@ import { format } from "date-fns";
 import {
   Calendar as CalendarIcon,
   Check,
-  ChevronsUpDown,
-  FileText,
-  Paperclip,
-  Search,
   X,
+  ChevronDown,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+
+import { SelectSearch } from "@/components/ui/select-search";
 import {
   Dialog,
   DialogContent,
@@ -26,6 +25,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { FileUpload } from "@/components/ui/file-upload";
 import {
   Select,
   SelectContent,
@@ -38,25 +38,72 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-
 import { Calendar } from "@/components/ui/calendar";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Command,
+  CommandEmpty,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 
-import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
-import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
+import {
+  RiCheckboxCircleFill,
+  RiErrorWarningFill,
+} from "@remixicon/react";
+
+import {
+  Alert,
+  AlertIcon,
+  AlertTitle,
+} from "@/components/ui/alert";
 
 import DocumentCustomFields, {
   validateRequiredCustomFields,
 } from "./import-custom-fields";
 
-const PAGE_SIZE = 100;
-
-// Change these if your routes / field names are different.
 const DOCUMENTS_API = "/api/documents";
 
 const MAX_FILES = 10;
 const MAX_FILE_SIZE_MB = 10;
 const MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024;
 const MAX_TAGS = 20;
+const MAX_URL_LENGTH = 2000;
+
+const DEFAULT_FORM = {
+  categoryId: null,
+  documentTitle: "",
+  documentUrl: "",
+  description: "",
+  documentNumber: "",
+  versionDocumentUrl: "",
+  documentDescription: "",
+  issueDate: "",
+  validUntil: "",
+  isLifetime: false,
+  status: "true",
+};
+const isTrue = (value) =>
+  value === true ||
+  value === 1 ||
+  value === "1" ||
+  value === "true";
+// Reads a response safely. If the server returns HTML (error page, login
+// redirect, missing route) we get a readable message instead of a JSON crash.
+const readJson = async (response) => {
+  const text = await response.text();
+
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    return {
+      success: false,
+      invalid: true,
+      message: `Unexpected server response (HTTP ${response.status}${response.redirected ? ", redirected - please log in again" : ""}).`,
+    };
+  }
+};
 
 const showSuccessToast = (message) => {
   toast.custom(
@@ -68,7 +115,7 @@ const showSuccessToast = (message) => {
         <AlertTitle>{message}</AlertTitle>
       </Alert>
     ),
-    { position: "top-center" },
+    { position: "top-center" }
   );
 };
 
@@ -87,95 +134,110 @@ const showErrorToast = (message) => {
         <AlertTitle>{message}</AlertTitle>
       </Alert>
     ),
-    { position: "top-center" },
+    { position: "top-center" }
   );
 };
 
-const DEFAULT_FORM = {
-  categoryId: null,
-  documentTitle: "",
-  documentNumber: "",
-  documentDescription: "",
-  issueDate: "",
-  validUntil: "",
-  status: "true",
-  isDefault: "false",
-};
+// Local date parser.
+const parseDateValue = (value) =>
+  value
+    ? new Date(`${String(value).slice(0, 10)}T00:00:00`)
+    : undefined;
 
-const toDateInput = (value) => {
-  if (!value) return "";
+// Returns an error message for an invalid URL, or "" when empty / valid.
+// Shared with the edit dialog and the list page.
+export const getUrlError = (value) => {
+  const url = String(value || "").trim();
 
-  const date = new Date(value);
+  if (!url) return "";
 
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
-};
-
-const parseObject = (value) => {
-  if (!value) return {};
-
-  if (typeof value === "string") {
-    try {
-      const parsed = JSON.parse(value);
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? parsed
-        : {};
-    } catch {
-      return {};
-    }
+  if (url.length > MAX_URL_LENGTH) {
+    return `URL must not exceed ${MAX_URL_LENGTH} characters.`;
   }
 
-  return typeof value === "object" && !Array.isArray(value) ? value : {};
+  try {
+    const parsed = new URL(url);
+
+    if (
+      !["http:", "https:"].includes(parsed.protocol) ||
+      !parsed.hostname.includes(".")
+    ) {
+      return "Enter a valid URL, for example example.com";
+    }
+  } catch {
+    return "Enter a valid URL, for example example.com";
+  }
+
+  return "";
 };
 
-const formatFileSize = (bytes) => {
-  if (!bytes) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+// URL input with a fixed scheme prefix. The value is "" when nothing is typed,
+// otherwise a full URL such as https://example.com
+// Shared with the edit dialog and the list page.
+export function UrlField({
+  label,
+  value,
+  onChange,
+  error,
+  disabled = false,
+  placeholder = "example.com",
+}) {
+  const current = String(value || "");
+  const scheme = /^http:\/\//i.test(current) ? "http://" : "https://";
+  const rest = current.replace(/^https?:\/\//i, "");
 
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
+  return (
+    <div>
+      <label className="mb-2 block text-sm font-medium">{label}</label>
 
-// Build recursive category tree.
-const buildCategoryTree = (categories, parentId = null) => {
-  return categories
-    .filter((category) => (category.parentId || null) === parentId)
-    .map((category) => ({
-      ...category,
-      children: buildCategoryTree(categories, category.id),
-    }));
-};
+      <div className="flex w-full">
+        <span className="inline-flex items-center rounded-l-md border border-r-0 border-input bg-muted px-3 text-sm text-muted-foreground">
+          {scheme}
+        </span>
 
-// Flatten recursive tree for dropdown.
-const flattenCategoryTree = (categories, level = 0) => {
-  return categories.flatMap((category) => [
-    {
-      id: category.id,
-      categoryName: category.categoryName || category.groupName,
-      level,
-    },
-    ...flattenCategoryTree(category.children || [], level + 1),
-  ]);
-};
+        <Input
+          type="text"
+          value={rest}
+          placeholder={placeholder}
+          maxLength={MAX_URL_LENGTH - 8}
+          disabled={disabled}
+          className="rounded-l-none"
+          onChange={(event) => {
+            const typed = event.target.value
+              .trim()
+              .replace(/^https?:\/\//i, "");
 
-// "yyyy-MM-dd" string -> local Date (avoids timezone shifts).
-const parseDateValue = (value) =>
-  value ? new Date(`${String(value).slice(0, 10)}T00:00:00`) : undefined;
+            onChange(typed ? `${scheme}${typed}` : "");
+          }}
+        />
+      </div>
 
-// Calendar popover date picker. Value is stored as "yyyy-MM-dd".
-function DateField({
+      {error && (
+        <p className="mt-1 text-xs text-destructive">{error}</p>
+      )}
+    </div>
+  );
+}
+
+// Reusable date field (also used by the edit dialog).
+export function DateField({
   label,
   value,
   onChange,
   error,
   required = false,
   disabledDates,
+  disabled = false,
 }) {
   const selectedDate = parseDateValue(value);
 
   return (
     <div>
       <label className="mb-2 block text-sm font-medium">
-        {label} {required && <span className="text-destructive">*</span>}
+        {label}
+        {required && (
+          <span className="text-destructive"> *</span>
+        )}
       </label>
 
       <Popover>
@@ -183,261 +245,536 @@ function DateField({
           <Button
             type="button"
             variant="outline"
+            disabled={disabled}
             className="w-full justify-between font-normal"
           >
-            {selectedDate ? format(selectedDate, "dd MMM yyyy") : "Pick a Date"}
+            {selectedDate
+              ? format(selectedDate, "dd MMM yyyy")
+              : "Pick a Date"}
 
             <CalendarIcon className="size-4 text-muted-foreground" />
           </Button>
         </PopoverTrigger>
 
-        <PopoverContent className="w-auto p-0" align="start">
+        <PopoverContent
+          className="w-auto p-0"
+          align="start"
+        >
           <Calendar
             mode="single"
             selected={selectedDate}
-            onSelect={(date) => onChange(date ? format(date, "yyyy-MM-dd") : "")}
-            disabled={disabledDates}
+            onSelect={(date) =>
+              onChange(
+                date ? format(date, "yyyy-MM-dd") : ""
+              )
+            }
+            disabled={disabled || disabledDates}
             initialFocus
           />
         </PopoverContent>
       </Popover>
 
-      {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
+      {error && (
+        <p className="mt-1 text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
 
+const buildCategoryOptions = (records) => {
+  const ids = new Set(records.map((record) => String(record.id)));
+  const childrenOf = new Map();
+  const roots = [];
+
+  records.forEach((record) => {
+    const parentId = record.parentId ? String(record.parentId) : null;
+
+    if (parentId && ids.has(parentId)) {
+      childrenOf.set(parentId, [...(childrenOf.get(parentId) || []), record]);
+    } else {
+      roots.push(record);
+    }
+  });
+
+  const options = [];
+
+  const walk = (node, depth) => {
+    options.push({
+      value: String(node.id),
+      label: `${depth > 0 ? "— ".repeat(depth) : ""}${node.groupName}`,
+    });
+
+    (childrenOf.get(String(node.id)) || []).forEach((child) =>
+      walk(child, depth + 1)
+    );
+  };
+
+  roots.forEach((root) => walk(root, 0));
+
+  return { options, roots };
+};
+
+// Document category dropdown (shared by the add and edit dialogs).
+// selectDefault: pick the category marked isDefault (else the first parent)
+// when nothing is selected yet. Use it on the add dialog only.
+export function DocumentCategorySelect({
+  value,
+  onChange,
+  selectDefault = false,
+  selectedLabel = "",
+  disabled = false,
+  error = false,
+}) {
+  const [records, setRecords] = useState([]);
+  const [loading, setLoading] = useState(false);
+
+  // Keep the latest value / callback without re-running the fetch effect.
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+
+  useEffect(() => {
+    valueRef.current = value;
+    onChangeRef.current = onChange;
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadCategories = async () => {
+      try {
+        setLoading(true);
+
+        const params = new URLSearchParams({
+          page: "1",
+          limit: "1000",
+          query: "",
+          status: "active",
+          sort: "groupName",
+          dir: "asc",
+        });
+
+        const response = await fetch(
+          `${DOCUMENTS_API}?type=categories&${params.toString()}`
+        );
+        const result = await response.json();
+
+        if (!response.ok || !result?.success) {
+          throw new Error(
+            result?.message || "Failed to load document categories."
+          );
+        }
+
+        if (cancelled) return;
+
+        const list = Array.isArray(result.data) ? result.data : [];
+
+        setRecords(list);
+
+        if (selectDefault && !valueRef.current && list.length) {
+          const { roots } = buildCategoryOptions(list);
+
+          const defaultCategory =
+            list.find((category) => isTrue(category.isDefault)) || roots[0];
+
+          if (defaultCategory) {
+            onChangeRef.current?.(String(defaultCategory.id));
+          }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error("LOAD DOCUMENT CATEGORIES ERROR:", error);
+          showErrorToast(
+            error.message || "Failed to load document categories."
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadCategories();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectDefault]);
+
+  const options = useMemo(() => {
+    const { options: built } = buildCategoryOptions(records);
+
+    // Keep the current category visible even if it is now inactive.
+    if (
+      value &&
+      selectedLabel &&
+      !built.some((option) => option.value === String(value))
+    ) {
+      return [...built, { value: String(value), label: selectedLabel }];
+    }
+
+    return built;
+  }, [records, value, selectedLabel]);
+
+  return (
+    <SelectSearch
+      options={options}
+      value={String(value || "")}
+      onValueChange={(next) => onChange?.(next)}
+      placeholder={loading ? "Loading categories..." : "Select Document Category"}
+      searchPlaceholder="Search document category..."
+      emptyMessage="No document categories found."
+      disabled={disabled || loading}
+      triggerClassName={error ? "border-destructive" : ""}
+    />
+  );
+}
+// Searchable, paginated dropdown (also used by the edit dialog).
+export function PaginatedSearchSelect({
+  endpoint,
+  value,
+  onChange,
+  placeholder = "Select an option",
+  searchPlaceholder = "Search...",
+  getLabel,
+  selectedLabel = "",
+  disabled = false,
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [options, setOptions] = useState([]);
+  const [chosen, setChosen] = useState(null);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query.trim());
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const buildUrl = useCallback(
+    (pageNumber) => {
+      const params = new URLSearchParams({
+        page: String(pageNumber),
+        limit: "100",
+        query: debouncedQuery,
+        status: "active",
+        sort: "groupName",
+        dir: "asc",
+      });
+
+      const separator = endpoint.includes("?") ? "&" : "?";
+
+      return `${endpoint}${separator}${params.toString()}`;
+    },
+    [endpoint, debouncedQuery]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+
+    let cancelled = false;
+
+    const fetchOptions = async () => {
+      try {
+        setLoading(true);
+        setPage(1);
+        setOptions([]);
+
+        const response = await fetch(buildUrl(1));
+        const result = await response.json();
+
+        if (!response.ok || !result?.success) {
+          throw new Error(
+            result?.message || "Failed to load options."
+          );
+        }
+
+        if (cancelled) return;
+
+        const records = Array.isArray(result.data)
+          ? result.data
+          : [];
+
+        setOptions(records);
+        setPage(Number(result.pagination?.page) || 1);
+        setTotalPages(
+          Number(result.pagination?.totalPages) || 1
+        );
+
+        // Select the item group where isDocument is true by default
+        // Select the item group where isDocument is true by default.
+        if (!value) {
+          const defaultCategory = records.find(
+            (category) => isTrue(category.isDocument)
+          );
+
+          if (defaultCategory) {
+            setChosen(defaultCategory);
+            onChange?.(String(defaultCategory.id));
+          }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setOptions([]);
+          setTotalPages(1);
+          console.error("DROPDOWN FETCH ERROR:", error);
+          toast.error(error.message || "Failed to load options.");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    fetchOptions();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, buildUrl]);
+
+  const loadMore = async () => {
+    if (loading || loadingMore || page >= totalPages) return;
+
+    const nextPage = page + 1;
+
+    try {
+      setLoadingMore(true);
+
+      const response = await fetch(buildUrl(nextPage));
+      const result = await response.json();
+
+      if (!response.ok || !result?.success) {
+        throw new Error(
+          result?.message || "Failed to load more options."
+        );
+      }
+
+      const records = Array.isArray(result.data)
+        ? result.data
+        : [];
+
+      setOptions((previous) => {
+        const existingIds = new Set(
+          previous.map((option) => String(option.id))
+        );
+
+        return [
+          ...previous,
+          ...records.filter(
+            (option) => !existingIds.has(String(option.id))
+          ),
+        ];
+      });
+
+      setPage(Number(result.pagination?.page) || nextPage);
+      setTotalPages(
+        Number(result.pagination?.totalPages) || totalPages
+      );
+    } catch (error) {
+      console.error("DROPDOWN LOAD MORE ERROR:", error);
+      toast.error(error.message || "Failed to load more options.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const selectedOption =
+    options.find(
+      (option) => String(option.id) === String(value)
+    ) ||
+    (chosen && String(chosen.id) === String(value)
+      ? chosen
+      : null);
+
+  const handleSelect = (option) => {
+    setChosen(option);
+    onChange?.(String(option.id));
+    setOpen(false);
+    setQuery("");
+  };
+
+  const handleClear = () => {
+    setChosen(null);
+    onChange?.("");
+    setOpen(false);
+    setQuery("");
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={disabled}
+          className="w-full justify-between font-normal"
+        >
+          <span className="truncate">
+            {selectedOption
+              ? getLabel(selectedOption)
+              : value
+                ? selectedLabel || placeholder
+                : placeholder}
+          </span>
+
+          <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+
+      <PopoverContent
+        align="start"
+        className="w-[var(--radix-popover-trigger-width)] p-0"
+      >
+        <Command shouldFilter={false}>
+          <div className="flex items-center justify-between border-b px-3 py-2">
+            <span className="text-sm text-muted-foreground">
+              {value ? "1 selected" : "0 selected"}
+            </span>
+
+            {value && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs text-destructive"
+                onClick={handleClear}
+              >
+                Clear
+              </Button>
+            )}
+          </div>
+
+          <CommandInput
+            value={query}
+            onValueChange={setQuery}
+            placeholder={searchPlaceholder}
+          />
+
+          <CommandList
+            className="max-h-56 overflow-y-auto"
+            onScroll={(event) => {
+              const element = event.currentTarget;
+
+              if (
+                element.scrollTop + element.clientHeight >=
+                element.scrollHeight - 30
+              ) {
+                loadMore();
+              }
+            }}
+          >
+            {loading ? (
+              <div className="py-6 text-center text-sm text-muted-foreground">
+                Loading...
+              </div>
+            ) : options.length > 0 ? (
+              <>
+                {options.map((option) => {
+                  const isSelected =
+                    String(value) === String(option.id);
+
+                  return (
+                    <CommandItem
+                      key={option.id}
+                      value={`${option.id}-${getLabel(option)}`}
+                      onSelect={() => handleSelect(option)}
+                      className="cursor-pointer"
+                    >
+                      <Check
+                        className={`mr-2 h-4 w-4 ${isSelected ? "opacity-100" : "opacity-0"
+                          }`}
+                      />
+
+                      <span className="truncate">
+                        {getLabel(option)}
+                      </span>
+                    </CommandItem>
+                  );
+                })}
+
+                {loadingMore && (
+                  <div className="py-2 text-center text-xs text-muted-foreground">
+                    Loading more...
+                  </div>
+                )}
+              </>
+            ) : (
+              <CommandEmpty>
+                No document categories found.
+              </CommandEmpty>
+            )}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+// Add document dialog. Editing lives in document-edit-dialog.jsx.
 export default function DocumentAddDialog({
   open,
   closeDialog,
   onSuccess,
-  item = null,
 }) {
   const [form, setForm] = useState({ ...DEFAULT_FORM });
-
-  // Category pagination states.
-  const [categories, setCategories] = useState([]);
-  const [categoriesLoading, setCategoriesLoading] = useState(false);
-  const [loadingMoreCategories, setLoadingMoreCategories] = useState(false);
-  const [categoriesPage, setCategoriesPage] = useState(1);
-  const [hasMoreCategories, setHasMoreCategories] = useState(true);
-
-  // Category dropdown states.
-  const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
-  const [categorySearch, setCategorySearch] = useState("");
-
-  // Attachments.
-  const [existingAttachments, setExistingAttachments] = useState([]);
-  const [newFiles, setNewFiles] = useState([]);
-  const fileInputRef = useRef(null);
 
   // Tags.
   const [tags, setTags] = useState([]);
   const [tagInput, setTagInput] = useState("");
 
-  // Custom fields.
-  const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
+  // Custom fields template.
+  const [customFieldDefinitions, setCustomFieldDefinitions] =
+    useState([]);
+
   const [customFields, setCustomFields] = useState({});
-  const [customFieldsReady, setCustomFieldsReady] = useState(false);
 
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
 
-  // Refs prevent duplicate requests and stale pagination values.
-  const loadingMoreRef = useRef(false);
-  const currentPageRef = useRef(1);
-  const hasMoreRef = useRef(true);
-  const requestIdRef = useRef(0);
+  // Attachments.
+  const [newFiles, setNewFiles] = useState([]);
 
-  // Fetch categories with pagination.
-  const fetchCategories = useCallback(
-    async (pageNumber = 1, append = false) => {
-      if (append && (loadingMoreRef.current || !hasMoreRef.current)) {
-        return;
-      }
-
-      if (append) {
-        loadingMoreRef.current = true;
-        setLoadingMoreCategories(true);
-      } else {
-        setCategoriesLoading(true);
-      }
-
-      const requestId = requestIdRef.current;
-
-      try {
-        const response = await fetch(
-          `${DOCUMENTS_API}?type=categories&page=${pageNumber}&limit=${PAGE_SIZE}&sort=createdAt&dir=asc`,
-        );
-
-        const result = await response.json();
-
-        // Ignore responses from a previous dialog session.
-        if (requestId !== requestIdRef.current) return;
-
-        if (!response.ok || !result.success) {
-          throw new Error(result.message || "Failed to load document categories.");
-        }
-
-        const newCategories = Array.isArray(result.data) ? result.data : [];
-
-        setCategories((previous) => {
-          if (!append) return newCategories;
-
-          const existingIds = new Set(previous.map((category) => category.id));
-
-          return [
-            ...previous,
-            ...newCategories.filter(
-              (category) => !existingIds.has(category.id),
-            ),
-          ];
-        });
-
-        currentPageRef.current = pageNumber;
-        setCategoriesPage(pageNumber);
-
-        const totalPages = Number(result.pagination?.totalPages || 0);
-
-        const moreAvailable =
-          totalPages > 0
-            ? pageNumber < totalPages
-            : newCategories.length === PAGE_SIZE;
-
-        hasMoreRef.current = moreAvailable;
-        setHasMoreCategories(moreAvailable);
-      } catch (error) {
-        if (requestId === requestIdRef.current) {
-          console.error("DOCUMENT CATEGORY FETCH ERROR:", error);
-          showErrorToast(error.message || "Failed to load document categories.");
-        }
-      } finally {
-        if (requestId === requestIdRef.current) {
-          setCategoriesLoading(false);
-          setLoadingMoreCategories(false);
-        }
-
-        if (append) {
-          loadingMoreRef.current = false;
-        }
-      }
-    },
-    [],
-  );
-
-  // Load first 100 categories when dialog opens.
+  // Start with a clean form every time the dialog opens.
   useEffect(() => {
     if (!open) return;
 
-    requestIdRef.current += 1;
-
-    currentPageRef.current = 1;
-    hasMoreRef.current = true;
-    loadingMoreRef.current = false;
-
-    setCategories([]);
-    setCategoriesPage(1);
-    setHasMoreCategories(true);
-    setCategoriesLoading(true);
-    setLoadingMoreCategories(false);
-
-    setCategorySearch("");
-    setCategoryDropdownOpen(false);
-
-    fetchCategories(1, false);
-
-    return () => {
-      requestIdRef.current += 1;
-      loadingMoreRef.current = false;
-    };
-  }, [open, fetchCategories]);
-
-  // Update form when selected item changes.
-  useEffect(() => {
-    if (!open) return;
-
-    setForm({
-      ...DEFAULT_FORM,
-      ...(item && {
-        categoryId: item.categoryId || null,
-        documentTitle: item.documentTitle || "",
-        documentNumber: item.documentNumber || "",
-        documentDescription: item.documentDescription || "",
-        issueDate: toDateInput(item.issueDate),
-        validUntil: toDateInput(item.validUntil),
-        status: item.status ? "true" : "false",
-        isDefault: item.isDefault ? "true" : "false",
-      }),
-    });
-
-    setTags(Array.isArray(item?.tags) ? item.tags : []);
+    setForm({ ...DEFAULT_FORM });
+    setTags([]);
     setTagInput("");
-    setExistingAttachments(
-      Array.isArray(item?.attachments) ? item.attachments : [],
-    );
     setNewFiles([]);
-    setCustomFields(item ? parseObject(item.customFields) : {});
+    setCustomFields({});
     setErrors({});
-  }, [item, open]);
+  }, [open]);
 
-  // Category tree flattened for the dropdown.
-  const categoryOptions = useMemo(
-    () => flattenCategoryTree(buildCategoryTree(categories)),
-    [categories],
-  );
-
-  // Search loaded categories.
-  const filteredCategoryOptions = useMemo(() => {
-    const search = categorySearch.trim().toLowerCase();
-
-    if (!search) return categoryOptions;
-
-    return categoryOptions.filter((category) =>
-      category.categoryName?.toLowerCase().includes(search),
-    );
-  }, [categoryOptions, categorySearch]);
-
-  // Selected category.
-  const selectedCategory = categoryOptions.find(
-    (category) => category.id === form.categoryId,
-  );
-
-  // Update form field.
+  // Update form.
   const updateField = (field, value) => {
-    setForm((previous) => ({
-      ...previous,
-      [field]: value,
-    }));
+    setForm((previous) => {
+      const updated = {
+        ...previous,
+        [field]: value,
+      };
+
+      if (field === "isLifetime" && value) {
+        updated.validUntil = "";
+      }
+
+      return updated;
+    });
 
     setErrors((previous) => ({
       ...previous,
       [field]: "",
+      ...(field === "isLifetime"
+        ? { validUntil: "" }
+        : {}),
     }));
-  };
-
-  // Select category.
-  const handleCategorySelect = (categoryId) => {
-    updateField("categoryId", categoryId);
-
-    setCategoryDropdownOpen(false);
-    setCategorySearch("");
-  };
-
-  // Load next page when scrolling near bottom.
-  const handleCategoryScroll = (event) => {
-    const element = event.currentTarget;
-
-    const isNearBottom =
-      element.scrollTop + element.clientHeight >= element.scrollHeight - 40;
-
-    if (
-      isNearBottom &&
-      hasMoreRef.current &&
-      !loadingMoreRef.current &&
-      !categoriesLoading
-    ) {
-      fetchCategories(currentPageRef.current + 1, true);
-    }
   };
 
   // Tags.
@@ -454,10 +791,16 @@ export default function DocumentAddDialog({
 
       incoming.forEach((tag) => {
         const exists = next.some(
-          (value) => value.toLowerCase() === tag.toLowerCase(),
+          (value) =>
+            value.toLowerCase() === tag.toLowerCase()
         );
 
-        if (!exists && next.length < MAX_TAGS) next.push(tag.slice(0, 50));
+        if (
+          !exists &&
+          next.length < MAX_TAGS
+        ) {
+          next.push(tag.slice(0, 50));
+        }
       });
 
       return next;
@@ -467,81 +810,76 @@ export default function DocumentAddDialog({
   };
 
   const removeTag = (tag) => {
-    setTags((previous) => previous.filter((value) => value !== tag));
+    setTags((previous) =>
+      previous.filter((value) => value !== tag)
+    );
   };
 
   const handleTagKeyDown = (event) => {
-    if (event.key === "Enter" || event.key === ",") {
+    if (
+      event.key === "Enter" ||
+      event.key === ","
+    ) {
       event.preventDefault();
       addTags(tagInput);
-    } else if (event.key === "Backspace" && !tagInput && tags.length > 0) {
+    } else if (
+      event.key === "Backspace" &&
+      !tagInput &&
+      tags.length > 0
+    ) {
       setTags((previous) => previous.slice(0, -1));
     }
   };
 
-  // Attachments.
-  const handleFilesSelected = (event) => {
-    const selected = Array.from(event.target.files || []);
-
-    // Allow selecting the same file again later.
-    event.target.value = "";
-
-    if (!selected.length) return;
-
-    const accepted = [];
-    const rejected = [];
-
-    selected.forEach((file) => {
-      if (file.size > MAX_FILE_SIZE) {
-        rejected.push(`${file.name} (over ${MAX_FILE_SIZE_MB} MB)`);
-        return;
-      }
-
-      const duplicate = newFiles.some(
-        (value) =>
-          value.name === file.name &&
-          value.size === file.size &&
-          value.lastModified === file.lastModified,
-      );
-
-      if (!duplicate) accepted.push(file);
-    });
-
-    const available = MAX_FILES - existingAttachments.length - newFiles.length;
-
-    if (accepted.length > available) {
-      showErrorToast(`You can attach up to ${MAX_FILES} files.`);
-    }
-
-    if (rejected.length > 0) {
-      showErrorToast(`Skipped: ${rejected.join(", ")}`);
-    }
-
-    setNewFiles((previous) => [...previous, ...accepted.slice(0, Math.max(available, 0))]);
-  };
-
-  const removeNewFile = (index) => {
-    setNewFiles((previous) => previous.filter((_, i) => i !== index));
-  };
-
-  const removeExistingAttachment = (index) => {
-    setExistingAttachments((previous) => previous.filter((_, i) => i !== index));
-  };
-
-  // Form validation.
+  // Validation.
   const validate = () => {
     const newErrors = {};
-    const documentTitle = form.documentTitle?.trim() || "";
-    const documentNumber = form.documentNumber?.trim() || "";
 
-    if (!documentTitle) {
-      newErrors.documentTitle = "Document title is required.";
-    } else if (documentTitle.length > 255) {
-      newErrors.documentTitle = "Document title must not exceed 255 characters.";
+    const documentTitle =
+      form.documentTitle?.trim() || "";
+
+    const description =
+      form.description?.trim() || "";
+
+    const documentNumber =
+      form.documentNumber?.trim() || "";
+
+    if (!form.categoryId) {
+      newErrors.categoryId =
+        "Document category is required.";
     }
 
-    if (documentNumber.length > 100) {
-      newErrors.documentNumber = "Document number must not exceed 100 characters.";
+    if (!documentTitle) {
+      newErrors.documentTitle =
+        "Document title is required.";
+    } else if (documentTitle.length > 255) {
+      newErrors.documentTitle =
+        "Document title must not exceed 255 characters.";
+    }
+
+    const documentUrlError = getUrlError(form.documentUrl);
+
+    if (documentUrlError) {
+      newErrors.documentUrl = documentUrlError;
+    }
+
+    if (!description) {
+      newErrors.description =
+        "Description is required.";
+    }
+
+    if (!documentNumber) {
+      newErrors.documentNumber =
+        "Document number is required.";
+    } else if (documentNumber.length > 100) {
+      newErrors.documentNumber =
+        "Document number must not exceed 100 characters.";
+    }
+
+    const versionUrlError = getUrlError(form.versionDocumentUrl);
+
+    if (versionUrlError) {
+      newErrors.versionDocumentUrl = versionUrlError;
     }
 
     if (
@@ -549,7 +887,8 @@ export default function DocumentAddDialog({
       form.validUntil &&
       new Date(form.validUntil) < new Date(form.issueDate)
     ) {
-      newErrors.validUntil = "Valid until cannot be earlier than the issue date.";
+      newErrors.validUntil =
+        "Valid until cannot be earlier than the issue date.";
     }
 
     setErrors(newErrors);
@@ -557,16 +896,20 @@ export default function DocumentAddDialog({
     if (Object.keys(newErrors).length > 0) {
       toast.custom(
         () => (
-          <Alert variant="mono" icon="destructive" close={false}>
+          <Alert
+            variant="mono"
+            icon="destructive"
+            close={false}
+          >
             <AlertIcon>
               <RiErrorWarningFill />
             </AlertIcon>
             <AlertTitle>
-              Please check the required fields and character limits.
+              Please check the required fields.
             </AlertTitle>
           </Alert>
         ),
-        { position: "top-center" },
+        { position: "top-center" }
       );
 
       return false;
@@ -579,95 +922,91 @@ export default function DocumentAddDialog({
   const handleSave = async () => {
     if (saving || !validate()) return;
 
-    const missingCustomFields = validateRequiredCustomFields(
-      customFieldDefinitions,
-      customFields,
-    );
+    const missingCustomFields =
+      validateRequiredCustomFields(
+        customFieldDefinitions,
+        customFields
+      );
 
     if (missingCustomFields.length > 0) {
       showErrorToast(
-        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
+        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`
       );
+
       return;
     }
 
     const documentData = {
       categoryId: form.categoryId,
       documentTitle: form.documentTitle.trim(),
-      documentNumber: form.documentNumber.trim() || null,
+      documentUrl: form.documentUrl.trim() || null,
+      description: form.description.trim(),
+
+      documentNumber: form.documentNumber.trim(),
+      versionDocumentUrl: form.versionDocumentUrl.trim() || null,
+
       documentDescription: form.documentDescription.trim() || null,
       issueDate: form.issueDate || null,
-      validUntil: form.validUntil || null,
+      validUntil: form.isLifetime ? null : form.validUntil || null,
+      isLifetime: form.isLifetime,
       tags,
       status: form.status === "true",
-      isDefault: form.isDefault === "true",
       customFields: customFields ?? {},
     };
 
-    if (item) {
-      documentData.id = item.id;
-      // Existing files that were not removed.
-      documentData.existingAttachments = existingAttachments;
-    }
-
-    // Multipart request so files and fields travel together.
     const formData = new FormData();
+
     formData.append("data", JSON.stringify(documentData));
-    newFiles.forEach((file) => formData.append("attachments", file));
+
+    newFiles.forEach((file) => {
+      formData.append("attachments", file);
+    });
 
     try {
       setSaving(true);
 
       const response = await fetch(DOCUMENTS_API, {
-        method: item ? "PUT" : "POST",
+        method: "POST",
         body: formData,
       });
 
-      const result = await response.json();
+      const result = await readJson(response);
 
       if (!response.ok || !result.success) {
-        throw new Error(result.message || "Failed to save document.");
+        throw new Error(
+          result.message ||
+          "Failed to save document."
+        );
       }
 
-      showSuccessToast(
-        item
-          ? "Document updated successfully."
-          : "Document added successfully.",
-      );
+      showSuccessToast("Document added successfully.");
 
       onSuccess?.(result.data);
+
       handleClose();
     } catch (error) {
-      console.error("DOCUMENT SAVE ERROR:", error);
-      showErrorToast(error.message || "Failed to save document.");
+      console.error(
+        "DOCUMENT SAVE ERROR:",
+        error
+      );
+
+      showErrorToast(
+        error.message ||
+        "Failed to save document."
+      );
     } finally {
       setSaving(false);
     }
   };
 
-  // Close dialog and reset form.
+  // Close and reset.
   const handleClose = () => {
-    requestIdRef.current += 1;
-    loadingMoreRef.current = false;
-    currentPageRef.current = 1;
-    hasMoreRef.current = true;
-
     setErrors({});
-    setCategories([]);
-    setCategoriesPage(1);
-    setHasMoreCategories(true);
-    setCategoriesLoading(false);
-    setLoadingMoreCategories(false);
-
     setCustomFields({});
     setCustomFieldDefinitions([]);
-    setCustomFieldsReady(false);
 
-    setCategorySearch("");
-    setCategoryDropdownOpen(false);
-
-    setExistingAttachments([]);
     setNewFiles([]);
+
     setTags([]);
     setTagInput("");
 
@@ -676,405 +1015,340 @@ export default function DocumentAddDialog({
     closeDialog?.();
   };
 
-  const totalFiles = existingAttachments.length + newFiles.length;
-
   return (
     <Dialog
       open={open}
       onOpenChange={(value) => {
-        if (!value && !saving) handleClose();
+        if (!value && !saving) {
+          handleClose();
+        }
       }}
     >
       <DialogContent
-        className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-y-auto px-4 sm:px-6 md:px-10"
+        className="mx-auto flex w-[calc(100%-2rem)] max-w-6xl max-h-[90vh] flex-col gap-0 overflow-y-auto px-4 sm:px-6 lg:px-8"
         variant="fullscreen"
       >
         <DialogHeader>
-          <DialogTitle>{item ? "Edit Document" : "Add Document"}</DialogTitle>
+          <DialogTitle>Add Document</DialogTitle>
 
           <DialogDescription>
-            {item ? "Update document information." : "Create a new document."}
+            Create a new document.
           </DialogDescription>
         </DialogHeader>
 
         <DialogBody className="space-y-6">
-          {/* DOCUMENT CATEGORY */}
-          <div>
-            <label className="mb-2 block text-sm font-medium">
-              Document Category
-            </label>
 
-            <Popover
-              open={categoryDropdownOpen}
-              onOpenChange={(value) => {
-                setCategoryDropdownOpen(value);
+          {/* DOCUMENT DETAILS */}
+          <div className="space-y-4">
+            <div className="border-b pb-2">
+              <h3 className="text-base font-semibold">
+                Document Details
+              </h3>
 
-                if (!value) {
-                  setCategorySearch("");
-                }
-              }}
-            >
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  role="combobox"
-                  aria-expanded={categoryDropdownOpen}
-                  disabled={categoriesLoading}
-                  className="w-full justify-between font-normal"
-                >
-                  <span className="truncate">
-                    {categoriesLoading
-                      ? "Loading categories..."
-                      : form.categoryId
-                        ? selectedCategory?.categoryName ||
-                          item?.categoryName ||
-                          "Select document category"
-                        : "Root (No Category)"}
-                  </span>
-
-                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                </Button>
-              </PopoverTrigger>
-
-              <PopoverContent
-                align="start"
-                className="w-[var(--radix-popover-trigger-width)] p-0"
-              >
-                {/* SEARCH */}
-                <div className="flex items-center border-b px-3">
-                  <Search className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
-
-                  <Input
-                    value={categorySearch}
-                    onChange={(e) => setCategorySearch(e.target.value)}
-                    placeholder="Search category..."
-                    className="h-10 border-0 shadow-none focus-visible:ring-0"
-                  />
-                </div>
-
-                {/* SCROLLABLE CATEGORY LIST */}
-                <div
-                  className="max-h-56 overflow-y-auto overscroll-contain"
-                  onScroll={handleCategoryScroll}
-                >
-                  <div className="p-1">
-                    {/* ROOT (NO CATEGORY) */}
-                    <button
-                      type="button"
-                      onClick={() => handleCategorySelect(null)}
-                      className="flex w-full items-center justify-between rounded-sm px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                    >
-                      <span>Root (No Category)</span>
-
-                      {!form.categoryId && <Check className="h-4 w-4" />}
-                    </button>
-
-                    {/* CATEGORY OPTIONS */}
-                    {filteredCategoryOptions.length > 0 ? (
-                      filteredCategoryOptions.map((category) => (
-                        <button
-                          key={category.id}
-                          type="button"
-                          onClick={() => handleCategorySelect(category.id)}
-                          className="flex w-full items-center justify-between rounded-sm px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                        >
-                          <span
-                            className="truncate"
-                            style={{
-                              paddingLeft: `${category.level * 16}px`,
-                            }}
-                          >
-                            {category.level > 0 && (
-                              <span className="mr-1 text-muted-foreground">
-                                {Array(category.level).fill("—").join(" ")}
-                              </span>
-                            )}
-
-                            {category.categoryName}
-                          </span>
-
-                          {form.categoryId === category.id && (
-                            <Check className="ml-2 h-4 w-4 shrink-0" />
-                          )}
-                        </button>
-                      ))
-                    ) : (
-                      <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                        {categoriesLoading
-                          ? "Loading categories..."
-                          : "No categories found."}
-                      </p>
-                    )}
-
-                    {/* LOADING MORE */}
-                    {loadingMoreCategories && (
-                      <p className="py-3 text-center text-xs text-muted-foreground">
-                        Loading more categories...
-                      </p>
-                    )}
-
-                    {/* END OF LIST */}
-                    {!hasMoreCategories && categories.length > 0 && (
-                      <p className="py-3 text-center text-xs text-muted-foreground">
-                        All categories loaded.
-                      </p>
-                    )}
-
-                    {/* INITIAL EMPTY STATE */}
-                    {!categoriesLoading && categories.length === 0 && (
-                      <p className="px-3 py-4 text-center text-sm text-muted-foreground">
-                        No categories available.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </PopoverContent>
-            </Popover>
-
-            {errors.categoryId && (
-              <p className="mt-1 text-xs text-destructive">
-                {errors.categoryId}
+              <p className="text-sm text-muted-foreground">
+                Enter the basic document information.
               </p>
-            )}
-          </div>
-
-          {/* DOCUMENT TITLE */}
-          <div>
-            <label className="mb-2 block text-sm font-medium">
-              Document Title <span className="text-destructive">*</span>
-            </label>
-
-            <Input
-              value={form.documentTitle}
-              placeholder="Enter document title"
-              onChange={(e) => updateField("documentTitle", e.target.value)}
-            />
-
-            {errors.documentTitle && (
-              <p className="mt-1 text-xs text-destructive">
-                {errors.documentTitle}
-              </p>
-            )}
-          </div>
-
-          {/* DOCUMENT NUMBER */}
-          <div>
-            <label className="mb-2 block text-sm font-medium">
-              Document Number
-            </label>
-
-            <Input
-              value={form.documentNumber}
-              placeholder="Enter document number"
-              onChange={(e) => updateField("documentNumber", e.target.value)}
-            />
-
-            {errors.documentNumber && (
-              <p className="mt-1 text-xs text-destructive">
-                {errors.documentNumber}
-              </p>
-            )}
-          </div>
-
-          {/* DOCUMENT DESCRIPTION */}
-          <div>
-            <label className="mb-2 block text-sm font-medium">
-              Document Description
-            </label>
-
-            <Textarea
-              rows={4}
-              placeholder="Enter description"
-              value={form.documentDescription}
-              onChange={(e) => updateField("documentDescription", e.target.value)}
-            />
-          </div>
-
-          {/* ISSUE DATE + VALID UNTIL */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <DateField
-              label="Issue Date"
-              value={form.issueDate}
-              onChange={(value) => updateField("issueDate", value)}
-              error={errors.issueDate}
-            />
-
-            <DateField
-              label="Valid Until"
-              value={form.validUntil}
-              onChange={(value) => updateField("validUntil", value)}
-              error={errors.validUntil}
-              disabledDates={
-                form.issueDate
-                  ? { before: parseDateValue(form.issueDate) }
-                  : undefined
-              }
-            />
-          </div>
-
-          {/* ATTACHMENTS */}
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <label className="block text-sm font-medium">Attachments</label>
-
-              <span className="text-xs text-muted-foreground">
-                {totalFiles} of {MAX_FILES} files
-              </span>
             </div>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              className="hidden"
-              onChange={handleFilesSelected}
-            />
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
 
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full justify-start font-normal"
-              disabled={totalFiles >= MAX_FILES}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Paperclip className="mr-2 size-4" />
-              Choose files
-            </Button>
+              {/* DOCUMENT CATEGORY */}
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Document Category
+                  <span className="text-destructive"> *</span>
+                </label>
 
-            <p className="mt-1 text-xs text-muted-foreground">
-              Up to {MAX_FILES} files, {MAX_FILE_SIZE_MB} MB each.
-            </p>
+                <DocumentCategorySelect
+                  value={form.categoryId || ""}
+                  onChange={(value) => updateField("categoryId", value)}
+                  selectDefault
+                  disabled={saving}
+                  error={Boolean(errors.categoryId)}
+                />
 
-            {totalFiles > 0 && (
-              <ul className="mt-3 space-y-2">
-                {existingAttachments.map((file, index) => (
-                  <li
-                    key={`existing-${file.id || file.url || file.name}-${index}`}
-                    className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
-                  >
-                    <FileText className="size-4 shrink-0 text-muted-foreground" />
-
-                    <span className="min-w-0 flex-1 truncate">
-                      {file.name || file.fileName || "Attachment"}
-                    </span>
-
-                    <button
-                      type="button"
-                      aria-label={`Remove ${file.name || "attachment"}`}
-                      className="rounded text-muted-foreground hover:text-destructive"
-                      onClick={() => removeExistingAttachment(index)}
-                    >
-                      <X className="size-4" />
-                    </button>
-                  </li>
-                ))}
-
-                {newFiles.map((file, index) => (
-                  <li
-                    key={`new-${file.name}-${file.lastModified}-${index}`}
-                    className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
-                  >
-                    <FileText className="size-4 shrink-0 text-muted-foreground" />
-
-                    <span className="min-w-0 flex-1 truncate">{file.name}</span>
-
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {formatFileSize(file.size)}
-                    </span>
-
-                    <button
-                      type="button"
-                      aria-label={`Remove ${file.name}`}
-                      className="rounded text-muted-foreground hover:text-destructive"
-                      onClick={() => removeNewFile(index)}
-                    >
-                      <X className="size-4" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {/* TAGS */}
-          <div>
-            <label className="mb-2 block text-sm font-medium">Tags</label>
-
-            <Input
-              value={tagInput}
-              placeholder="Type a tag and press Enter"
-              onChange={(e) => setTagInput(e.target.value)}
-              onKeyDown={handleTagKeyDown}
-              onBlur={() => addTags(tagInput)}
-            />
-
-            {tags.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-2">
-                {tags.map((tag) => (
-                  <Badge key={tag} variant="secondary" className="gap-1">
-                    {tag}
-
-                    <button
-                      type="button"
-                      aria-label={`Remove tag ${tag}`}
-                      className="rounded-full hover:text-destructive"
-                      onClick={() => removeTag(tag)}
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                ))}
+                {errors.categoryId && (
+                  <p className="mt-1 text-xs text-destructive">
+                    {errors.categoryId}
+                  </p>
+                )}
               </div>
-            )}
+
+              {/* TITLE */}
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Title
+                  <span className="text-destructive"> *</span>
+                </label>
+
+                <Input
+                  value={form.documentTitle}
+                  placeholder="Enter document title"
+                  onChange={(e) =>
+                    updateField(
+                      "documentTitle",
+                      e.target.value
+                    )
+                  }
+                />
+
+                {errors.documentTitle && (
+                  <p className="mt-1 text-xs text-destructive">
+                    {errors.documentTitle}
+                  </p>
+                )}
+              </div>
+
+              {/* DOCUMENT URL */}
+              <UrlField
+                label="Document URL"
+                value={form.documentUrl}
+                onChange={(value) => updateField("documentUrl", value)}
+                error={errors.documentUrl}
+                disabled={saving}
+              />
+
+              {/* DESCRIPTION */}
+              <div className="md:col-span-2 xl:col-span-4">
+                <label className="mb-2 block text-sm font-medium">
+                  Description
+                  <span className="text-destructive"> *</span>
+                </label>
+
+                <Textarea
+                  rows={2}
+                  placeholder="Enter description"
+                  value={form.description}
+                  onChange={(e) =>
+                    updateField(
+                      "description",
+                      e.target.value
+                    )
+                  }
+                />
+
+                {errors.description && (
+                  <p className="mt-1 text-xs text-destructive">
+                    {errors.description}
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
 
-          {/* STATUS */}
-          <div>
-            <label className="mb-2 block text-sm font-medium">
-              Status <span className="text-destructive">*</span>
-            </label>
-
-            <Select
-              value={form.status}
-              onValueChange={(value) => updateField("status", value)}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-
-              <SelectContent>
-                <SelectItem value="true">Active</SelectItem>
-                <SelectItem value="false">Inactive</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* DEFAULT */}
-          <div>
-            <label className="mb-2 block text-sm font-medium">
-              Default Document <span className="text-destructive">*</span>
-            </label>
-
-            <Select
-              value={form.isDefault}
-              onValueChange={(value) => updateField("isDefault", value)}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-
-              <SelectContent>
-                <SelectItem value="true">Yes</SelectItem>
-                <SelectItem value="false">No</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* CUSTOM FIELDS */}
+          {/* VERSIONING */}
           <div className="space-y-4 border-t pt-5">
             <div>
-              <h3 className="text-base font-semibold">Custom Fields</h3>
+              <h3 className="text-base font-semibold">
+                Versioning
+              </h3>
+
+              <p className="text-sm text-muted-foreground">
+                New version with document number.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+
+              {/* DOCUMENT NUMBER */}
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Document Number
+                  <span className="text-destructive"> *</span>
+                </label>
+
+                <Input
+                  value={form.documentNumber}
+                  placeholder="Enter document number"
+                  onChange={(e) =>
+                    updateField(
+                      "documentNumber",
+                      e.target.value
+                    )
+                  }
+                />
+
+                {errors.documentNumber && (
+                  <p className="mt-1 text-xs text-destructive">
+                    {errors.documentNumber}
+                  </p>
+                )}
+              </div>
+
+              {/* VERSION DOCUMENT URL */}
+              <UrlField
+                label="Document URL"
+                value={form.versionDocumentUrl}
+                onChange={(value) =>
+                  updateField("versionDocumentUrl", value)
+                }
+                error={errors.versionDocumentUrl}
+                disabled={saving}
+              />
+
+              {/* ISSUE DATE */}
+              <DateField
+                label="Issue Date"
+                value={form.issueDate}
+                onChange={(value) =>
+                  updateField("issueDate", value)
+                }
+                error={errors.issueDate}
+              />
+
+              {/* VALID UNTIL */}
+              <div>
+                <DateField
+                  label="Valid Until"
+                  value={form.validUntil}
+                  onChange={(value) => updateField("validUntil", value)}
+                  error={errors.validUntil}
+                  disabled={form.isLifetime}
+                  disabledDates={
+                    form.issueDate
+                      ? {
+                        before: new Date(
+                          parseDateValue(form.issueDate).getTime() + 24 * 60 * 60 * 1000
+                        ),
+                      }
+                      : undefined
+                  }
+                />
+
+                {/* LIFETIME */}
+                <div className="mt-3">
+                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                    <Checkbox
+                      checked={form.isLifetime}
+                      onCheckedChange={(checked) =>
+                        updateField("isLifetime", checked === true)
+                      }
+                    />
+                    Lifetime
+                  </label>
+                </div>
+              </div>
+
+              {/* DOCUMENT DESCRIPTION */}
+              <div className="md:col-span-2 xl:col-span-4">
+                <label className="mb-2 block text-sm font-medium">
+                  Document Description
+                </label>
+
+                <Textarea
+                  rows={3}
+                  placeholder="Enter document description"
+                  value={form.documentDescription}
+                  onChange={(e) =>
+                    updateField(
+                      "documentDescription",
+                      e.target.value
+                    )
+                  }
+                />
+              </div>
+
+              {/* ATTACHMENTS */}
+              <div className="md:col-span-2 xl:col-span-4">
+                <FileUpload
+                  value={newFiles}
+                  onFilesChange={setNewFiles}
+                  maxFiles={MAX_FILES}
+                  maxSize={MAX_FILE_SIZE}
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
+                  multiple
+                  label="Attachments"
+                  description="Drag and drop files here or browse"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* ADDITIONAL DETAILS */}
+          <div className="space-y-4 border-t pt-5">
+            <h3 className="text-base font-semibold">
+              Additional Details
+            </h3>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+
+              {/* TAGS */}
+              <div className="md:col-span-2">
+                <label className="mb-2 block text-sm font-medium">
+                  Tags
+                </label>
+
+                <Input
+                  value={tagInput}
+                  placeholder="Type a tag and press Enter"
+                  onChange={(e) =>
+                    setTagInput(e.target.value)
+                  }
+                  onKeyDown={handleTagKeyDown}
+                  onBlur={() => addTags(tagInput)}
+                />
+
+                {tags.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {tags.map((tag) => (
+                      <Badge
+                        key={tag}
+                        variant="secondary"
+                        className="gap-1"
+                      >
+                        {tag}
+
+                        <button
+                          type="button"
+                          aria-label={`Remove tag ${tag}`}
+                          className="rounded-full hover:text-destructive"
+                          onClick={() => removeTag(tag)}
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* STATUS */}
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Status
+                  <span className="text-destructive"> *</span>
+                </label>
+
+                <Select
+                  value={form.status}
+                  onValueChange={(value) =>
+                    updateField("status", value)
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+
+                  <SelectContent>
+                    <SelectItem value="true">
+                      Active
+                    </SelectItem>
+
+                    <SelectItem value="false">
+                      Inactive
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+
+          {/* CUSTOM FIELDS TEMPLATE */}
+          <div className="space-y-4 border-t pt-5">
+            <div>
+              <h3 className="text-base font-semibold">
+                Custom Fields
+              </h3>
 
               <p className="text-sm text-muted-foreground">
                 Additional document information.
@@ -1087,10 +1361,10 @@ export default function DocumentAddDialog({
               onChange={setCustomFields}
               onFieldsLoaded={(loadedFields) => {
                 setCustomFieldDefinitions(loadedFields);
-                setCustomFieldsReady(true);
               }}
             />
           </div>
+
         </DialogBody>
 
         <DialogFooter className="gap-2">
@@ -1103,7 +1377,11 @@ export default function DocumentAddDialog({
             Close
           </Button>
 
-          <Button type="button" onClick={handleSave} disabled={saving}>
+          <Button
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+          >
             {saving ? "Saving..." : "Save"}
           </Button>
         </DialogFooter>

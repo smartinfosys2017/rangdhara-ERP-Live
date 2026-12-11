@@ -1,18 +1,18 @@
+"use client";
 
-'use client';
+import { useEffect, useState } from "react";
+import { format, parseISO } from "date-fns";
+import { CalendarDays, Info, Search, X } from "lucide-react";
 
-import { useEffect, useState } from 'react';
-import { addDays, format, parseISO } from 'date-fns';
-import { Info, CalendarDays, Search, X, } from 'lucide-react';
-
-import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Calendar } from '@/components/ui/calendar';
+import { apiFetch } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
+} from "@/components/ui/popover";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Sheet,
   SheetBody,
@@ -21,24 +21,13 @@ import {
   SheetHeader,
   SheetTitle,
   SheetTrigger,
-} from '@/components/ui/sheet';
-import {
-  ToggleGroup,
-  ToggleGroupItem,
-} from '@/components/ui/toggle-group';
+} from "@/components/ui/sheet";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-} from '@/components/ui/tooltip';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-
+} from "@/components/ui/tooltip";
 
 const toDate = (value) => {
   if (!value) return undefined;
@@ -52,12 +41,35 @@ const toDateRange = (from, to) => ({
   to: toDate(to),
 });
 
-const toDateString = (date) =>
-  date ? format(date, 'yyyy-MM-dd') : '';
+const toDateString = (date) => (date ? format(date, "yyyy-MM-dd") : "");
 
-const DateRangeFilter = ({ label, date, setDate }) => (
-  <div className="flex flex-col gap-2.5 px-5">
+const FilterLabel = ({ label, tooltip }) => (
+  <div className="flex items-center gap-1.5">
     <span className="text-sm font-medium text-mono">{label}</span>
+
+    {tooltip && (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            className="inline-flex items-center text-muted-foreground hover:text-foreground"
+            aria-label={`${label} info`}
+          >
+            <Info className="size-4" />
+          </button>
+        </TooltipTrigger>
+
+        <TooltipContent>
+          <p>{tooltip}</p>
+        </TooltipContent>
+      </Tooltip>
+    )}
+  </div>
+);
+
+const DateRangeFilter = ({ label, date, setDate, tooltip }) => (
+  <div className="flex flex-col gap-2.5 px-5">
+    <FilterLabel label={label} tooltip={tooltip} />
 
     <Popover>
       <PopoverTrigger asChild>
@@ -71,11 +83,11 @@ const DateRangeFilter = ({ label, date, setDate }) => (
           {date?.from ? (
             date.to ? (
               <span>
-                {format(date.from, 'LLL dd, y')} -{' '}
-                {format(date.to, 'LLL dd, y')}
+                {format(date.from, "LLL dd, y")} -{" "}
+                {format(date.to, "LLL dd, y")}
               </span>
             ) : (
-              format(date.from, 'LLL dd, y')
+              format(date.from, "LLL dd, y")
             )
           ) : (
             <span>Select date range</span>
@@ -96,25 +108,43 @@ const DateRangeFilter = ({ label, date, setDate }) => (
   </div>
 );
 
-const UserFilter = ({ label, value, onChange, users }) => (
+const UserFilter = ({ label, value, onChange, users, tooltip }) => (
   <div className="flex flex-col gap-2.5 px-5">
-    <span className="text-sm font-medium text-mono">{label}</span>
+    <FilterLabel label={label} tooltip={tooltip} />
 
-    <Select value={value || 'all'} onValueChange={onChange}>
-      <SelectTrigger className="w-full">
-        <SelectValue placeholder={`Select ${label}`} />
-      </SelectTrigger>
+    <select
+      value={value || "all"}
+      onChange={(e) => onChange(e.target.value === "all" ? "" : e.target.value)}
+      className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+    >
+      <option value="all">All Users</option>
 
-      <SelectContent>
-        <SelectItem value="all">All</SelectItem>
+      {users.map((user) => (
+        <option key={user.id} value={user.id}>
+          {user.name}
+        </option>
+      ))}
+    </select>
+  </div>
+);
 
-        {users.map((user) => (
-          <SelectItem key={user.id} value={user.id}>
-            {user.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+const DepartmentFilter = ({ value, onChange, departments, tooltip }) => (
+  <div className="flex flex-col gap-2.5 px-5">
+    <FilterLabel label="Department" tooltip={tooltip} />
+
+    <select
+      value={value || "all"}
+      onChange={(e) => onChange(e.target.value === "all" ? "" : e.target.value)}
+      className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+    >
+      <option value="all">All Departments</option>
+
+      {departments.map((department) => (
+        <option key={department.id} value={String(department.id)}>
+          {department.name}
+        </option>
+      ))}
+    </select>
   </div>
 );
 
@@ -122,6 +152,8 @@ export function StoreClientFiltersSheet({
   trigger,
   statusFilter,
   setStatusFilter,
+  departmentFilter,
+  setDepartmentFilter,
   createdFrom,
   setCreatedFrom,
   createdTo,
@@ -140,37 +172,75 @@ export function StoreClientFiltersSheet({
 }) {
   const [open, setOpen] = useState(false);
   const [users, setUsers] = useState([]);
+  const [departments, setDepartments] = useState([]);
 
-  const [draftStatus, setDraftStatus] = useState(statusFilter || 'all');
+  const [draftStatus, setDraftStatus] = useState(statusFilter || "all");
+  const [draftDepartment, setDraftDepartment] = useState(
+    departmentFilter || "",
+  );
+  const [draftCreatedBy, setDraftCreatedBy] = useState(createdByFilter || "");
+  const [draftUpdatedBy, setDraftUpdatedBy] = useState(updatedByFilter || "");
 
-  const [createdDate, setCreatedDate] = useState(
-    () => toDateRange(createdFrom, createdTo),
+  const [createdDate, setCreatedDate] = useState(() =>
+    toDateRange(createdFrom, createdTo),
   );
 
-  const [draftCreatedBy, setDraftCreatedBy] = useState(
-    createdByFilter || 'all',
+  const [updatedDate, setUpdatedDate] = useState(() =>
+    toDateRange(updatedFrom, updatedTo),
   );
 
-  const [draftUpdatedBy, setDraftUpdatedBy] = useState(
-    updatedByFilter || 'all',
-  );
+  // Fetch users and departments when the sheet opens.
+  useEffect(() => {
+    if (!open) return;
 
-  const [updatedDate, setUpdatedDate] = useState(
-    () => toDateRange(updatedFrom, updatedTo),
-  );
+    let cancelled = false;
+
+    const fetchOptions = async () => {
+      try {
+        const [usersRes, deptRes] = await Promise.all([
+          apiFetch("/api/inventory/filter-users", { cache: "no-store" }),
+          apiFetch("/api/hr/departments?page=1&limit=100&sort=name&dir=asc", {
+            cache: "no-store",
+          }),
+        ]);
+
+        const usersResult = await usersRes.json().catch(() => ({}));
+        const deptResult = await deptRes.json().catch(() => ({}));
+
+        if (!cancelled && usersRes.ok && usersResult.success) {
+          setUsers(usersResult.data || []);
+        }
+
+        if (!cancelled && deptRes.ok && deptResult.success) {
+          setDepartments(deptResult.data || []);
+        }
+      } catch (error) {
+        console.error("Failed to fetch filter options:", error);
+      }
+    };
+
+    void fetchOptions();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   // Refresh draft values whenever the sheet opens.
   useEffect(() => {
     if (!open) return;
 
-    setDraftStatus(statusFilter || 'all');
+    setDraftStatus(statusFilter || "all");
+    setDraftDepartment(departmentFilter || "");
+    setDraftCreatedBy(createdByFilter || "");
+    setDraftUpdatedBy(updatedByFilter || "");
+
     setCreatedDate(toDateRange(createdFrom, createdTo));
     setUpdatedDate(toDateRange(updatedFrom, updatedTo));
-    setDraftCreatedBy(createdByFilter || 'all');
-    setDraftUpdatedBy(updatedByFilter || 'all');
   }, [
     open,
     statusFilter,
+    departmentFilter,
     createdFrom,
     createdTo,
     updatedFrom,
@@ -180,25 +250,37 @@ export function StoreClientFiltersSheet({
   ]);
 
   const handleReset = () => {
-    setDraftStatus('all');
+    setDraftStatus("all");
+    setDraftDepartment("");
+    setDraftCreatedBy("");
+    setDraftUpdatedBy("");
+
     setCreatedDate({ from: undefined, to: undefined });
     setUpdatedDate({ from: undefined, to: undefined });
-    setDraftCreatedBy('all');
-    setDraftUpdatedBy('all');
 
-    setStatusFilter('all');
-    setCreatedFrom('');
-    setCreatedTo('');
-    setUpdatedFrom('');
-    setUpdatedTo('');
-    setCreatedByFilter('');
-    setUpdatedByFilter('');
-    setSearchInput("");
+    setStatusFilter("all");
+    setDepartmentFilter?.("");
+    setCreatedByFilter("");
+    setUpdatedByFilter("");
+
+    setCreatedFrom("");
+    setCreatedTo("");
+    setUpdatedFrom("");
+    setUpdatedTo("");
+    if (handleSearch) {
+      handleSearch("");
+    } else {
+      setSearchInput?.("");
+    }
     setOpen(false);
   };
 
   const handleApply = () => {
-    setStatusFilter(draftStatus || 'all');
+    setStatusFilter(draftStatus || "all");
+    setDepartmentFilter?.(draftDepartment);
+
+    setCreatedByFilter(draftCreatedBy);
+    setUpdatedByFilter(draftUpdatedBy);
 
     setCreatedFrom(toDateString(createdDate?.from));
     setCreatedTo(toDateString(createdDate?.to));
@@ -206,14 +288,7 @@ export function StoreClientFiltersSheet({
     setUpdatedFrom(toDateString(updatedDate?.from));
     setUpdatedTo(toDateString(updatedDate?.to));
 
-    setCreatedByFilter(
-      draftCreatedBy === 'all' ? '' : draftCreatedBy,
-    );
-
-    setUpdatedByFilter(
-      draftUpdatedBy === 'all' ? '' : draftUpdatedBy,
-    );
-
+    handleSearch?.(searchInput || "");
     setOpen(false);
   };
 
@@ -223,59 +298,84 @@ export function StoreClientFiltersSheet({
 
       <SheetContent className="sm:w-[320px] sm:max-w-none inset-5 start-auto h-auto rounded-lg p-0 [&_[data-slot=sheet-close]]:top-4.5 [&_[data-slot=sheet-close]]:end-5">
         <SheetHeader className="border-b border-border px-5 py-3.5">
-          <SheetTitle>Filter Position</SheetTitle>
+          <SheetTitle>Filter Job Position/Designation</SheetTitle>
         </SheetHeader>
 
         <SheetBody className="py-0">
           <ScrollArea className="h-[calc(100dvh-11.5rem)]">
             {/* SEARCH */}
             <div className="px-5 pt-5">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
 
-                <input
-                  type="text"
-                  value={searchInput}
-                  onChange={(event) => setSearchInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      handleSearch(event);
-                      setOpen(false);
-                    }
-                  }}
-                  placeholder="Search position"
-                  className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-9 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  autoComplete="off"
-                />
-
-                {searchInput.length > 0 && (
-                  <button
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => {
-                      setSearchInput("");
-                      setOpen(false);
+                  <input
+                    type="text"
+                    value={searchInput || ""}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (handleSearch) {
+                        handleSearch(value);
+                      } else {
+                        setSearchInput?.(value);
+                      }
                     }}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="size-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-            <div className="space-y-4 px-5 pt-5">
-              <div className="flex items-center gap-1">
-                <span className="text-sm font-medium">Status</span>
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        handleSearch?.(searchInput || "");
+                        setOpen(false);
+                      }
+                    }}
+                    placeholder="Search job position/designation"
+                    className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-9 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    autoComplete="off"
+                  />
+
+                  {(searchInput || "").length > 0 && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        if (handleSearch) {
+                          handleSearch("");
+                        } else {
+                          setSearchInput?.("");
+                        }
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </div>
 
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Info className="size-4 text-muted-foreground" />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-8 shrink-0"
+                      aria-label="Search job position/designation info"
+                    >
+                      <Info className="size-4" />
+                    </Button>
                   </TooltipTrigger>
 
                   <TooltipContent>
-                    <p>Filter position by status.</p>
+                    <p>
+                      Search by job position/designation, department,
+                      description, or custom fields.
+                    </p>
                   </TooltipContent>
                 </Tooltip>
+              </div>
+            </div>
+
+            <div className="space-y-4 px-5 pt-5">
+              <div className="flex items-center gap-1">
+                <span className="text-sm font-medium">Status</span>
               </div>
 
               <ToggleGroup
@@ -296,27 +396,31 @@ export function StoreClientFiltersSheet({
             <div className="my-5 border-b border-border" />
 
             <div className="space-y-5 pb-5">
+              <DepartmentFilter
+                value={draftDepartment}
+                onChange={setDraftDepartment}
+                departments={departments}
+              />
+
               <DateRangeFilter
                 label="Created Date"
                 date={createdDate}
                 setDate={setCreatedDate}
               />
+
               <UserFilter
                 label="Created By"
                 value={draftCreatedBy}
                 onChange={setDraftCreatedBy}
                 users={users}
               />
-            </div>
 
-            <div className="my-5 border-b border-border" />
-
-            <div className="space-y-5 pb-5">
               <DateRangeFilter
                 label="Updated Date"
                 date={updatedDate}
                 setDate={setUpdatedDate}
               />
+
               <UserFilter
                 label="Updated By"
                 value={draftUpdatedBy}
@@ -337,11 +441,7 @@ export function StoreClientFiltersSheet({
             Reset
           </Button>
 
-          <Button
-            type="button"
-            className="basis-1/2"
-            onClick={handleApply}
-          >
+          <Button type="button" className="basis-1/2" onClick={handleApply}>
             Apply
           </Button>
         </SheetFooter>

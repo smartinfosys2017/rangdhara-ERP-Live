@@ -90,7 +90,7 @@ export default function SettingsPage() {
   }
 
   // =====================================================
-  // SYNC LOCAL → LIVE
+  // SYNC LOCAL - LIVE
   // =====================================================
   async function handleSync() {
     if (syncing || switching || importing || runningCron) {
@@ -286,7 +286,7 @@ export default function SettingsPage() {
           </div>
         )}
 
-        {/* Local → Live Sync Button */}
+        {/* Local - Live Sync Button */}
         <div className="pt-2">
           <button
             type="button"
@@ -299,7 +299,7 @@ export default function SettingsPage() {
           >
             {syncing
               ? '⏳ Synchronizing...'
-              : '🔄 Sync Local → Live'}
+              : '🔄 Sync Local - Live'}
           </button>
         </div>
 

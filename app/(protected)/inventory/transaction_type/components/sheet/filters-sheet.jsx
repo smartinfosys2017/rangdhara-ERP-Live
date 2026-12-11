@@ -2,8 +2,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { format, parseISO } from 'date-fns';
-import { Info, CalendarDays, Search, X, } from 'lucide-react';
+import {
+  format,
+  parseISO,
+  startOfDay,
+  startOfMonth,
+  endOfMonth,
+  subDays,
+  subMonths,
+} from "date-fns";
+import { BookmarkPlus, CalendarDays, Info, Search, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -24,7 +32,13 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet';
-
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   ToggleGroup,
   ToggleGroupItem,
@@ -40,7 +54,6 @@ const toDate = (value) => {
   if (!value) return undefined;
 
   const parsed = parseISO(value);
-
   return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 };
 
@@ -49,78 +62,235 @@ const toDateRange = (from, to) => ({
   to: toDate(to),
 });
 
-const toDateString = (date) =>
-  date ? format(date, 'yyyy-MM-dd') : '';
+const toDateString = (date) => (date ? format(date, "yyyy-MM-dd") : "");
 
-const DateRangeFilter = ({ label, date, setDate }) => (
-  <div className="flex flex-col gap-2.5 px-5">
-    <span className="text-sm font-medium text-mono">{label}</span>
 
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full justify-start gap-2 font-normal"
-        >
-          <CalendarDays className="size-4 shrink-0" />
+const getPresetDateRange = (presetKey) => {
+  const today = startOfDay(new Date());
 
-          {date?.from ? (
-            date.to ? (
-              <span>
-                {format(date.from, 'LLL dd, y')} -{' '}
-                {format(date.to, 'LLL dd, y')}
-              </span>
+  switch (presetKey) {
+    case "today":
+      return { from: today, to: today };
+
+    case "yesterday": {
+      const yesterday = subDays(today, 1);
+      return { from: yesterday, to: yesterday };
+    }
+
+    case "7d":
+      return { from: subDays(today, 7), to: today };
+
+    case "30d":
+      return { from: subDays(today, 29), to: today };
+
+    case "thisMonth":
+      return { from: startOfMonth(today), to: today };
+
+    case "previousMonth": {
+      const previousMonth = subMonths(today, 1);
+      return {
+        from: startOfMonth(previousMonth),
+        to: endOfMonth(previousMonth),
+      };
+    }
+
+    case "12m":
+      return { from: subMonths(today, 12), to: today };
+
+    default:
+      return { from: undefined, to: undefined };
+  }
+};
+
+const detectDatePreset = (dateRange) => {
+  const fromStr = toDateString(dateRange?.from);
+  const toStr = toDateString(dateRange?.to);
+
+  if (!fromStr && !toStr) return "any";
+
+  const presets = [
+    "today",
+    "yesterday",
+    "7d",
+    "30d",
+    "thisMonth",
+    "previousMonth",
+    "12m",
+  ];
+
+  for (const presetKey of presets) {
+    const range = getPresetDateRange(presetKey);
+
+    if (
+      fromStr === toDateString(range.from) &&
+      toStr === toDateString(range.to)
+    ) {
+      return presetKey;
+    }
+  }
+
+  return "custom";
+};
+
+const DateRangeFilter = ({ label, date, setDate }) => {
+  const [preset, setPreset] = useState(() => detectDatePreset(date));
+  const [calendarOpen, setCalendarOpen] = useState(false);
+
+  const today = startOfDay(new Date());
+  const previousMonth = subMonths(today, 1);
+
+  useEffect(() => {
+    setPreset(detectDatePreset(date));
+  }, [date?.from, date?.to]);
+
+  const handlePresetChange = (nextPreset) => {
+    if (!nextPreset) return;
+
+    setPreset(nextPreset);
+
+    if (nextPreset === "any") {
+      setDate({ from: undefined, to: undefined });
+      setCalendarOpen(false);
+      return;
+    }
+
+    if (nextPreset === "custom") {
+      setCalendarOpen(true);
+      return;
+    }
+
+    setDate(getPresetDateRange(nextPreset));
+    setCalendarOpen(false);
+  };
+
+  return (
+    <div className="flex flex-col gap-2.5 px-5">
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-medium text-mono">
+          {label}
+        </span>
+
+        {(date?.from || date?.to) && (
+          <button
+            type="button"
+            onClick={() => {
+              setPreset("any");
+              setDate({ from: undefined, to: undefined });
+              setCalendarOpen(false);
+            }}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
+      {/* Date Preset Dropdown */}
+      <Select
+        value={preset || "any"}
+        onValueChange={handlePresetChange}
+      >
+        <SelectTrigger className="w-full">
+          <SelectValue placeholder="Select date range" />
+        </SelectTrigger>
+
+        <SelectContent>
+          <SelectItem value="any">Any Time</SelectItem>
+          <SelectItem value="today">Today</SelectItem>
+          <SelectItem value="yesterday">Yesterday</SelectItem>
+          <SelectItem value="7d">Last 7 Days</SelectItem>
+          <SelectItem value="30d">Last 30 Days</SelectItem>
+
+          <SelectItem value="thisMonth">
+            This Month - {format(today, "MMM")}
+          </SelectItem>
+
+          <SelectItem value="previousMonth">
+            Previous Month - {format(previousMonth, "MMM")}
+          </SelectItem>
+
+          <SelectItem value="12m">Last 12 Months</SelectItem>
+          <SelectItem value="custom">Custom</SelectItem>
+        </SelectContent>
+      </Select>
+
+      {/* Custom Calendar */}
+      <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full justify-start gap-2 font-normal"
+          >
+            <CalendarDays className="size-4 shrink-0" />
+
+            {date?.from ? (
+              date?.to ? (
+                <span className="truncate">
+                  {format(date.from, "LLL dd, y")} -{" "}
+                  {format(date.to, "LLL dd, y")}
+                </span>
+              ) : (
+                <span className="truncate">
+                  {format(date.from, "LLL dd, y")}
+                </span>
+              )
             ) : (
-              format(date.from, 'LLL dd, y')
-            )
-          ) : (
-            <span>Select date range</span>
-          )}
-        </Button>
-      </PopoverTrigger>
+              <span className="text-muted-foreground">
+                Select custom date range
+              </span>
+            )}
+          </Button>
+        </PopoverTrigger>
 
-      <PopoverContent className="w-auto p-0" align="start">
-        <Calendar
-          mode="range"
-          defaultMonth={date?.from}
-          selected={date}
-          onSelect={setDate}
-          numberOfMonths={2}
-        />
-      </PopoverContent>
-    </Popover>
-  </div>
-);
+        <PopoverContent className="w-auto p-0" align="start">
+          <Calendar
+            mode="range"
+            defaultMonth={date?.from}
+            selected={date}
+            onSelect={(nextRange) => {
+              setDate(
+                nextRange || {
+                  from: undefined,
+                  to: undefined,
+                }
+              );
 
-const UserFilter = ({
-  label,
-  value,
-  onChange,
-  users,
-  loading,
-}) => (
+              setPreset(
+                detectDatePreset(nextRange) || "custom"
+              );
+
+              if (nextRange?.from && nextRange?.to) {
+                setCalendarOpen(false);
+              }
+            }}
+            numberOfMonths={2}
+          />
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+};
+
+const UserFilter = ({ label, value, onChange, users }) => (
   <div className="flex flex-col gap-2.5 px-5">
     <span className="text-sm font-medium text-mono">{label}</span>
 
-    <select
-      value={value || 'all'}
-      onChange={(e) =>
-        onChange(e.target.value === 'all' ? '' : e.target.value)
-      }
-      disabled={loading}
-      className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-    >
-      <option value="all">
-        {loading ? 'Loading users...' : 'All'}
-      </option>
+    <Select value={value || "all"} onValueChange={onChange}>
+      <SelectTrigger className="w-full">
+        <SelectValue placeholder={`Select ${label}`} />
+      </SelectTrigger>
 
-      {users.map((user) => (
-        <option key={user.id} value={user.id}>
-          {user.name}
-        </option>
-      ))}
-    </select>
+      <SelectContent>
+        <SelectItem value="all">All</SelectItem>
+
+        {users.map((user) => (
+          <SelectItem key={user.id} value={user.id}>
+            {user.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   </div>
 );
 
@@ -139,83 +309,61 @@ export function StoreClientFiltersSheet({
   setUpdatedFrom,
   updatedTo,
   setUpdatedTo,
-
-  createdBy,
-  setCreatedBy,
-
-  updatedBy,
-  setUpdatedBy,
+  createdByFilter,
+  setCreatedByFilter,
+  updatedByFilter,
+  setUpdatedByFilter,
   searchInput,
   setSearchInput,
+  setSearchQuery,
   handleSearch,
+  onSaveReportTemplate,
 }) {
   const [open, setOpen] = useState(false);
 
   const [users, setUsers] = useState([]);
-  const [usersLoading, setUsersLoading] = useState(false);
 
-  const [draftStatus, setDraftStatus] = useState(statusFilter || 'all');
+  const [draftStatus, setDraftStatus] = useState(statusFilter || "all");
 
-  const [draftCreatedBy, setDraftCreatedBy] = useState(createdBy || '');
-  const [draftUpdatedBy, setDraftUpdatedBy] = useState(updatedBy || '');
+  const [createdDate, setCreatedDate] = useState(() => toDateRange(createdFrom, createdTo),);
 
-  const [createdDate, setCreatedDate] = useState(() =>
-    toDateRange(createdFrom, createdTo),
-  );
+  const [updatedDate, setUpdatedDate] = useState(() => toDateRange(updatedFrom, updatedTo),);
 
-  const [updatedDate, setUpdatedDate] = useState(() =>
-    toDateRange(updatedFrom, updatedTo),
-  );
+  const [draftCreatedBy, setDraftCreatedBy] = useState(createdByFilter || "all",);
 
-  // Fetch users for Created By and Updated By dropdowns.
+  const [draftUpdatedBy, setDraftUpdatedBy] = useState(updatedByFilter || "all",);
+
+  //Fetch administrator users when the sheet opens.
   useEffect(() => {
-    let isMounted = true;
+    if (!open) return;
 
     const fetchUsers = async () => {
       try {
-        setUsersLoading(true);
-
-        const response = await fetch('/api/inventory/filter-users');
+        const response = await fetch("/api/inventory/filter-users");
         const result = await response.json();
 
-        if (!response.ok || !result.success) {
-          throw new Error(result.message || 'Failed to fetch users.');
-        }
-
-        if (isMounted) {
+        if (response.ok && result.success) {
           setUsers(result.data || []);
+        } else {
+          console.error("Failed to fetch filter users:", result.message);
         }
       } catch (error) {
-        console.error('Failed to fetch filter users:', error);
-
-        if (isMounted) {
-          setUsers([]);
-        }
-      } finally {
-        if (isMounted) {
-          setUsersLoading(false);
-        }
+        console.error("Error fetching filter users:", error);
       }
     };
 
     fetchUsers();
+  }, [open]);
 
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // Refresh draft values whenever the sheet opens.
+  // Refresh draft values whenever the sheet opens. 
   useEffect(() => {
     if (!open) return;
 
-    setDraftStatus(statusFilter || 'all');
-
-    setDraftCreatedBy(createdBy || '');
-    setDraftUpdatedBy(updatedBy || '');
-
+    setDraftStatus(statusFilter || "all");
     setCreatedDate(toDateRange(createdFrom, createdTo));
     setUpdatedDate(toDateRange(updatedFrom, updatedTo));
+    setDraftCreatedBy(createdByFilter || "all");
+    setDraftUpdatedBy(updatedByFilter || "all");
   }, [
     open,
     statusFilter,
@@ -223,47 +371,31 @@ export function StoreClientFiltersSheet({
     createdTo,
     updatedFrom,
     updatedTo,
-    createdBy,
-    updatedBy,
+    createdByFilter,
+    updatedByFilter,
   ]);
 
-  // Reset all filters.
   const handleReset = () => {
-    setDraftStatus('all');
+    setDraftStatus("all");
+    setCreatedDate({ from: undefined, to: undefined });
+    setUpdatedDate({ from: undefined, to: undefined });
+    setDraftCreatedBy("all");
+    setDraftUpdatedBy("all");
 
-    setDraftCreatedBy('');
-    setDraftUpdatedBy('');
-
-    setCreatedDate({
-      from: undefined,
-      to: undefined,
-    });
-
-    setUpdatedDate({
-      from: undefined,
-      to: undefined,
-    });
-
-    setStatusFilter('all');
-
-    setCreatedBy('');
-    setUpdatedBy('');
-
-    setCreatedFrom('');
-    setCreatedTo('');
-
-    setUpdatedFrom('');
-    setUpdatedTo('');
+    setStatusFilter("all");
+    setCreatedFrom("");
+    setCreatedTo("");
+    setUpdatedFrom("");
+    setUpdatedTo("");
+    setCreatedByFilter("");
+    setUpdatedByFilter("");
     setSearchInput("");
+    setSearchQuery?.("");
     setOpen(false);
   };
 
-  // Apply selected filters.
   const handleApply = () => {
-    setStatusFilter(draftStatus || 'all');
-
-    setCreatedBy(draftCreatedBy);
-    setUpdatedBy(draftUpdatedBy);
+    setStatusFilter(draftStatus || "all");
 
     setCreatedFrom(toDateString(createdDate?.from));
     setCreatedTo(toDateString(createdDate?.to));
@@ -271,22 +403,39 @@ export function StoreClientFiltersSheet({
     setUpdatedFrom(toDateString(updatedDate?.from));
     setUpdatedTo(toDateString(updatedDate?.to));
 
+    setCreatedByFilter(draftCreatedBy === "all" ? "" : draftCreatedBy);
+    setUpdatedByFilter(draftUpdatedBy === "all" ? "" : draftUpdatedBy);
+
+    handleSearch?.();
     setOpen(false);
+  };
+  const handleReportTemplate = () => {
+    const draftFilters = {
+      search: searchInput?.trim() || "",
+      status: draftStatus || "all",
+      createdFrom: toDateString(createdDate?.from),
+      createdTo: toDateString(createdDate?.to),
+      updatedFrom: toDateString(updatedDate?.from),
+      updatedTo: toDateString(updatedDate?.to),
+      createdBy: draftCreatedBy === "all" ? "" : draftCreatedBy,
+      updatedBy: draftUpdatedBy === "all" ? "" : draftUpdatedBy,
+    };
+
+    setOpen(false);
+    onSaveReportTemplate?.(draftFilters);
   };
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>{trigger}</SheetTrigger>
 
-      <SheetContent
-        className="sm:w-[320px] sm:max-w-none inset-5 start-auto h-auto rounded-lg p-0 [&_[data-slot=sheet-close]]:top-4.5 [&_[data-slot=sheet-close]]:end-5"
-      >
-        <SheetHeader className="border-b border-border px-5 py-3.5">
+      <SheetContent className="flex flex-col gap-0 overflow-hidden sm:w-[340px] sm:max-w-none inset-5 start-auto h-[calc(100dvh-2.5rem)] rounded-lg p-0 [&_[data-slot=sheet-close]]:top-4.5 [&_[data-slot=sheet-close]]:end-5">
+        <SheetHeader className="shrink-0 border-b border-border px-5 py-3.5">
           <SheetTitle>Filter Transaction Type</SheetTitle>
         </SheetHeader>
 
-        <SheetBody className="py-0">
-          <ScrollArea className="h-[calc(100dvh-11.5rem)]">
+        <SheetBody className="flex-1 min-h-0 overflow-hidden py-0">
+          <ScrollArea className="h-full">
             {/* SEARCH */}
             <div className="px-5 pt-5">
               <div className="relative">
@@ -313,7 +462,7 @@ export function StoreClientFiltersSheet({
                     aria-label="Clear search"
                     onClick={() => {
                       setSearchInput("");
-                      setOpen(false);
+                      setSearchQuery?.("");
                     }}
                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
                   >
@@ -376,8 +525,8 @@ export function StoreClientFiltersSheet({
                 value={draftCreatedBy}
                 onChange={setDraftCreatedBy}
                 users={users}
-                loading={usersLoading}
               />
+              <div className="my-5 border-b border-border" />
               <DateRangeFilter
                 label="Updated Date"
                 date={updatedDate}
@@ -389,28 +538,35 @@ export function StoreClientFiltersSheet({
                 value={draftUpdatedBy}
                 onChange={setDraftUpdatedBy}
                 users={users}
-                loading={usersLoading}
               />
             </div>
           </ScrollArea>
         </SheetBody>
 
-        <SheetFooter className="flex flex-row gap-3 border-t border-border px-5 py-3.5">
-          <Button
-            type="button"
-            variant="outline"
-            className="basis-1/2"
-            onClick={handleReset}
-          >
-            Reset
-          </Button>
+        <SheetFooter className="shrink-0 !flex !flex-col !items-stretch !justify-start gap-2.5 border-t border-border bg-background px-5 py-4 !space-x-0">
+          <div className="grid w-full grid-cols-2 gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={handleReset}
+            >
+              Reset
+            </Button>
+
+            <Button type="button" className="w-full" onClick={handleApply}>
+              Apply
+            </Button>
+          </div>
 
           <Button
             type="button"
-            className="basis-1/2"
-            onClick={handleApply}
+            variant="outline"
+            className="w-full justify-center gap-2 border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary"
+            onClick={handleReportTemplate}
           >
-            Apply
+            <BookmarkPlus className="size-4" />
+            <span>Save as Report Template</span>
           </Button>
         </SheetFooter>
       </SheetContent>

@@ -30,6 +30,7 @@ import { apiFetch } from "@/lib/api";
 import { can } from "@/lib/permissions";
 
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
@@ -67,6 +68,8 @@ import {
 } from '@/components/ui/tooltip';
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
+import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 
 import ShiftAddDialog from "./shift-add-dialog";
 import ShiftEditDialog from "./shift-edit-dialog";
@@ -163,6 +166,7 @@ const getShiftReportColumns = (customFieldKeys = []) => [
   { key: "fullDayMinutes", label: "Full Day (min)" },
   { key: "description", label: "Description" },
   { key: "status", label: "Status" },
+  { key: "isDefault", label: "Default" },
 
   ...customFieldKeys.map((key) => ({
     key: `customFields.${key}`,
@@ -200,6 +204,9 @@ const getShiftReportValue = (shift, key) => {
 
     case "status":
       return isShiftActive(shift.status) ? "Active" : "Inactive";
+
+    case "isDefault":
+      return shift.isDefault ? "Yes" : "No";
 
     case "createdAt":
     case "updatedAt":
@@ -279,7 +286,7 @@ const createShiftNotification = async ({
             : null,
         entityType: "shift",
         entityName: shiftName || "Shift",
-        url: "/hr/Shift",
+        url: "/hr/Masters/Shift",
       }),
     });
 
@@ -342,14 +349,25 @@ export default function ShiftList() {
 
   const [sorting, setSorting] = useState([
     {
-      id: "createdAt",
-      desc: true,
+      id: "name",
+      desc: false,
     },
   ]);
 
   // Search and filters
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+
+  const [nameFilter, setNameFilter] = useState("");
+  const [inTimeFilter, setInTimeFilter] = useState("");
+  const [outTimeFilter, setOutTimeFilter] = useState("");
+  const [crossesMidnightFilter, setCrossesMidnightFilter] = useState("");
+  const [graceTimeFilter, setGraceTimeFilter] = useState("");
+  const [earlyInMinutesFilter, setEarlyInMinutesFilter] = useState("");
+  const [lateOutMinutesFilter, setLateOutMinutesFilter] = useState("");
+  const [halfDayMinutesFilter, setHalfDayMinutesFilter] = useState("");
+  const [fullDayMinutesFilter, setFullDayMinutesFilter] = useState("");
+  const [isDefaultFilter, setIsDefaultFilter] = useState("");
 
   const [statusFilter, setStatusFilter] = useState("all");
   const [createdFrom, setCreatedFrom] = useState("");
@@ -529,6 +547,16 @@ export default function ShiftList() {
         page: String(page),
         limit: String(limit),
         query: searchQuery,
+        name: nameFilter,
+        inTime: inTimeFilter,
+        outTime: outTimeFilter,
+        crossesMidnight: crossesMidnightFilter,
+        graceTime: graceTimeFilter,
+        earlyInMinutes: earlyInMinutesFilter,
+        lateOutMinutes: lateOutMinutesFilter,
+        halfDayMinutes: halfDayMinutesFilter,
+        fullDayMinutes: fullDayMinutesFilter,
+        isDefault: isDefaultFilter,
         status: statusFilter,
         createdBy: createdByFilter,
         updatedBy: updatedByFilter,
@@ -536,11 +564,21 @@ export default function ShiftList() {
         createdTo,
         updatedFrom,
         updatedTo,
-        sort: sorting?.[0]?.id || "createdAt",
+        sort: sorting?.[0]?.id || "name",
         dir: sorting?.[0]?.desc ? "desc" : "asc",
       }),
     [
       searchQuery,
+      nameFilter,
+      inTimeFilter,
+      outTimeFilter,
+      crossesMidnightFilter,
+      graceTimeFilter,
+      earlyInMinutesFilter,
+      lateOutMinutesFilter,
+      halfDayMinutesFilter,
+      fullDayMinutesFilter,
+      isDefaultFilter,
       statusFilter,
       createdByFilter,
       updatedByFilter,
@@ -588,6 +626,16 @@ export default function ShiftList() {
       pagination,
       sorting,
       searchQuery,
+      nameFilter,
+      inTimeFilter,
+      outTimeFilter,
+      crossesMidnightFilter,
+      graceTimeFilter,
+      earlyInMinutesFilter,
+      lateOutMinutesFilter,
+      halfDayMinutesFilter,
+      fullDayMinutesFilter,
+      isDefaultFilter,
       statusFilter,
       createdByFilter,
       updatedByFilter,
@@ -668,6 +716,32 @@ export default function ShiftList() {
         ],
     );
   }, [allCurrentPageSelected, currentPageIds]);
+
+  // Clear selection when the page or filters change.
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [
+    pagination.pageIndex,
+    pagination.pageSize,
+    searchQuery,
+    nameFilter,
+    inTimeFilter,
+    outTimeFilter,
+    crossesMidnightFilter,
+    graceTimeFilter,
+    earlyInMinutesFilter,
+    lateOutMinutesFilter,
+    halfDayMinutesFilter,
+    fullDayMinutesFilter,
+    isDefaultFilter,
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+  ]);
 
   /* -----------------------------------------------------
      REFRESH SHIFTS
@@ -757,6 +831,7 @@ export default function ShiftList() {
         "Full Day (min)": shift.fullDayMinutes ?? 480,
         Description: shift.description || "",
         Status: isShiftActive(shift.status) ? "Active" : "Inactive",
+        Default: shift.isDefault ? "Yes" : "No",
       };
 
       customFieldKeys.forEach((key) => {
@@ -1096,131 +1171,247 @@ export default function ShiftList() {
     setSearchQuery(value.trim());
   }, []);
   /* -----------------------------------------------------
+     SINGLE SHIFT STATUS
+  ----------------------------------------------------- */
+
+  const handleToggleShiftStatus = useCallback(
+    async (shift) => {
+      if (!(canManage || canEdit)) {
+        toast.error("You do not have permission to change shift status");
+        return;
+      }
+
+      const nextStatus = !isShiftActive(shift.status);
+
+      try {
+        const response = await apiFetch("/api/hr/Shift", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            id: shift.id,
+            status: nextStatus,
+          }),
+        });
+
+        const result = await response.json().catch(() => ({}));
+
+        if (!response.ok || result.success === false) {
+          throw new Error(result.message || "Status update failed.");
+        }
+
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="success" close={false}>
+              <AlertIcon>
+                <RiCheckboxCircleFill />
+              </AlertIcon>
+              <AlertTitle>
+                {`${shift.name} marked ${nextStatus ? "active" : "inactive"}`}
+              </AlertTitle>
+            </Alert>
+          ),
+          {
+            id: "shift-status",
+            position: "top-center",
+          },
+        );
+
+        await refreshShifts();
+        await syncHrShift();
+      } catch (error) {
+        console.error("SHIFT STATUS ERROR:", error);
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="destructive" close={false}>
+              <AlertIcon>
+                <RiErrorWarningFill />
+              </AlertIcon>
+              <AlertTitle>{error.message}</AlertTitle>
+            </Alert>
+          ),
+          { position: "top-center" },
+        );
+      }
+    },
+    [canManage, canEdit, refreshShifts, syncHrShift],
+  );
+
+  /* -----------------------------------------------------
      BULK ACTIVE / INACTIVE
   ----------------------------------------------------- */
 
   const handleBulkStatus = useCallback(
     async (status) => {
       if (!selectedIds.length) {
-        toast.error("Please select at least one shift.");
+        toast.error("Select at least one shift");
+        return;
+      }
+
+      if (!(canManage || canEdit)) {
+        toast.error("You do not have permission to change shift status");
         return;
       }
 
       try {
         setBulkLoading(true);
 
-        const results = await Promise.all(
-          selectedIds.map(async (id) => {
-            const response = await apiFetch(
-              `/api/hr/Shift/${encodeURIComponent(id)}`,
-              {
-                method: "PATCH",
-                headers: {
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({ status }),
-              },
-            );
-
-            const result = await response
-              .json()
-              .catch(() => ({}));
-
-            if (
-              !response.ok ||
-              result.success === false
-            ) {
-              throw new Error(
-                result.message ||
-                `Failed to update shift ${id}.`,
-              );
-            }
-
-            return result;
+        const response = await apiFetch("/api/hr/Shift", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            ids: selectedIds,
+            status,
           }),
+        });
+
+        const result = await response.json().catch(() => ({}));
+
+        if (!response.ok || result.success === false) {
+          throw new Error(result.message || "Bulk status update failed.");
+        }
+
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="success" close={false}>
+              <AlertIcon>
+                <RiCheckboxCircleFill />
+              </AlertIcon>
+              <AlertTitle>
+                {`${result.count ?? selectedIds.length} shift(s) marked ${status ? "active" : "inactive"}`}
+              </AlertTitle>
+            </Alert>
+          ),
+          {
+            id: "shift-status-update",
+            position: "top-center",
+          },
         );
 
-        setSelectedIds([]);
         setActiveDialogOpen(false);
         setInactiveDialogOpen(false);
+        setSelectedIds([]);
 
         await refreshShifts();
         await syncHrShift();
-        toast.success(
-          `${results.length} shift(s) marked ${status ? "Active" : "Inactive"
-          }.`,
-        );
       } catch (error) {
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Unable to update selected shifts.",
+        console.error("BULK SHIFT STATUS ERROR:", error);
+        toast.custom(
+          () => (
+            <Alert variant="mono" icon="destructive" close={false}>
+              <AlertIcon>
+                <RiErrorWarningFill />
+              </AlertIcon>
+              <AlertTitle>{error.message}</AlertTitle>
+            </Alert>
+          ),
+          { position: "top-center" },
         );
-
-        await refreshShifts();
       } finally {
         setBulkLoading(false);
       }
     },
-    [selectedIds, refreshShifts, syncHrShift],
+    [selectedIds, canManage, canEdit, refreshShifts, syncHrShift],
   );
 
   /* -----------------------------------------------------
      BULK DELETE
   ----------------------------------------------------- */
 
-  const handleBulkDelete = useCallback(async () => {
+  const handleBulkDelete = useCallback(() => {
     if (!selectedIds.length) {
-      toast.error("Please select at least one shift.");
+      toast.error("Select at least one shift");
       return;
     }
+
+    if (!canDelete) {
+      toast.error("You do not have permission to delete shifts");
+      return;
+    }
+
+    setBulkDeleteDialogOpen(true);
+  }, [selectedIds, canDelete]);
+
+  const handleConfirmBulkDelete = useCallback(async () => {
+    if (!selectedIds.length || bulkLoading) return;
+
+    const idsToDelete = [...selectedIds];
 
     try {
       setBulkLoading(true);
 
-      const results = await Promise.all(
-        selectedIds.map(async (id) => {
-          const response = await apiFetch(
-            `/api/hr/Shift/${encodeURIComponent(id)}`,
-            { method: "DELETE" },
-          );
-
-          const result = await response
-            .json()
-            .catch(() => ({}));
-
-          if (
-            !response.ok ||
-            result.success === false
-          ) {
-            throw new Error(
-              result.message ||
-              `Failed to delete shift ${id}.`,
-            );
-          }
-
-          return result;
+      const response = await apiFetch("/api/hr/Shift", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ids: idsToDelete,
         }),
+      });
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.success === false) {
+        throw new Error(result.message || "Bulk delete failed.");
+      }
+
+      toast.custom(
+        () => (
+          <Alert variant="mono" icon="success" close={false}>
+            <AlertIcon>
+              <RiCheckboxCircleFill />
+            </AlertIcon>
+            <AlertTitle>
+              {`${result.count ?? idsToDelete.length} shift(s) deleted`}
+            </AlertTitle>
+          </Alert>
+        ),
+        {
+          id: "shift-delete",
+          position: "top-center",
+        },
       );
 
-      setSelectedIds([]);
       setBulkDeleteDialogOpen(false);
+      setSelectedIds([]);
+
+      if (shifts.length === idsToDelete.length && pagination.pageIndex > 0) {
+        setPagination((previous) => ({
+          ...previous,
+          pageIndex: previous.pageIndex - 1,
+        }));
+      }
 
       await refreshShifts();
       await syncHrShift();
-      toast.success(`${results.length} shift(s) deleted.`);
     } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Unable to delete selected shifts.",
+      console.error("BULK SHIFT DELETE ERROR:", error);
+      toast.custom(
+        () => (
+          <Alert variant="mono" icon="destructive" close={false}>
+            <AlertIcon>
+              <RiErrorWarningFill />
+            </AlertIcon>
+            <AlertTitle>{error.message}</AlertTitle>
+          </Alert>
+        ),
+        { position: "top-center" },
       );
-
-      await refreshShifts();
     } finally {
       setBulkLoading(false);
     }
-  }, [selectedIds, refreshShifts, syncHrShift]);
+  }, [
+    selectedIds,
+    bulkLoading,
+    shifts.length,
+    pagination.pageIndex,
+    refreshShifts,
+    syncHrShift,
+  ]);
 
   /* -----------------------------------------------------
      COPY SHIFT
@@ -1263,6 +1454,7 @@ export default function ShiftList() {
         body: JSON.stringify({
           ...shiftData,
           name,
+          isDefault: false,
         }),
       });
 
@@ -1402,40 +1594,6 @@ export default function ShiftList() {
     try {
       setEmailSending(true);
 
-      const shiftsForReport = await getShiftReportRows();
-
-      if (!shiftsForReport.length) {
-        toast.error("No shifts found for the report.");
-        return;
-      }
-
-      let attachment = null;
-
-      if (attachExcel) {
-        const workbook = buildShiftExcel(shiftsForReport);
-
-        const arrayBuffer = XLSX.write(workbook, {
-          bookType: "xlsx",
-          type: "array",
-        });
-
-        const bytes = new Uint8Array(arrayBuffer);
-        let binary = "";
-
-        for (let offset = 0; offset < bytes.length; offset += 8192) {
-          binary += String.fromCharCode(
-            ...bytes.subarray(offset, offset + 8192)
-          );
-        }
-
-        attachment = {
-          filename: "shifts.xlsx",
-          content: btoa(binary),
-          contentType:
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        };
-      }
-
       const response = await apiFetch(
         "/api/hr/Shift/email-report",
         {
@@ -1447,8 +1605,28 @@ export default function ShiftList() {
             recipients: selectedRecipientEmails,
             subject: emailSubject.trim(),
             message: emailMessage.trim(),
-            shifts: shiftsForReport,
-            attachment,
+            attachExcel,
+            selectedIds,
+            filters: {
+              query: searchQuery,
+              name: nameFilter,
+              inTime: inTimeFilter,
+              outTime: outTimeFilter,
+              crossesMidnight: crossesMidnightFilter,
+              graceTime: graceTimeFilter,
+              earlyInMinutes: earlyInMinutesFilter,
+              lateOutMinutes: lateOutMinutesFilter,
+              halfDayMinutes: halfDayMinutesFilter,
+              fullDayMinutes: fullDayMinutesFilter,
+              isDefault: isDefaultFilter,
+              status: statusFilter,
+              createdFrom,
+              createdTo,
+              updatedFrom,
+              updatedTo,
+              createdBy: createdByFilter,
+              updatedBy: updatedByFilter,
+            },
           }),
         }
       );
@@ -1482,9 +1660,26 @@ export default function ShiftList() {
     selectedRecipientEmails,
     emailSubject,
     emailMessage,
-    getShiftReportRows,
     attachExcel,
-    buildShiftExcel,
+    selectedIds,
+    searchQuery,
+    nameFilter,
+    inTimeFilter,
+    outTimeFilter,
+    crossesMidnightFilter,
+    graceTimeFilter,
+    earlyInMinutesFilter,
+    lateOutMinutesFilter,
+    halfDayMinutesFilter,
+    fullDayMinutesFilter,
+    isDefaultFilter,
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
   ]);
 
   /* -----------------------------------------------------
@@ -1631,6 +1826,7 @@ export default function ShiftList() {
           <Checkbox
             aria-label="Select all shifts on this page"
             checked={allCurrentPageSelected}
+            onClick={(event) => event.stopPropagation()}
             onCheckedChange={toggleCurrentPageSelection}
             disabled={
               shifts.length === 0 || bulkLoading
@@ -1646,6 +1842,7 @@ export default function ShiftList() {
             <Checkbox
               aria-label={`Select ${item.name || "Shift"}`}
               checked={selectedIds.includes(id)}
+              onClick={(event) => event.stopPropagation()}
               disabled={bulkLoading}
               onCheckedChange={() =>
                 toggleRowSelection(id)
@@ -1917,6 +2114,32 @@ export default function ShiftList() {
 
         size: 110,
       },
+      {
+        accessorKey: "isDefault",
+        id: "isDefault",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Default"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) => (
+          <Badge
+            size="sm"
+            appearance="light"
+            variant={row.original.isDefault ? "success" : "secondary"}
+          >
+            {row.original.isDefault ? "Yes" : "No"}
+          </Badge>
+        ),
+        size: 110,
+        enableSorting: true,
+        meta: {
+          headerTitle: "Default",
+          skeleton: <Skeleton className="h-7 w-16" />,
+        },
+      },
       // ===================================================
       // DYNAMIC CUSTOM FIELDS COLUMNS
       // ===================================================
@@ -2075,31 +2298,14 @@ export default function ShiftList() {
                     </DropdownMenuItem>
 
                     <DropdownMenuItem
-                      disabled={bulkLoading}
-                      onClick={() => {
-                        setSelectedIds([
-                          String(item.id),
-                        ]);
-
-                        setActiveDialogOpen(true);
-                      }}
+                      onClick={() => void handleToggleShiftStatus(item)}
                     >
-                      <CheckCircle className="mr-2 size-4" />
-                      Mark as Active
-                    </DropdownMenuItem>
-
-                    <DropdownMenuItem
-                      disabled={bulkLoading}
-                      onClick={() => {
-                        setSelectedIds([
-                          String(item.id),
-                        ]);
-
-                        setInactiveDialogOpen(true);
-                      }}
-                    >
-                      <XCircle className="mr-2 size-4" />
-                      Mark as Inactive
+                      {isShiftActive(item.status) ? (
+                        <XCircle className="mr-2 size-4" />
+                      ) : (
+                        <CheckCircle className="mr-2 size-4" />
+                      )}
+                      Mark {isShiftActive(item.status) ? "Inactive" : "Active"}
                     </DropdownMenuItem>
                   </>
                 )}
@@ -2139,6 +2345,7 @@ export default function ShiftList() {
       toggleRowSelection,
       customFieldKeys,
       openCopyDialog,
+      handleToggleShiftStatus,
     ],
   );
 
@@ -2154,6 +2361,8 @@ export default function ShiftList() {
       (data?.pagination?.total || 0) /
       pagination.pageSize,
     ),
+
+    getRowId: (row) => String(row.id),
 
     state: {
       pagination,
@@ -2249,37 +2458,31 @@ export default function ShiftList() {
         <Card>
           <CardHeader className="flex-col flex-wrap items-stretch gap-3 py-5 sm:flex-row sm:items-center">
             {/* SEARCH */}
-            <div className="flex w-full items-center gap-1 sm:w-auto">
-              <div className="relative flex-1 sm:w-full">
-                <form
-                  className="relative flex w-full sm:w-64"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    handleSearch(searchInput);
-                  }}
-                >
-                  <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <div className="relative flex-1 sm:w-[250px] sm:flex-none">
+                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
 
-                  <Input
-                    placeholder="Search shifts"
-                    value={searchInput}
-                    onChange={(event) => setSearchInput(event.target.value)}
-                    className="w-full pl-9 pr-9"
-                    autoComplete="off"
-                  />
+                <Input
+                  type="text"
+                  placeholder="Search shifts"
+                  value={searchInput}
+                  onChange={(event) => handleSearch(event.target.value)}
+                  className="w-full pl-9 pr-9"
+                  autoComplete="off"
+                />
 
-                  {searchInput.length > 0 && (
-                    <button
-                      type="button"
-                      aria-label="Clear search"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                      onClick={() => handleSearch("")}
-                    >
-                      <X className="size-4" />
-                    </button>
-                  )}
-                </form>
+                {searchInput.length > 0 && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                    onClick={() => handleSearch("")}
+                  >
+                    <X className="size-4" />
+                  </button>
+                )}
               </div>
+
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
@@ -2291,71 +2494,39 @@ export default function ShiftList() {
                 </TooltipTrigger>
 
                 <TooltipContent>
-                  <p>Search by shif name, description or custom fields.</p>
+                  <p>
+                    Search by shift name, in time, out time, crosses midnight,
+                    grace time, early in, late out, half-day threshold,
+                    full-day threshold, description, or custom fields.
+                  </p>
                 </TooltipContent>
               </Tooltip>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {/* BULK ACTIONS */}
-              {(canManage || canEdit) &&
-                selectedIds.length > 0 && (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={bulkLoading}
-                      onClick={() =>
-                        setActiveDialogOpen(true)
-                      }
-                    >
-                      <CheckCircle className="mr-2 size-4" />
-                      {selectedIds.length} Mark Active
-                    </Button>
 
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={bulkLoading}
-                      onClick={() =>
-                        setInactiveDialogOpen(true)
-                      }
-                    >
-                      <XCircle className="mr-2 size-4" />
-                      {selectedIds.length} Mark Inactive
-                    </Button>
-                  </>
-                )}
-
-              {canDelete && selectedIds.length > 0 && (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={bulkLoading}
-                  onClick={() =>
-                    setBulkDeleteDialogOpen(true)
-                  }
-                >
-                  <Trash2 className="mr-2 size-4" />
-                  {selectedIds.length} Delete Selected
-                </Button>
-              )}
-
+            {/* ACTIONS */}
+            <div className="flex flex-wrap items-center justify-end gap-2">
               {/* DATABASE STATUS */}
-              <div className="flex items-center gap-2 rounded-lg border px-3 py-1">
+              <div
+                className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
+                role="status"
+                aria-live="polite"
+              >
                 <span
-                  className={`h-2.5 w-2.5 rounded-full ${dbStatus.online && isOnline
-                    ? "bg-green-500"
-                    : "bg-red-500"
+                  className={`size-2.5 shrink-0 rounded-full ${dbStatus.loading
+                    ? "animate-pulse bg-yellow-500"
+                    : dbStatus.online && isOnline
+                      ? "bg-green-500"
+                      : "bg-red-500"
                     }`}
                 />
 
-                <span className="text-xs">
+                <span className="text-xs font-medium">
                   {dbStatus.loading
                     ? "Checking..."
                     : dbStatus.online && isOnline
-                      ? String(
-                        dbStatus.env,
-                      ).toUpperCase()
+                      ? String(dbStatus.env || "Database")
+                        .toLowerCase()
+                        .replace(/\b\w/g, (char) => char.toUpperCase())
                       : "Offline"}
                 </span>
 
@@ -2363,15 +2534,14 @@ export default function ShiftList() {
                   type="button"
                   mode="icon"
                   variant="ghost"
-                  className="h-7 w-7"
+                  size="sm"
+                  className="size-7"
                   disabled={checkingDb}
                   onClick={checkDbStatus}
-                  aria-label="Refresh connection status"
+                  aria-label="Refresh database status"
                 >
                   <RefreshCw
-                    className={
-                      checkingDb ? "animate-spin" : ""
-                    }
+                    className={`size-4 ${checkingDb ? "animate-spin" : ""}`}
                   />
                 </Button>
               </div>
@@ -2380,22 +2550,25 @@ export default function ShiftList() {
               {canManage && (
                 <Button
                   type="button"
-                  onClick={() =>
-                    setAddDialogOpen(true)
-                  }
+                  disabled={isLoading}
+                  onClick={() => setAddDialogOpen(true)}
                 >
-                  <Plus className="mr-1 size-4" />
+                  <Plus className="mr-2 size-4" />
                   Add Shift
                 </Button>
               )}
+
+              {/* COLUMN VISIBILITY */}
               <DataGridColumnVisibility
                 table={table}
                 trigger={
-                  <Button variant="outline">
-                    <Settings2 />
+                  <Button type="button" variant="outline">
+                    <Settings2 className="mr-2 size-4" />
                     Columns
                   </Button>
-                } />
+                }
+              />
+
               {/* FILTERS */}
               <StoreClientFiltersSheet
                 trigger={
@@ -2404,6 +2577,26 @@ export default function ShiftList() {
                     Filter
                   </Button>
                 }
+                nameFilter={nameFilter}
+                setNameFilter={setNameFilter}
+                inTimeFilter={inTimeFilter}
+                setInTimeFilter={setInTimeFilter}
+                outTimeFilter={outTimeFilter}
+                setOutTimeFilter={setOutTimeFilter}
+                crossesMidnightFilter={crossesMidnightFilter}
+                setCrossesMidnightFilter={setCrossesMidnightFilter}
+                graceTimeFilter={graceTimeFilter}
+                setGraceTimeFilter={setGraceTimeFilter}
+                earlyInMinutesFilter={earlyInMinutesFilter}
+                setEarlyInMinutesFilter={setEarlyInMinutesFilter}
+                lateOutMinutesFilter={lateOutMinutesFilter}
+                setLateOutMinutesFilter={setLateOutMinutesFilter}
+                halfDayMinutesFilter={halfDayMinutesFilter}
+                setHalfDayMinutesFilter={setHalfDayMinutesFilter}
+                fullDayMinutesFilter={fullDayMinutesFilter}
+                setFullDayMinutesFilter={setFullDayMinutesFilter}
+                isDefaultFilter={isDefaultFilter}
+                setIsDefaultFilter={setIsDefaultFilter}
                 statusFilter={statusFilter}
                 setStatusFilter={setStatusFilter}
                 createdFrom={createdFrom}
@@ -2421,8 +2614,53 @@ export default function ShiftList() {
                 searchInput={searchInput}
                 setSearchInput={setSearchInput}
                 handleSearch={handleSearch}
+                onFiltersChange={() =>
+                  setPagination((previous) => ({ ...previous, pageIndex: 0 }))
+                }
               />
+            </div>
 
+            {/* BULK ACTIONS */}
+            <div className="w-full">
+              {selectedIds.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {(canManage || canEdit) && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={bulkLoading}
+                        onClick={() => setActiveDialogOpen(true)}
+                      >
+                        <CheckCircle className="mr-2 size-4" />
+                        {selectedIds.length} Mark Active
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={bulkLoading}
+                        onClick={() => setInactiveDialogOpen(true)}
+                      >
+                        <XCircle className="mr-2 size-4" />
+                        {selectedIds.length} Mark Inactive
+                      </Button>
+                    </>
+                  )}
+
+                  {canDelete && (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={bulkLoading}
+                      onClick={handleBulkDelete}
+                    >
+                      <Trash2 className="mr-2 size-4" />
+                      {selectedIds.length} Delete Selected
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           </CardHeader>
 
@@ -2628,7 +2866,7 @@ export default function ShiftList() {
         onOpenChange={setActiveDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
-        onConfirm={() => handleBulkStatus(true)}
+        onConfirm={() => void handleBulkStatus(true)}
       />
 
       {/* -------------------------------------------------
@@ -2640,7 +2878,7 @@ export default function ShiftList() {
         onOpenChange={setInactiveDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
-        onConfirm={() => handleBulkStatus(false)}
+        onConfirm={() => void handleBulkStatus(false)}
       />
 
       {/* -------------------------------------------------
@@ -2652,7 +2890,7 @@ export default function ShiftList() {
         onOpenChange={setBulkDeleteDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
-        onConfirm={handleBulkDelete}
+        onConfirm={() => void handleConfirmBulkDelete()}
       />
       {/* Email report dialog */}
       <Dialog open={emailDialogOpen} onOpenChange={setEmailDialogOpen}>

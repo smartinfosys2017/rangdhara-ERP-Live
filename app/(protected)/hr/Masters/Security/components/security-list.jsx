@@ -10,12 +10,14 @@ import {
     Ellipsis,
     Eye,
     Funnel,
+    Info,
     Mail,
     Pencil,
     Plus,
     Printer,
     RefreshCw,
     Search,
+    Settings2,
     Trash2,
     X,
     FileSpreadsheet,
@@ -23,17 +25,25 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { apiFetch } from "@/lib/api";
+import { formatDate } from "@/lib/helpers";
 import { can } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardFooter, CardHeader, CardTable } from "@/components/ui/card";
 import { DataGrid } from "@/components/ui/data-grid";
 import { DataGridColumnHeader } from "@/components/ui/data-grid-column-header";
+import { DataGridColumnVisibility } from "@/components/ui/data-grid-column-visibility";
 import { DataGridPagination } from "@/components/ui/data-grid-pagination";
 import { DataGridTable } from "@/components/ui/data-grid-table";
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
     Dialog,
     DialogContent,
@@ -62,6 +72,50 @@ import SecurityActiveDialog from "./securities-active-dialog";
 import SecurityInactiveDialog from "./securities-inactive-dialog";
 import SecuritiesDeleteDialog from "./securities-delete-dialog";
 
+const parseCustomFields = (value) => {
+    if (!value) return {};
+
+    if (typeof value === "string") {
+        try {
+            const parsed = JSON.parse(value);
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                ? parsed
+                : {};
+        } catch {
+            return {};
+        }
+    }
+
+    return typeof value === "object" && !Array.isArray(value) ? value : {};
+};
+
+const formatCustomFieldLabel = (key) => {
+    return String(key)
+        .replace(/([A-Z])/g, " $1")
+        .replace(/[_-]/g, " ")
+        .replace(/\b\w/g, (char) => char.toUpperCase());
+};
+
+const formatCustomFieldValue = (value) => {
+    if (value === null || value === undefined || value === "") {
+        return "-";
+    }
+
+    if (typeof value === "boolean") {
+        return value ? "Yes" : "No";
+    }
+
+    if (Array.isArray(value)) {
+        return value.length ? value.join(", ") : "-";
+    }
+
+    if (typeof value === "object") {
+        return JSON.stringify(value);
+    }
+
+    return String(value);
+};
+
 const createSecurityNotification = async ({
     action,
     title,
@@ -83,8 +137,8 @@ const createSecurityNotification = async ({
                         ? String(securityId)
                         : null,
                 entityType: "security",
-                entityName: securityName || "Security",
-                url: "/hr/security",
+                entityName: securityName || "Employment Bond/Security Deposit",
+                url: "/hr/Masters/Security",
             }),
             cache: "no-store",
         });
@@ -141,6 +195,8 @@ const SecurityList = () => {
     const [createdTo, setCreatedTo] = useState("");
     const [updatedFrom, setUpdatedFrom] = useState("");
     const [updatedTo, setUpdatedTo] = useState("");
+    const [createdByFilter, setCreatedByFilter] = useState("");
+    const [updatedByFilter, setUpdatedByFilter] = useState("");
 
     // Selection and bulk actions
     const [selectedIds, setSelectedIds] = useState([]);
@@ -281,6 +337,8 @@ const SecurityList = () => {
             createdTo: createdTo || "",
             updatedFrom: updatedFrom || "",
             updatedTo: updatedTo || "",
+            createdBy: createdByFilter || "",
+            updatedBy: updatedByFilter || "",
             sort: sorting?.[0]?.id || "createdAt",
             dir: sorting?.[0]?.desc ? "desc" : "asc",
         });
@@ -291,7 +349,9 @@ const SecurityList = () => {
         const result = await response.json();
 
         if (!response.ok || !result.success) {
-            throw new Error(result.message || "Failed loading security");
+            throw new Error(
+                result.message || "Failed loading Employment Bond/Security Deposit",
+            );
         }
 
         return result;
@@ -304,6 +364,8 @@ const SecurityList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        createdByFilter,
+        updatedByFilter,
         sorting,
     ]);
 
@@ -319,13 +381,29 @@ const SecurityList = () => {
             createdTo,
             updatedFrom,
             updatedTo,
+            createdByFilter,
+            updatedByFilter,
         ],
         queryFn: fetchSecurity,
         staleTime: 0,
     });
 
-    const Security = data?.data || [];
+    const Security = useMemo(() => data?.data || [], [data?.data]);
     const totalRecords = Number(data?.pagination?.total || 0);
+
+    const customFieldKeys = useMemo(() => {
+        const keys = new Set();
+
+        Security.forEach((item) => {
+            const customFields = parseCustomFields(item.customFields);
+
+            Object.keys(customFields).forEach((key) => {
+                keys.add(key);
+            });
+        });
+
+        return Array.from(keys);
+    }, [Security]);
 
     const currentPageIds = useMemo(
         () => Security.map((item) => String(item.id)),
@@ -352,6 +430,8 @@ const SecurityList = () => {
             createdTo: createdTo || "",
             updatedFrom: updatedFrom || "",
             updatedTo: updatedTo || "",
+            createdBy: createdByFilter || "",
+            updatedBy: updatedByFilter || "",
             sort: sorting?.[0]?.id || "createdAt",
             dir: sorting?.[0]?.desc ? "desc" : "asc",
         });
@@ -362,7 +442,9 @@ const SecurityList = () => {
         const result = await response.json();
 
         if (!response.ok || !result.success) {
-            throw new Error(result.message || "Failed to load security");
+            throw new Error(
+                result.message || "Failed to load Employment Bond/Security Deposit",
+            );
         }
 
         return result.data || [];
@@ -375,44 +457,70 @@ const SecurityList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        createdByFilter,
+        updatedByFilter,
         sorting,
     ]);
 
     const buildSecurityExcel = useCallback((items) => {
-        const rows = items.map((item) => ({
-            ID: item.id,
-            "Security Name": item.securityName || "",
-            Description: item.description || "",
-            Status: item.status ? "Active" : "Inactive",
-            Default: item.isDefault ? "Yes" : "No",
-            "Created Date": item.createdAt
-                ? new Date(item.createdAt).toLocaleString()
-                : "",
-            "Updated Date": item.updatedAt
-                ? new Date(item.updatedAt).toLocaleString()
-                : "",
-        }));
+        const allCustomFieldKeys = new Set();
+
+        items.forEach((item) => {
+            const customFields = parseCustomFields(item.customFields);
+
+            Object.keys(customFields).forEach((key) => {
+                allCustomFieldKeys.add(key);
+            });
+        });
+
+        const rows = items.map((item) => {
+            const customFields = parseCustomFields(item.customFields);
+
+            const row = {
+                ID: item.id,
+                "Employment Bond/Security Deposit": item.securityName || "",
+                Description: item.description || "",
+                Status: item.status ? "Active" : "Inactive",
+                Default: item.isDefault ? "Yes" : "No",
+            };
+
+            allCustomFieldKeys.forEach((key) => {
+                row[formatCustomFieldLabel(key)] = formatCustomFieldValue(
+                    customFields[key],
+                );
+            });
+
+            row["Created Date"] = item.createdAt ? formatDate(item.createdAt) : "-";
+            row["Created By"] = item.createdByName || "-";
+            row["Updated Date"] = item.updatedAt ? formatDate(item.updatedAt) : "-";
+            row["Updated By"] = item.updatedByName || "-";
+
+            return row;
+        });
 
         const worksheet = XLSX.utils.json_to_sheet(rows);
         worksheet["!cols"] = [
             { wch: 15 },
-            { wch: 30 },
+            { wch: 34 },
             { wch: 45 },
             { wch: 14 },
             { wch: 12 },
+            ...Array.from(allCustomFieldKeys).map(() => ({ wch: 22 })),
             { wch: 22 },
+            { wch: 24 },
             { wch: 22 },
+            { wch: 24 },
         ];
 
         const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "security");
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Employment Bond Security");
         return workbook;
     }, []);
 
     const downloadSecurityExcel = useCallback(
-        (items, filename = "security.xlsx") => {
+        (items, filename = "employment-bond-security-deposit.xlsx") => {
             if (!items.length) {
-                toast.error("No security to export");
+                toast.error("No employment bond/security deposit records to export");
                 return false;
             }
 
@@ -431,7 +539,7 @@ const SecurityList = () => {
             const items = await getSecurityReportRows();
 
             if (!items.length) {
-                toast.error("No security to export", {
+                toast.error("No employment bond/security deposit records to export", {
                     id: "security-export",
                 });
                 return;
@@ -439,7 +547,7 @@ const SecurityList = () => {
 
             downloadSecurityExcel(items);
 
-            toast.success(`${items.length} security(s) exported`, {
+            toast.success(`${items.length} employment bond/security deposit(s) exported`, {
                 id: "security-export",
             });
         } catch (error) {
@@ -455,7 +563,7 @@ const SecurityList = () => {
             const items = await getSecurityReportRows();
 
             if (!items.length) {
-                toast.error("No security to print");
+                toast.error("No employment bond/security deposit records to print");
                 return;
             }
 
@@ -472,28 +580,47 @@ const SecurityList = () => {
                         })[char],
                 );
 
+            const allCustomFieldKeys = new Set();
+
+            items.forEach((item) => {
+                const customFields = parseCustomFields(item.customFields);
+
+                Object.keys(customFields).forEach((key) => {
+                    allCustomFieldKeys.add(key);
+                });
+            });
+
+            const customFieldColumns = Array.from(allCustomFieldKeys);
+
+            const customHeaders = customFieldColumns
+                .map((key) => `<th>${escapeHtml(formatCustomFieldLabel(key))}</th>`)
+                .join("");
+
             const rows = items
-                .map(
-                    (item) => `
+                .map((item) => {
+                    const customFields = parseCustomFields(item.customFields);
+                    const customCells = customFieldColumns
+                        .map(
+                            (key) =>
+                                `<td>${escapeHtml(formatCustomFieldValue(customFields[key]))}</td>`,
+                        )
+                        .join("");
+
+                    return `
             <tr>
               <td>${escapeHtml(item.id)}</td>
               <td>${escapeHtml(item.securityName)}</td>
               <td>${escapeHtml(item.description || "-")}</td>
               <td>${item.status ? "Active" : "Inactive"}</td>
               <td>${item.isDefault ? "Yes" : "No"}</td>
-              <td>${escapeHtml(
-                        item.createdAt
-                            ? new Date(item.createdAt).toLocaleDateString()
-                            : "-",
-                    )}</td>
-              <td>${escapeHtml(
-                        item.updatedAt
-                            ? new Date(item.updatedAt).toLocaleDateString()
-                            : "-",
-                    )}</td>
+              ${customCells}
+              <td>${escapeHtml(item.createdAt ? formatDate(item.createdAt) : "-")}</td>
+              <td>${escapeHtml(item.createdByName || "-")}</td>
+              <td>${escapeHtml(item.updatedAt ? formatDate(item.updatedAt) : "-")}</td>
+              <td>${escapeHtml(item.updatedByName || "-")}</td>
             </tr>
-          `,
-                )
+          `;
+                })
                 .join("");
 
             const printWindow = window.open("", "_blank", "width=1200,height=800");
@@ -507,7 +634,7 @@ const SecurityList = () => {
         <!doctype html>
         <html>
           <head>
-            <title>Security Report</title>
+            <title>Employment Bond/Security Deposit Report</title>
             <meta charset="utf-8">
             <style>
               body {
@@ -533,6 +660,7 @@ const SecurityList = () => {
                 padding: 8px;
                 text-align: left;
                 font-size: 11px;
+                overflow-wrap: anywhere;
               }
               th {
                 background: #f2f2f2;
@@ -546,19 +674,22 @@ const SecurityList = () => {
             </style>
           </head>
           <body>
-            <h1>Security Report</h1>
+            <h1>Employment Bond/Security Deposit Report</h1>
             <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
             <p>Total records: ${items.length}</p>
             <table>
               <thead>
                 <tr>
                   <th>ID</th>
-                  <th>Security Name</th>
+                  <th>Employment Bond/Security Deposit</th>
                   <th>Description</th>
                   <th>Status</th>
                   <th>Default</th>
-                  <th>Added Date</th>
+                  ${customHeaders}
+                  <th>Created Date</th>
+                  <th>Created By</th>
                   <th>Updated Date</th>
+                  <th>Updated By</th>
                 </tr>
               </thead>
               <tbody>${rows}</tbody>
@@ -580,8 +711,17 @@ const SecurityList = () => {
         }
     }, [getSecurityReportRows]);
     const handleSearch = useCallback(
-        (event) => {
-            event?.preventDefault();
+        (valueOrEvent) => {
+            if (typeof valueOrEvent === "string") {
+                setSearchInput(valueOrEvent);
+                setPagination((prev) =>
+                    prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+                );
+                setSearchQuery(valueOrEvent.trim());
+                return;
+            }
+
+            valueOrEvent?.preventDefault?.();
 
             const keyword = searchInput.trim();
 
@@ -595,18 +735,6 @@ const SecurityList = () => {
         [searchInput]
     );
 
-    // const clearFilters = useCallback(() => {
-    //     setSearchInput("");
-    //     setSearchQuery("");
-    //     setStatusFilter("all");
-    //     setCreatedFrom("");
-    //     setCreatedTo("");
-    //     setUpdatedFrom("");
-    //     setUpdatedTo("");
-    //     setSelectedIds([]);
-    //     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
-    // }, []);
-
     useEffect(() => {
         setPagination((prev) =>
             prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
@@ -617,6 +745,8 @@ const SecurityList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        createdByFilter,
+        updatedByFilter,
         searchQuery,
     ]);
 
@@ -631,6 +761,8 @@ const SecurityList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        createdByFilter,
+        updatedByFilter,
     ]);
     const handleDelete = useCallback((item) => {
         setSelectedSecurity(item);
@@ -654,12 +786,12 @@ const SecurityList = () => {
                 throw new Error(result.message || "Delete failed");
             }
 
-            toast.success("Security deleted successfully");
+            toast.success("Employment Bond/Security Deposit deleted successfully");
 
             await createSecurityNotification({
                 action: "deleted",
-                title: "Security Deleted",
-                message: `${selectedSecurity.securityName} security has been deleted.`,
+                title: "Employment Bond/Security Deposit Deleted",
+                message: `${selectedSecurity.securityName} has been deleted.`,
                 securityId: selectedSecurity.id,
                 securityName: selectedSecurity.securityName,
             });
@@ -714,7 +846,7 @@ const SecurityList = () => {
                 const originalName = String(item.securityName || "").trim();
 
                 if (!originalName) {
-                    toast.error("The original security name is empty.");
+                    toast.error("The original employment bond/security deposit name is empty.");
                     return;
                 }
 
@@ -741,14 +873,14 @@ const SecurityList = () => {
 
     const handleConfirmCopySecurity = useCallback(async () => {
         if (!copySourceItem?.id) {
-            toast.error("Please select an security to copy.");
+            toast.error("Please select an employment bond/security deposit to copy.");
             return;
         }
 
         const finalName = copySecurityName.trim();
 
         if (!finalName) {
-            toast.error("Please enter a security name.");
+            toast.error("Please enter an employment bond/security deposit name.");
             return;
         }
 
@@ -758,7 +890,7 @@ const SecurityList = () => {
             const existingNames = await getExistingSecurityNames();
 
             if (existingNames.has(finalName.toLowerCase())) {
-                toast.error("This security name already exists. Please use another name.");
+                toast.error("This employment bond/security deposit name already exists. Please use another name.");
                 return;
             }
 
@@ -767,22 +899,25 @@ const SecurityList = () => {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     securityName: finalName,
-                    description: copySourceItem.description || "",
+                    description: copyDescription.trim() || null,
                     status: Boolean(copySourceItem.status),
                     isDefault: false,
+                    customFields: parseCustomFields(copySourceItem.customFields),
                 }),
             });
             const result = await response.json();
 
             if (!response.ok || !result.success) {
-                throw new Error(result.message || "Failed to copy security.");
+                throw new Error(
+                    result.message || "Failed to copy employment bond/security deposit.",
+                );
             }
 
-            toast.success("Security copied successfully.");
+            toast.success("Employment Bond/Security Deposit copied successfully.");
 
             await createSecurityNotification({
                 action: "created",
-                title: "Security Copied",
+                title: "Employment Bond/Security Deposit Copied",
                 message: `${finalName} was copied from ${copySourceItem.securityName}.`,
                 securityId: result.data?.id,
                 securityName: finalName,
@@ -803,6 +938,7 @@ const SecurityList = () => {
     }, [
         copySourceItem,
         copySecurityName,
+        copyDescription,
         getExistingSecurityNames,
         refreshSecurity,
         syncHrSecurity,
@@ -864,12 +1000,14 @@ const SecurityList = () => {
     const handleBulkStatus = useCallback(
         async (status) => {
             if (!selectedIds.length) {
-                toast.error("Select at least one security");
+                toast.error("Select at least one employment bond/security deposit");
                 return;
             }
 
             if (!(canManage || canEdit)) {
-                toast.error("You do not have permission to change security status");
+                toast.error(
+                    "You do not have permission to change employment bond/security deposit status",
+                );
                 return;
             }
 
@@ -893,7 +1031,7 @@ const SecurityList = () => {
                 }
 
                 toast.success(
-                    `${result.count ?? idsToUpdate.length} security(s) marked ${status ? "active" : "inactive"
+                    `${result.count ?? idsToUpdate.length} employment bond/security deposit(s) marked ${status ? "active" : "inactive"
                     }`,
                 );
 
@@ -921,12 +1059,14 @@ const SecurityList = () => {
 
     const handleBulkDelete = useCallback(() => {
         if (!selectedIds.length) {
-            toast.error("Select at least one security");
+            toast.error("Select at least one employment bond/security deposit");
             return;
         }
 
         if (!canDelete) {
-            toast.error("You do not have permission to delete security");
+            toast.error(
+                "You do not have permission to delete employment bond/security deposit",
+            );
             return;
         }
 
@@ -956,7 +1096,7 @@ const SecurityList = () => {
             }
 
             toast.success(
-                `${result.count ?? idsToDelete.length} Security(s) deleted`,
+                `${result.count ?? idsToDelete.length} Employment Bond/Security Deposit(s) deleted`,
             );
 
             setBulkDeleteDialogOpen(false);
@@ -975,14 +1115,14 @@ const SecurityList = () => {
     const handleOpenEmailDialog = useCallback(() => {
         setSelectedRecipientEmails([]);
         setAttachExcel(true);
-        setEmailSubject("Security Report");
+        setEmailSubject("Employment Bond/Security Deposit Report");
         setEmailMessage(
             [
                 "Dear Team,",
                 "",
-                "Please find the security report for your review.",
+                "Please find the Employment Bond/Security Deposit report for your review.",
                 "",
-                "The report includes the security name, description, status, default setting, and creation and update dates.",
+                "The report includes the employment bond/security deposit name, description, status, default setting, and creation and update details.",
                 "",
                 "Please review the information and let us know if any corrections are required.",
                 "",
@@ -1067,6 +1207,8 @@ const SecurityList = () => {
                         createdTo,
                         updatedFrom,
                         updatedTo,
+                        createdBy: createdByFilter,
+                        updatedBy: updatedByFilter,
                     },
                 }),
             });
@@ -1102,6 +1244,8 @@ const SecurityList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        createdByFilter,
+        updatedByFilter,
     ]);
 
     // Load staff recipients only while the email dialog is open.
@@ -1241,23 +1385,40 @@ const SecurityList = () => {
                 accessorKey: "id",
                 id: "id",
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="#" column={column} visibility />
+                    <DataGridColumnHeader title="ID" column={column} visibility />
                 ),
                 cell: ({ row }) => (
-                    <span>#{String(row.original.id).substring(0, 8)}</span>
+                    <span className="font-medium">
+                        #{String(row.original.id).substring(0, 8)}
+                    </span>
                 ),
                 size: 120,
+                enableSorting: true,
+                enableHiding: false,
+                meta: {
+                    headerTitle: "ID",
+                    skeleton: <Skeleton className="h-7 w-12" />,
+                },
             },
             {
                 accessorKey: "securityName",
                 id: "securityName",
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="Security Name" column={column} visibility />
+                    <DataGridColumnHeader
+                        title="Employment Bond/Security Deposit"
+                        column={column}
+                        visibility
+                    />
                 ),
                 cell: ({ row }) => (
                     <span className="font-medium">{row.original.securityName}</span>
                 ),
-                size: 220,
+                size: 260,
+                enableSorting: true,
+                meta: {
+                    headerTitle: "Employment Bond/Security Deposit",
+                    skeleton: <Skeleton className="h-7 w-40" />,
+                },
             },
             {
                 accessorKey: "description",
@@ -1270,11 +1431,19 @@ const SecurityList = () => {
                     />
                 ),
                 cell: ({ row }) => (
-                    <span className="block max-w-[350px] truncate">
+                    <span
+                        className="block max-w-[350px] truncate"
+                        title={row.original.description || "-"}
+                    >
                         {row.original.description || "-"}
                     </span>
                 ),
-                size: 300,
+                size: 280,
+                enableSorting: true,
+                meta: {
+                    headerTitle: "Description",
+                    skeleton: <Skeleton className="h-7 w-40" />,
+                },
             },
             {
                 accessorKey: "status",
@@ -1294,31 +1463,107 @@ const SecurityList = () => {
                     </span>
                 ),
                 size: 110,
+                enableSorting: true,
+                meta: {
+                    headerTitle: "Status",
+                    skeleton: <Skeleton className="h-7 w-16" />,
+                },
             },
             {
                 accessorKey: "isDefault",
                 id: "isDefault",
-                header: "Default",
-                cell: ({ row }) => <span>{row.original.isDefault ? "Yes" : "No"}</span>,
-                size: 100,
+                header: ({ column }) => (
+                    <DataGridColumnHeader title="Default" column={column} visibility />
+                ),
+                cell: ({ row }) => (
+                    <Badge
+                        size="sm"
+                        appearance="light"
+                        variant={row.original.isDefault ? "success" : "secondary"}
+                    >
+                        {row.original.isDefault ? "Yes" : "No"}
+                    </Badge>
+                ),
+                size: 110,
+                enableSorting: true,
+                meta: {
+                    headerTitle: "Default",
+                    skeleton: <Skeleton className="h-7 w-16" />,
+                },
             },
+            // DYNAMIC CUSTOM FIELDS
+            ...customFieldKeys.map((key) => ({
+                id: `customFields.${key}`,
+                accessorFn: (row) => {
+                    const customFields = parseCustomFields(row.customFields);
+                    return customFields[key];
+                },
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title={formatCustomFieldLabel(key)}
+                        column={column}
+                        visibility
+                    />
+                ),
+                cell: ({ row }) => {
+                    const customFields = parseCustomFields(
+                        row.original.customFields,
+                    );
+                    const value = formatCustomFieldValue(customFields[key]);
+
+                    return (
+                        <span
+                            className="block max-w-[220px] truncate"
+                            title={value}
+                        >
+                            {value}
+                        </span>
+                    );
+                },
+                size: 180,
+                enableSorting: false,
+                meta: {
+                    headerTitle: formatCustomFieldLabel(key),
+                },
+            })),
             {
                 accessorKey: "createdAt",
                 id: "createdAt",
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="Added Date" column={column} visibility />
+                    <DataGridColumnHeader
+                        title="Created Date"
+                        column={column}
+                        visibility
+                    />
                 ),
-                cell: ({ row }) => {
-                    const value = row.original?.createdAt;
-                    if (!value) return "-";
-
-                    const date = new Date(value);
-                    return Number.isNaN(date.getTime()) ? "-" : date.toLocaleDateString();
-                },
+                cell: ({ row }) =>
+                    row.original?.createdAt
+                        ? formatDate(row.original.createdAt)
+                        : "-",
                 size: 150,
                 enableSorting: true,
                 meta: {
-                    headerTitle: "Added Date",
+                    headerTitle: "Created Date",
+                    skeleton: <Skeleton className="h-7 w-24" />,
+                },
+            },
+            {
+                accessorKey: "createdByName",
+                id: "createdByName",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Created By"
+                        column={column}
+                        visibility
+                    />
+                ),
+                cell: ({ row }) => (
+                    <span>{row.original.createdByName || "-"}</span>
+                ),
+                size: 180,
+                enableSorting: false,
+                meta: {
+                    headerTitle: "Created By",
                     skeleton: <Skeleton className="h-7 w-24" />,
                 },
             },
@@ -1332,17 +1577,34 @@ const SecurityList = () => {
                         visibility
                     />
                 ),
-                cell: ({ row }) => {
-                    const value = row.original?.updatedAt;
-                    if (!value) return "-";
-
-                    const date = new Date(value);
-                    return Number.isNaN(date.getTime()) ? "-" : date.toLocaleDateString();
-                },
+                cell: ({ row }) =>
+                    row.original?.updatedAt
+                        ? formatDate(row.original.updatedAt)
+                        : "-",
                 size: 150,
                 enableSorting: true,
                 meta: {
                     headerTitle: "Updated Date",
+                    skeleton: <Skeleton className="h-7 w-24" />,
+                },
+            },
+            {
+                accessorKey: "updatedByName",
+                id: "updatedByName",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Updated By"
+                        column={column}
+                        visibility
+                    />
+                ),
+                cell: ({ row }) => (
+                    <span>{row.original.updatedByName || "-"}</span>
+                ),
+                size: 180,
+                enableSorting: false,
+                meta: {
+                    headerTitle: "Updated By",
                     skeleton: <Skeleton className="h-7 w-24" />,
                 },
             },
@@ -1435,6 +1697,7 @@ const SecurityList = () => {
             Security,
             selectedIds,
             bulkLoading,
+            customFieldKeys,
             toggleCurrentPageSelection,
             toggleRowSelection,
             canView,
@@ -1451,6 +1714,7 @@ const SecurityList = () => {
         columns,
         data: Security,
         pageCount: Math.ceil(totalRecords / pagination.pageSize),
+        getRowId: (row) => String(row.id),
         state: { pagination, sorting },
         onPaginationChange: setPagination,
         onSortingChange: setSorting,
@@ -1461,28 +1725,19 @@ const SecurityList = () => {
     });
 
     const renderToolbar = () => {
-        const hasActiveFilters =
-            Boolean(searchInput.trim()) ||
-            Boolean(searchQuery) ||
-            statusFilter !== "all" ||
-            Boolean(createdFrom) ||
-            Boolean(createdTo) ||
-            Boolean(updatedFrom) ||
-            Boolean(updatedTo);
-
         return (
             <CardHeader className="flex-col flex-wrap items-stretch gap-3 py-5 sm:flex-row sm:items-center">
-                <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center">
-
-                    <div className="relative">
-                        <form onSubmit={handleSearch} className="relative w-full sm:w-64">
+                {/* SEARCH */}
+                <div className="flex w-full items-center gap-2 sm:w-auto">
+                    <div className="relative flex-1 sm:w-[250px] sm:flex-none">
+                        <form onSubmit={handleSearch} className="relative w-full">
                             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
 
                             <Input
                                 type="text"
-                                placeholder="Search security"
+                                placeholder="Search employment bond/security deposit"
                                 value={searchInput}
-                                onChange={(event) => setSearchInput(event.target.value)}
+                                onChange={(event) => handleSearch(event.target.value)}
                                 className="w-full pl-9 pr-9"
                                 autoComplete="off"
                             />
@@ -1492,61 +1747,36 @@ const SecurityList = () => {
                                     type="button"
                                     aria-label="Clear search input"
                                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                                    onClick={() => {
-                                        setSearchInput("");
-                                        setSearchQuery("");
-                                        setPagination((prev) => ({ ...prev, pageIndex: 0 }));
-                                    }}
+                                    onClick={() => handleSearch("")}
                                 >
                                     <X className="size-4" />
                                 </button>
                             )}
                         </form>
                     </div>
+
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                            <button
+                                type="button"
+                                className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                                aria-label="Search employment bond/security deposit info"
+                            >
+                                <Info className="size-4" />
+                            </button>
+                        </TooltipTrigger>
+
+                        <TooltipContent>
+                            <p>
+                                Search by employment bond/security deposit name,
+                                description, or custom fields.
+                            </p>
+                        </TooltipContent>
+                    </Tooltip>
                 </div>
 
+                {/* ACTIONS */}
                 <div className="flex flex-wrap items-center justify-end gap-2">
-                    {selectedIds.length > 0 && (
-                        <div className="">
-                            <div className="flex flex-wrap gap-2">
-                                {(canManage || canEdit) && (
-                                    <>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            disabled={bulkLoading}
-                                            onClick={() => setActiveDialogOpen(true)}
-                                        >
-                                            <CheckCircle className="mr-2 size-4" />
-                                            {selectedIds.length} Mark Active
-                                        </Button>
-
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            disabled={bulkLoading}
-                                            onClick={() => setInactiveDialogOpen(true)}
-                                        >
-                                            <XCircle className="mr-2 size-4" />
-                                            {selectedIds.length} Mark Inactive
-                                        </Button>
-                                    </>
-                                )}
-
-                                {canDelete && (
-                                    <Button
-                                        type="button"
-                                        variant="destructive"
-                                        disabled={bulkLoading}
-                                        onClick={handleBulkDelete}
-                                    >
-                                        <Trash2 className="mr-2 size-4" />
-                                        {selectedIds.length} Delete Selected
-                                    </Button>
-                                )}
-                            </div>
-                        </div>
-                    )}
                     <div
                         className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
                         role="status"
@@ -1565,7 +1795,9 @@ const SecurityList = () => {
                             {dbStatus.loading
                                 ? "Checking..."
                                 : dbStatus.online && isOnline
-                                    ? `${String(dbStatus.env || "Database").toUpperCase()}`
+                                    ? String(dbStatus.env || "Database")
+                                        .toLowerCase()
+                                        .replace(/\b\w/g, (char) => char.toUpperCase())
                                     : "Offline"}
                         </span>
 
@@ -1585,31 +1817,23 @@ const SecurityList = () => {
                         </Button>
                     </div>
 
-                    {/* <Button
-                        type="button"
-                        variant="outline"
-                        disabled={syncing || !isOnline}
-                        onClick={async () => {
-                            const result = await syncHrSecurity();
-
-                            if (result) {
-                                await refreshSecurity();
-                                toast.success("Hr synchronized successfully.");
-                            }
-                        }}
-                    >
-                        <RefreshCw
-                            className={`mr-2 size-4 ${syncing ? "animate-spin" : ""}`}
-                        />
-                        {syncing ? "Synchronizing..." : "Sync"}
-                    </Button> */}
-
                     {canManage && (
                         <Button type="button" onClick={() => setAddDialogOpen(true)}>
                             <Plus className="mr-2 size-4" />
-                            Add Security
+                            Add Employment Bond/Security Deposit
                         </Button>
                     )}
+
+                    {/* COLUMN VISIBILITY */}
+                    <DataGridColumnVisibility
+                        table={table}
+                        trigger={
+                            <Button type="button" variant="outline">
+                                <Settings2 className="mr-2 size-4" />
+                                Columns
+                            </Button>
+                        }
+                    />
 
                     <StoreClientFiltersSheet
                         trigger={
@@ -1628,14 +1852,63 @@ const SecurityList = () => {
                         setUpdatedFrom={setUpdatedFrom}
                         updatedTo={updatedTo}
                         setUpdatedTo={setUpdatedTo}
+                        createdByFilter={createdByFilter}
+                        setCreatedByFilter={setCreatedByFilter}
+                        updatedByFilter={updatedByFilter}
+                        setUpdatedByFilter={setUpdatedByFilter}
+                        searchInput={searchInput}
+                        setSearchInput={setSearchInput}
+                        handleSearch={handleSearch}
+                        onFiltersChange={() =>
+                            setPagination((previous) => ({
+                                ...previous,
+                                pageIndex: 0,
+                            }))
+                        }
                     />
+                </div>
 
-                    {/* {hasActiveFilters && (
-                        <Button type="button" variant="ghost" onClick={clearFilters}>
-                            <X className="mr-2 size-4" />
-                            Clear Filters
-                        </Button>
-                    )} */}
+                {/* BULK ACTIONS */}
+                <div className="w-full">
+                    {selectedIds.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                            {(canManage || canEdit) && (
+                                <>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        disabled={bulkLoading}
+                                        onClick={() => setActiveDialogOpen(true)}
+                                    >
+                                        <CheckCircle className="mr-2 size-4" />
+                                        {selectedIds.length} Mark Active
+                                    </Button>
+
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        disabled={bulkLoading}
+                                        onClick={() => setInactiveDialogOpen(true)}
+                                    >
+                                        <XCircle className="mr-2 size-4" />
+                                        {selectedIds.length} Mark Inactive
+                                    </Button>
+                                </>
+                            )}
+
+                            {canDelete && (
+                                <Button
+                                    type="button"
+                                    variant="destructive"
+                                    disabled={bulkLoading}
+                                    onClick={handleBulkDelete}
+                                >
+                                    <Trash2 className="mr-2 size-4" />
+                                    {selectedIds.length} Delete Selected
+                                </Button>
+                            )}
+                        </div>
+                    )}
                 </div>
             </CardHeader>
         );
@@ -1648,7 +1921,7 @@ const SecurityList = () => {
                     <div>
                         <h3 className="text-lg font-semibold">Access Denied</h3>
                         <p className="mt-1 text-sm text-muted-foreground">
-                            You do not have permission to view security.
+                            You do not have permission to view employment bond/security deposit.
                         </p>
                     </div>
                 </CardHeader>
@@ -1661,7 +1934,7 @@ const SecurityList = () => {
             <DataGrid
                 table={table}
                 recordCount={totalRecords}
-                isLoading={isLoading}
+                isLoading={isLoading || isFetching}
                 tableLayout={{
                     columnsResizable: true,
                     columnsPinnable: true,
@@ -1694,7 +1967,7 @@ const SecurityList = () => {
 
                     await createSecurityNotification({
                         action: "created",
-                        title: "New Security Created",
+                        title: "New Employment Bond/Security Deposit Created",
                         message: `${newSecurity?.securityName} has been created.`,
                         securityId: newSecurity?.id,
                         securityName: newSecurity?.securityName,
@@ -1724,7 +1997,7 @@ const SecurityList = () => {
                 onSuccess={async (updatedSecurity) => {
                     await createSecurityNotification({
                         action: "updated",
-                        title: "Security Updated",
+                        title: "Employment Bond/Security Deposit Updated",
                         message: `${updatedSecurity?.securityName || selectedSecurity?.securityName
                             } has been updated.`,
                         securityId: updatedSecurity?.id || selectedSecurity?.id,
@@ -1759,9 +2032,9 @@ const SecurityList = () => {
                         }}
                     >
                         <DialogHeader className="px-6 pt-6 pb-4 shrink-0">
-                            <DialogTitle>Email Security</DialogTitle>
+                            <DialogTitle>Email Employment Bond/Security Deposit</DialogTitle>
                             <DialogDescription>
-                                Select recipients and send the security report.
+                                Select recipients and send the employment bond/security deposit report.
                             </DialogDescription>
                         </DialogHeader>
                         <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
@@ -1944,7 +2217,7 @@ const SecurityList = () => {
                                         required
                                         value={emailSubject}
                                         onChange={(event) => setEmailSubject(event.target.value)}
-                                        placeholder="Security Report"
+                                        placeholder="Employment Bond/Security Deposit Report"
                                     />
                                 </div>
                                 {/* Excel Attachment */}
@@ -1963,7 +2236,7 @@ const SecurityList = () => {
                                                 Add Excel attachment
                                             </span>
                                             <span className="mt-1 block text-xs text-muted-foreground">
-                                                Attach the security report as an Excel file (.xlsx)
+                                                Attach the employment bond/security deposit report as an Excel file (.xlsx)
                                                 to the email.
                                             </span>
                                         </span>
@@ -2028,9 +2301,9 @@ const SecurityList = () => {
             >
                 <DialogContent className="sm:max-w-md">
                     <DialogHeader>
-                        <DialogTitle>Copy Security</DialogTitle>
+                        <DialogTitle>Copy Employment Bond/Security Deposit</DialogTitle>
                         <DialogDescription>
-                            Enter a unique name for the copied security. You can change the
+                            Enter a unique name for the copied employment bond/security deposit. You can change the
                             suggested name before saving.
                         </DialogDescription>
                     </DialogHeader>
@@ -2044,14 +2317,14 @@ const SecurityList = () => {
                     >
                         <div className="space-y-2">
                             <label htmlFor="copy-security-name" className="text-sm font-medium">
-                                Security Name <span className="text-destructive">*</span>
+                                Employment Bond/Security Deposit <span className="text-destructive">*</span>
                             </label>
 
                             <Input
                                 id="copy-security-name"
                                 value={copySecurityName}
                                 onChange={(event) => setCopySecurityName(event.target.value)}
-                                placeholder="Enter security name"
+                                placeholder="Enter employment bond/security deposit"
                                 maxLength={150}
                                 required
                                 autoFocus
@@ -2098,7 +2371,7 @@ const SecurityList = () => {
                                 disabled={copyLoading || !copySecurityName.trim()}
                             >
                                 <Copy className="mr-2 size-4" />
-                                {copyLoading ? "Copying..." : "Copy Security"}
+                                {copyLoading ? "Copying..." : "Copy Employment Bond/Security Deposit"}
                             </Button>
                         </DialogFooter>
                     </form>

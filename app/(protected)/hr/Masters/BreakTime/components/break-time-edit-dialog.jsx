@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -61,10 +60,25 @@ const DEFAULT_FORM = {
   name: "",
   fromTime: "",
   toTime: "",
-  breakType: "REGULAR",
+  breakType: "paid",
   durationMinutes: "",
   isFlexible: false,
   status: "true",
+};
+
+const parseCustomFields = (value) => {
+  if (!value) return {};
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof value === "object" && !Array.isArray(value) ? value : {};
 };
 
 export default function BreakTimeEditDialog({
@@ -97,7 +111,7 @@ export default function BreakTimeEditDialog({
       toTime: BreakTime.toTime
         ? String(BreakTime.toTime).slice(0, 5)
         : "",
-      breakType: BreakTime.breakType ?? "REGULAR",
+      breakType: BreakTime.breakType ?? "paid",
       durationMinutes:
         BreakTime.durationMinutes != null
           ? String(BreakTime.durationMinutes)
@@ -110,7 +124,7 @@ export default function BreakTimeEditDialog({
           : "true",
     });
 
-    setCustomFields(BreakTime.customFields ?? {});
+    setCustomFields(parseCustomFields(BreakTime.customFields));
     setCustomFieldDefinitions([]);
   }, [open, BreakTime, form]);
 
@@ -118,7 +132,7 @@ export default function BreakTimeEditDialog({
   const mutation = useMutation({
     mutationFn: async (values) => {
       if (!BreakTime?.id) {
-        throw new Error("Break Time ID is missing.");
+        throw new Error("Rest/Break Time ID is missing.");
       }
 
       const missingCustomFields = validateRequiredCustomFields(
@@ -156,11 +170,11 @@ export default function BreakTimeEditDialog({
         body: JSON.stringify(breakTimeData),
       });
 
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
 
       if (!response.ok || result.success === false) {
         throw new Error(
-          result.message || "Failed to update break time.",
+          result.message || "Failed to update rest/break time.",
         );
       }
 
@@ -175,7 +189,7 @@ export default function BreakTimeEditDialog({
               <RiCheckboxCircleFill />
             </AlertIcon>
             <AlertTitle>
-              Break time updated successfully.
+              Rest/Break time updated successfully.
             </AlertTitle>
           </Alert>
         ),
@@ -201,7 +215,7 @@ export default function BreakTimeEditDialog({
               <RiErrorWarningFill />
             </AlertIcon>
             <AlertTitle>
-              {error.message || "Unable to update break time."}
+              {error.message || "Unable to update rest/break time."}
             </AlertTitle>
           </Alert>
         ),
@@ -229,7 +243,7 @@ export default function BreakTimeEditDialog({
 
   const hasCustomFieldChanges =
     JSON.stringify(customFields ?? {}) !==
-    JSON.stringify(BreakTime?.customFields ?? {});
+    JSON.stringify(parseCustomFields(BreakTime?.customFields));
 
   const hasChanges =
     hasStandardChanges || hasCustomFieldChanges;
@@ -253,32 +267,31 @@ export default function BreakTimeEditDialog({
             {/* FIXED HEADER */}
             <DialogHeader className="shrink-0">
               <DialogTitle className="text-xl font-bold">
-                Edit Break Time
+                Edit Rest/Break Time
               </DialogTitle>
 
               <DialogDescription>
-                Update break time information.
+                Update rest/break time information.
               </DialogDescription>
             </DialogHeader>
 
             {/* SCROLLABLE CONTENT */}
             <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
               <DialogBody className="space-y-6 pt-0 px-0">
-
-                {/* BREAK TIME NAME */}
+                {/* REST/BREAK TIME NAME */}
                 <FormField
                   control={form.control}
                   name="name"
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>
-                        Break Time Name{" "}
+                        Rest/Break Time Name{" "}
                         <span className="text-destructive">*</span>
                       </FormLabel>
 
                       <FormControl>
                         <Input
-                          placeholder="Enter break time name"
+                          placeholder="Enter rest/break time name"
                           maxLength={255}
                           {...field}
                         />
@@ -495,18 +508,18 @@ export default function BreakTimeEditDialog({
                     </h3>
 
                     <p className="text-sm text-muted-foreground">
-                      Additional break time information.
+                      Additional rest/break time information.
                     </p>
                   </div>
 
                   <DepartmentCustomFields
                     moduleKey="break-time"
+                    moduleField="human_resource"
                     values={customFields}
                     onChange={setCustomFields}
                     onFieldsLoaded={setCustomFieldDefinitions}
                   />
                 </div>
-
               </DialogBody>
             </ScrollArea>
 
@@ -529,7 +542,7 @@ export default function BreakTimeEditDialog({
                   <LoaderCircleIcon className="animate-spin" />
                 )}
 
-                Update Break Time
+                Update Rest/Break Time
               </Button>
             </DialogFooter>
           </form>

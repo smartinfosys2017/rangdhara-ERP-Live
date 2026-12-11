@@ -383,12 +383,12 @@ const CustomFieldList = () => {
       console.log("[CUSTOM FIELD SYNC] Completed");
 
       console.log(
-        "[CUSTOM FIELD SYNC] Local → Live:",
+        "[CUSTOM FIELD SYNC] Local - Live:",
         result?.localToLive?.customFields,
       );
 
       console.log(
-        "[CUSTOM FIELD SYNC] Live → Local:",
+        "[CUSTOM FIELD SYNC] Live - Local:",
         result?.liveToLocal?.customFields,
       );
 

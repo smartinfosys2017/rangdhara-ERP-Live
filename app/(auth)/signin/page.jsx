@@ -30,8 +30,7 @@ export default function Page() {
 
   const { getOption, settingsLoading } = useSettings();
 
-  const companyName =
-    getOption('company.company_name') || 'Rangdhara Fabrics';
+  const companyName = getOption('company.company_name') || 'Rangdhara Fabrics';
   const defaultLogo = toAbsoluteUrl('/media/app/Logo.png');
 
   const lightLogo =
@@ -83,7 +82,7 @@ export default function Page() {
       }
     } catch (err) {
       setError(
-        err instanceof Error  ? err.message  : 'An unexpected error occurred. Please try again.'
+        err instanceof Error ? err.message : 'An unexpected error occurred. Please try again.'
       );
     } finally {
       setIsProcessing(false);
@@ -143,7 +142,7 @@ export default function Page() {
           control={form.control}
           name="email"
           render={({ field }) =>
-          <FormItem>
+            <FormItem>
               <FormLabel>Email</FormLabel>
               <FormControl>
                 <Input placeholder="Your email" {...field} />
@@ -161,17 +160,17 @@ export default function Page() {
               <div className="flex justify-between items-center gap-2.5">
                 <FormLabel>Password</FormLabel>
                 <Link
-                href="/reset-password"
-                className="text-sm font-semibold text-foreground hover:text-primary">
+                  href="/reset-password"
+                  className="text-sm font-semibold text-foreground hover:text-primary">
 
                   Forgot Password?
                 </Link>
               </div>
               <div className="relative">
                 <Input
-                placeholder="Your password"
-                type={passwordVisible ? 'text' : 'password'} // Toggle input type
-                {...field} />
+                  placeholder="Your password"
+                  type={passwordVisible ? 'text' : 'password'} // Toggle input type
+                  {...field} />
 
                 <Button
                   type="button"
@@ -202,15 +201,15 @@ export default function Page() {
             control={form.control}
             name="rememberMe"
             render={({ field }) =>
-            <>
+              <>
                 <Checkbox
-                id="remember-me"
-                checked={field.value}
-                onCheckedChange={(checked) => field.onChange(!!checked)} />
+                  id="remember-me"
+                  checked={field.value}
+                  onCheckedChange={(checked) => field.onChange(!!checked)} />
 
                 <label
-                htmlFor="remember-me"
-                className="text-sm leading-none text-muted-foreground">
+                  htmlFor="remember-me"
+                  className="text-sm leading-none text-muted-foreground">
 
                   Remember me
                 </label>

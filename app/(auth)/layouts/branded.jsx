@@ -7,8 +7,7 @@ import { useSettings } from '@/providers/settings-provider';
 export function BrandedLayout({ children }) {
   const { getOption, settingsLoading } = useSettings();
 
-  const companyName =
-    getOption('company.company_name') || 'Rangdhara Fabrics';
+  const companyName = getOption('company.company_name') || 'Rangdhara Fabrics';
 
   return (
     <>
@@ -41,7 +40,7 @@ export function BrandedLayout({ children }) {
 
             <div className="flex flex-col gap-3">
               <h3 className="text-2xl font-semibold text-mono">
-              {companyName} Dashboard Access
+                {companyName} Dashboard Access
               </h3>
               <div className="text-base font-medium text-secondary-foreground">
                 A robust authentication gateway ensuring

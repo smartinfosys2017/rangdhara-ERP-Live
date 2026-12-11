@@ -38,8 +38,7 @@ function SignupForm() {
 
   const { getOption, settingsLoading } = useSettings();
 
-  const companyName =
-    getOption('company.company_name') || 'Rangdhara Fabrics';
+  const companyName = getOption('company.company_name') || 'Rangdhara Fabrics';
   const defaultLogo = toAbsoluteUrl('/media/app/Logo.png');
 
   const lightLogo =

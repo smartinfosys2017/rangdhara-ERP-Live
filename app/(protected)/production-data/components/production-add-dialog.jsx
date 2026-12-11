@@ -988,7 +988,7 @@ export default function ProductionAddDialog({
             }}
         >
             <DialogContent
-                className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-y-auto px-4 sm:px-6 md:px-10"
+                className="mx-auto flex w-[calc(100%-2rem)] max-w-[700px] max-h-[90vh] flex-col gap-0 overflow-y-auto px-4 sm:px-6 md:px-10"
                 variant="fullscreen"
             >
                 <DialogHeader>
@@ -998,236 +998,242 @@ export default function ProductionAddDialog({
 
                 {/* <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7"> */}
                 <DialogBody className="space-y-6">
-                    {/* PRODUCTION DATE */}
-                    <div>
-                        <label className="mb-2 block text-sm font-medium">
-                            Select Date <span className="text-destructive">*</span>
-                        </label>
+                    <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
+                        {/* PRODUCTION DATE */}
+                        <div>
+                            <label className="mb-2 block text-sm font-medium">
+                                Select Date <span className="text-destructive">*</span>
+                            </label>
 
-                        <Popover>
-                            <PopoverTrigger asChild>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    className={`w-full justify-between font-normal ${errors.productionDate
-                                        ? "!border-destructive"
-                                        : ""
-                                        }`}
-                                >
-                                    {form.productionDate
-                                        ? format(
-                                            new Date(`${form.productionDate.slice(0, 10)}T00:00:00`),
-                                            "dd MMM yyyy",
-                                        )
-                                        : "Pick a Date"}
+                            <Popover>
+                                <PopoverTrigger asChild>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        className={`w-full justify-between font-normal ${errors.productionDate
+                                            ? "!border-destructive"
+                                            : ""
+                                            }`}
+                                    >
+                                        {form.productionDate
+                                            ? format(
+                                                new Date(`${form.productionDate.slice(0, 10)}T00:00:00`),
+                                                "dd MMM yyyy",
+                                            )
+                                            : "Pick a Date"}
 
-                                    <CalendarIcon className="size-4 text-muted-foreground" />
-                                </Button>
-                            </PopoverTrigger>
+                                        <CalendarIcon className="size-4 text-muted-foreground" />
+                                    </Button>
+                                </PopoverTrigger>
 
-                            <PopoverContent className="w-auto p-0" align="start">
-                                <Calendar
-                                    mode="single"
-                                    selected={
-                                        form.productionDate
-                                            ? new Date(`${form.productionDate.slice(0, 10)}T00:00:00`)
-                                            : undefined
-                                    }
-                                    onSelect={(date) =>
-                                        updateField(
-                                            "productionDate",
-                                            date
-                                                ? `${format(date, "yyyy-MM-dd")}T${form.productionDate?.slice(11, 16) ||
-                                                format(new Date(), "HH:mm")
-                                                }`
-                                                : "",
-                                        )
-                                    }
-                                    initialFocus
-                                />
-                            </PopoverContent>
-                        </Popover>
+                                <PopoverContent className="w-auto p-0" align="start">
+                                    <Calendar
+                                        mode="single"
+                                        selected={
+                                            form.productionDate
+                                                ? new Date(`${form.productionDate.slice(0, 10)}T00:00:00`)
+                                                : undefined
+                                        }
+                                        onSelect={(date) =>
+                                            updateField(
+                                                "productionDate",
+                                                date
+                                                    ? `${format(date, "yyyy-MM-dd")}T${form.productionDate?.slice(11, 16) ||
+                                                    format(new Date(), "HH:mm")
+                                                    }`
+                                                    : "",
+                                            )
+                                        }
+                                        initialFocus
+                                    />
+                                </PopoverContent>
+                            </Popover>
 
-                        {errors.productionDate && (
-                            <p className="mt-1 text-xs text-destructive">
-                                {errors.productionDate}
-                            </p>
-                        )}
-                    </div>
-
-                    {/* SHIFT */}
-                    <SearchableDropdown
-                        label="Select Shift"
-                        placeholder="Select shift"
-                        searchPlaceholder="Search shift..."
-                        value={form.shiftId}
-                        options={shifts}
-                        getOptionId={(option) => option.id}
-                        getOptionLabel={getShiftLabel}
-                        onChange={(value) => updateField("shiftId", value)}
-                        loading={loadingDropdowns}
-                        error={errors.shiftId}
-                        invalid={!!errors.shiftId}
-                    />
-                    {/* ITEM */}
-                    <SearchableDropdown
-                        label="Item"
-                        placeholder="Select item"
-                        searchPlaceholder="Search item..."
-                        value={form.itemId}
-                        options={items}
-                        getOptionId={getItemId}
-                        getOptionLabel={getItemName}
-                        onChange={handleItemChange}
-                        loading={loadingDropdowns}
-                        disabled={items.length === 0}
-                        error={errors.itemId}
-                        invalid={!!errors.itemId}
-                    />
-
-                    {/* MACHINE */}
-                    <SearchableDropdown
-                        label="Select Machine"
-                        placeholder="Select machine"
-                        searchPlaceholder="Search machine..."
-                        value={form.machineId}
-                        options={machines}
-                        getOptionId={(option) => option.id}
-                        getOptionLabel={(option) =>
-                            `${option.machineName || ""} (${option.machineCode || ""})`
-                        }
-                        onChange={handleMachineChange}
-                        loading={loadingDropdowns}
-                        error={errors.machineId}
-                        invalid={!!errors.machineId}
-                    />
-
-                    {/* DEPARTMENTS */}
-                    <div className="space-y-2">
-                        <label className="mb-2 block text-sm font-medium">
-                            Select Department{" "}
-                            {/* <span className="text-destructive">*</span> */}
-                        </label>
-
-                        <MultiSelect
-                            options={departmentOptions}
-                            value={form.departmentIds}
-                            onValueChange={handleDepartmentsChange}
-                            placeholder="Select departments"
-                            searchPlaceholder="Search departments..."
-                            className="w-full"
-                            disabled={loadingDropdowns}
-                        />
-
-                        {errors.departmentIds && (
-                            <p className="text-xs text-destructive">
-                                {errors.departmentIds}
-                            </p>
-                        )}
-                    </div>
-
-                    {/* STAFF (BASED ON SELECTED DEPARTMENTS) */}
-                    <div className="space-y-2">
-                        <label className="mb-2 block text-sm font-medium">
-                            Select Staff{" "}
-                            {/* <span className="text-destructive">*</span> */}
-                        </label>
-
-                        <MultiSelect
-                            options={staffOptions}
-                            value={form.staffIds}
-                            onValueChange={handleStaffChange}
-                            placeholder={
-                                form.departmentIds.length
-                                    ? "Select staff"
-                                    : "Select department first"
-                            }
-                            searchPlaceholder="Search staff..."
-                            emptyMessage="No staff found in selected departments."
-                            className="w-full"
-                            disabled={
-                                loadingDropdowns ||
-                                loadingStaff ||
-                                !form.departmentIds.length
-                            }
-                        />
-
-                        {errors.staffIds && (
-                            <p className="text-xs text-destructive">
-                                {errors.staffIds}
-                            </p>
-                        )}
-                    </div>
-
-
-                    {/* PRODUCTION QUANTITY WITH UNIT LABEL INSIDE INPUT */}
-                    <div>
-                        <label className="mb-2 block text-sm font-medium">
-                            Production Quantity{" "}
-                            <span className="text-destructive">*</span>
-                        </label>
-
-                        <div className="relative">
-                            <Input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={form.productionQuantity}
-                                placeholder="Enter production quantity"
-                                onChange={(event) =>
-                                    updateField("productionQuantity", event.target.value)
-                                }
-                                className={`${unitLabel ? "pr-36" : ""
-                                    } ${errors.productionQuantity
-                                        ? "!border-destructive"
-                                        : ""
-                                    }`}
-                            />
-
-                            {unitLabel && (
-                                <span className="pointer-events-none absolute right-3 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-sm text-muted-foreground">
-                                    {unitLabel}
-                                </span>
+                            {errors.productionDate && (
+                                <p className="mt-1 text-xs text-destructive">
+                                    {errors.productionDate}
+                                </p>
                             )}
                         </div>
 
-                        {errors.productionQuantity && (
-                            <p className="text-xs text-destructive">
-                                {errors.productionQuantity}
-                            </p>
-                        )}
-                    </div>
-
-                    {/* REMARKS */}
-                    <div>
-                        <label className="mb-2 block text-sm font-medium">Remarks</label>
-
-                        <Textarea
-                            value={form.remarks}
-                            placeholder="Enter remarks"
-                            rows={3}
-                            onChange={(event) => updateField("remarks", event.target.value)}
+                        {/* SHIFT */}
+                        <SearchableDropdown
+                            label="Select Shift"
+                            placeholder="Select shift"
+                            searchPlaceholder="Search shift..."
+                            value={form.shiftId}
+                            options={shifts}
+                            getOptionId={(option) => option.id}
+                            getOptionLabel={getShiftLabel}
+                            onChange={(value) => updateField("shiftId", value)}
+                            loading={loadingDropdowns}
+                            error={errors.shiftId}
+                            invalid={!!errors.shiftId}
                         />
-                    </div>
+                        {/* ITEM */}
+                        <SearchableDropdown
+                            label="Item"
+                            placeholder="Select item"
+                            searchPlaceholder="Search item..."
+                            value={form.itemId}
+                            options={items}
+                            getOptionId={getItemId}
+                            getOptionLabel={getItemName}
+                            onChange={handleItemChange}
+                            loading={loadingDropdowns}
+                            disabled={items.length === 0}
+                            error={errors.itemId}
+                            invalid={!!errors.itemId}
+                        />
 
-                    {/* CUSTOM FIELDS */}
-                    <div className="space-y-4 border-t pt-5">
-                        <div>
-                            <h3 className="text-base font-semibold">Custom Fields</h3>
+                        {/* MACHINE */}
+                        <SearchableDropdown
+                            label="Select Machine"
+                            placeholder="Select machine"
+                            searchPlaceholder="Search machine..."
+                            value={form.machineId}
+                            options={machines}
+                            getOptionId={(option) => option.id}
+                            getOptionLabel={(option) =>
+                                `${option.machineName || ""} (${option.machineCode || ""})`
+                            }
+                            onChange={handleMachineChange}
+                            loading={loadingDropdowns}
+                            error={errors.machineId}
+                            invalid={!!errors.machineId}
+                        />
 
-                            <p className="text-sm text-muted-foreground">
-                                Additional production information.
-                            </p>
+                        {/* DEPARTMENTS */}
+                        <div className="space-y-2">
+                            <label className="mb-2 block text-sm font-medium">
+                                Select Department{" "}
+                                {/* <span className="text-destructive">*</span> */}
+                            </label>
+
+                            <MultiSelect
+                                options={departmentOptions}
+                                value={form.departmentIds}
+                                onValueChange={handleDepartmentsChange}
+                                placeholder="Select departments"
+                                searchPlaceholder="Search departments..."
+                                className="w-full"
+                                disabled={loadingDropdowns}
+                            />
+
+                            {errors.departmentIds && (
+                                <p className="text-xs text-destructive">
+                                    {errors.departmentIds}
+                                </p>
+                            )}
                         </div>
 
-                        <ProductionCustomFields
-                            moduleKey="production"
-                            moduleField="production"
-                            layout="default"
-                            values={customFields}
-                            onChange={setCustomFields}
-                            onFieldsLoaded={setCustomFieldDefinitions}
-                        />
+                        {/* STAFF (BASED ON SELECTED DEPARTMENTS) */}
+                        <div className="space-y-2">
+                            <label className="mb-2 block text-sm font-medium">
+                                Select Staff{" "}
+                                {/* <span className="text-destructive">*</span> */}
+                            </label>
+
+                            <MultiSelect
+                                options={staffOptions}
+                                value={form.staffIds}
+                                onValueChange={handleStaffChange}
+                                placeholder={
+                                    form.departmentIds.length
+                                        ? "Select staff"
+                                        : "Select department first"
+                                }
+                                searchPlaceholder="Search staff..."
+                                emptyMessage="No staff found in selected departments."
+                                className="w-full"
+                                disabled={
+                                    loadingDropdowns ||
+                                    loadingStaff ||
+                                    !form.departmentIds.length
+                                }
+                            />
+
+                            {errors.staffIds && (
+                                <p className="text-xs text-destructive">
+                                    {errors.staffIds}
+                                </p>
+                            )}
+                        </div>
+
+
+                        {/* PRODUCTION QUANTITY WITH UNIT LABEL INSIDE INPUT */}
+                        <div>
+                            <label className="mb-2 block text-sm font-medium">
+                                Production Quantity{" "}
+                                <span className="text-destructive">*</span>
+                            </label>
+
+                            <div className="relative">
+                                <Input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    value={form.productionQuantity}
+                                    placeholder="Enter production quantity"
+                                    onChange={(event) =>
+                                        updateField("productionQuantity", event.target.value)
+                                    }
+                                    className={`${unitLabel ? "pr-36" : ""
+                                        } ${errors.productionQuantity
+                                            ? "!border-destructive"
+                                            : ""
+                                        }`}
+                                />
+
+                                {unitLabel && (
+                                    <span className="pointer-events-none absolute right-3 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-sm text-muted-foreground">
+                                        {unitLabel}
+                                    </span>
+                                )}
+                            </div>
+
+                            {errors.productionQuantity && (
+                                <p className="text-xs text-destructive">
+                                    {errors.productionQuantity}
+                                </p>
+                            )}
+                        </div>
+
+                        {/* REMARKS */}
+                        <div className="col-span-1 sm:col-span-2">
+                            <label className="mb-2 block text-sm font-medium">
+                                Remarks
+                            </label>
+
+                            <Textarea
+                                value={form.remarks}
+                                placeholder="Enter remarks"
+                                rows={3}
+                                onChange={(event) =>
+                                    updateField("remarks", event.target.value)
+                                }
+                            />
+                        </div>
+
+                        {/* CUSTOM FIELDS - FULL WIDTH */}
+                        <div className="col-span-1 space-y-4 border-t pt-5 sm:col-span-2">
+                            <div>
+                                <h3 className="text-base font-semibold">Custom Fields</h3>
+                                <p className="text-sm text-muted-foreground">
+                                    Additional production information.
+                                </p>
+                            </div>
+
+                            <ProductionCustomFields
+                                moduleKey="production"
+                                moduleField="production"
+                                layout="default"
+                                values={customFields}
+                                onChange={setCustomFields}
+                                onFieldsLoaded={setCustomFieldDefinitions}
+                            />
+                        </div>
+
                     </div>
                 </DialogBody>
                 {/* </ScrollArea> */}
