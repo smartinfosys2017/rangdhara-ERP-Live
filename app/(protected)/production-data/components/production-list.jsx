@@ -296,8 +296,8 @@ const getShiftName = (item) => item?.shift?.name || item?.shiftName || "-";
 const getMachineName = (item) =>
     item?.machine?.machineName || item?.machineName || "-";
 
-const getMachineCode = (item) =>
-    item?.machine?.machineCode || item?.machineCode || "-";
+const getMachineNumber = (item) =>
+    item?.machine?.machineNumber || item?.machineNumber || "-";
 
 const getItemName = (item) => item?.item?.ItemName || item?.itemName || "-";
 
@@ -870,10 +870,9 @@ const ProductionList = () => {
                 "Production Date": formatDate(item.productionDate),
                 Shift: getShiftName(item),
                 "Machine": getMachineName(item),
-                // "Machine Code": getMachineCode(item),
+                "Machine Number": getMachineNumber(item),
                 "Item": getItemName(item),
                 "Production Quantity": `${item.productionQuantity ?? 0} ${getUnitAbbreviation(item)}`.trim(),
-                // Unit: getUnitAbbreviation(item) || "-",
                 Department: getDepartmentNames(item),
                 Staff: getStaffNames(item),
                 Remarks: item.remarks || "",
@@ -973,6 +972,7 @@ const ProductionList = () => {
                     <td>${escapeHtml(formatDate(item.productionDate))}</td>
                     <td>${escapeHtml(getShiftName(item))}</td>
                     <td>${escapeHtml(getMachineName(item))}</td>
+                    <td>${escapeHtml(getMachineNumber(item))}</td>
                     <td>${escapeHtml(getItemName(item))}</td>
                     <td>${escapeHtml(item.productionQuantity ?? "-")} ${escapeHtml(getUnitAbbreviation(item))}</td>
                     <td>${escapeHtml(getDepartmentNames(item))}</td>
@@ -1053,6 +1053,7 @@ const ProductionList = () => {
                                     <th>Production Date</th>
                                     <th>Shift</th>
                                     <th>Machine</th>
+                                    <th>Machine Number</th>
                                     <th>Item</th>
                                     <th>Production Quantity</th>
                                     <th>Department</th>
@@ -1891,6 +1892,22 @@ const ProductionList = () => {
                 },
 
                 cell: ({ row }) => <span>{getMachineName(row.original)}</span>,
+
+                size: 180,
+            },
+
+            {
+                accessorKey: "machineNumber",
+                id: "machineNumber",
+
+                header: ({ column }) => (
+                    <DataGridColumnHeader title="Machine Number" column={column} visibility />
+                ),
+                meta: {
+                    headerTitle: "Machine Number",
+                },
+
+                cell: ({ row }) => <span>{getMachineNumber(row.original)}</span>,
 
                 size: 180,
             },

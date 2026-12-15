@@ -70,7 +70,7 @@ function normalizeRecipients(input) {
 // Same output as the list page (shift, machine, item, unit).
 const getShiftName = (item) => item?.shift?.name || "-";
 const getMachineName = (item) => item?.machine?.machineName || "-";
-const getMachineCode = (item) => item?.machine?.machineCode || "-";
+const getMachineNumber = (item) => item?.machine?.machineNumber || "-";
 const getItemName = (item) => item?.item?.ItemName || "-";
 
 // ---------------------------------------------------
@@ -508,7 +508,7 @@ export async function POST(request) {
             orderBy: [{ createdAt: "desc" }, { id: "asc" }],
             include: {
                 shift: { select: { name: true } },
-                machine: { select: { machineName: true, machineCode: true } },
+                machine: { select: { machineName: true, machineNumber: true } },
                 item: { select: { ItemName: true, SKU: true, Unitid: true } },
             },
         });
@@ -572,7 +572,7 @@ export async function POST(request) {
                     "Production Date": formatDate(item.productionDate),
                     Shift: getShiftName(item),
                     "Machine": getMachineName(item),
-                    // "Machine Code": getMachineCode(item),
+                    "Machine Number": getMachineNumber(item),
                     "Item": getItemName(item),
                     "Production Quantity": item.productionQuantity + " " + getUnitAbbreviation(item) ?? "",
                     // Unit: getUnitAbbreviation(item) || "-",

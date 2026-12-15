@@ -850,7 +850,20 @@ export default function ProductionItemAddDialog({
       setLoading(false);
     }
   };
+  const handleCustomFieldsLoaded = useCallback(
+    (moduleKey, loadedFields) => {
+      if (moduleKey === "__combined__") {
+        setCustomFieldDefinitions((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(loadedFields)) {
+            return prev;
+          }
 
+          return loadedFields;
+        });
+      }
+    },
+    []
+  );
   // ====================================================
   // RENDER
   // ====================================================
@@ -1673,12 +1686,10 @@ export default function ProductionItemAddDialog({
               </div>
 
               <ItemMasterCustomFields
-                moduleKey="item_master"
+                moduleKeys={["item_master", "production"]}
                 values={customFields}
                 onChange={setCustomFields}
-                onFieldsLoaded={(loadedFields) => {
-                  setCustomFieldDefinitions(loadedFields);
-                }}
+                onFieldsLoaded={handleCustomFieldsLoaded}
               />
             </div>
           </div>

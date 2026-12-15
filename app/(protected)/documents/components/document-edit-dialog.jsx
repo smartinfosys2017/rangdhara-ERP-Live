@@ -184,7 +184,7 @@ export default function DocumentEditDialog({
 
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
-
+  const [previousValidUntil, setPreviousValidUntil] = useState("");
   // Populate the form each time the dialog opens.
   useEffect(() => {
     if (!open || !item) return;
@@ -199,7 +199,48 @@ export default function DocumentEditDialog({
     setCustomFields(parseObject(item.customFields));
     setErrors({});
   }, [item, open]);
+  useEffect(() => {
+    if (!open || !item?.id) {
+      setPreviousValidUntil("");
+      return;
+    }
 
+    const fetchPreviousVersion = async () => {
+      try {
+        const response = await fetch(
+          `${DOCUMENTS_API}?type=versions&documentId=${item.id}`
+        );
+
+        const result = await readJson(response);
+
+        if (!response.ok || !result.success) {
+          throw new Error(result.message || "Failed to fetch versions.");
+        }
+
+        const versions = result.data || [];
+
+        // Exclude the current version and find the latest previous version.
+        const previousVersions = versions.filter(
+          (version) => version.id !== item.versionId
+        );
+
+        const latestPreviousVersion = previousVersions.sort(
+          (a, b) => Number(b.versionNumber) - Number(a.versionNumber)
+        )[0];
+
+        setPreviousValidUntil(
+          latestPreviousVersion?.isLifetime
+            ? ""
+            : toDateInput(latestPreviousVersion?.validUntil)
+        );
+      } catch (error) {
+        console.error("FETCH VERSION HISTORY ERROR:", error);
+        setPreviousValidUntil("");
+      }
+    };
+
+    fetchPreviousVersion();
+  }, [open, item?.id, item?.versionId]);
   const updateField = (field, value) => {
     setForm((previous) => {
       const updated = { ...previous, [field]: value };
@@ -305,13 +346,26 @@ export default function DocumentEditDialog({
       newErrors.versionDocumentUrl = versionUrlError;
     }
 
-    if (
-      form.issueDate &&
-      form.validUntil &&
-      new Date(form.validUntil) < new Date(form.issueDate)
-    ) {
-      newErrors.validUntil =
-        "Valid until cannot be earlier than the issue date.";
+    if (form.isLifetime && !form.issueDate) {
+      newErrors.issueDate =
+        "Issue date is required for lifetime documents.";
+    }
+
+    if (!form.isLifetime && form.validUntil) {
+      const issueDate = parseDateValue(form.issueDate);
+      const validUntil = parseDateValue(form.validUntil);
+      const previousDate = parseDateValue(previousValidUntil);
+
+      const minimumDate = [issueDate, previousDate]
+        .filter(Boolean)
+        .reduce((latest, date) =>
+          !latest || date > latest ? date : latest
+          , null);
+
+      if (minimumDate && validUntil <= minimumDate) {
+        newErrors.validUntil =
+          "Valid Until must be later than the Issue Date and previous version's Valid Until.";
+      }
     }
 
     setErrors(newErrors);
@@ -578,7 +632,6 @@ export default function DocumentEditDialog({
               {/* ISSUE DATE */}
               <DateField
                 label="Issue Date"
-                required
                 value={form.issueDate}
                 onChange={(value) => updateField("issueDate", value)}
                 error={errors.issueDate}
@@ -589,20 +642,29 @@ export default function DocumentEditDialog({
               <div>
                 <DateField
                   label="Valid Until"
-                  required={!form.isLifetime}
+                  required={false}
                   value={form.validUntil}
                   onChange={(value) => updateField("validUntil", value)}
                   error={errors.validUntil}
                   disabled={saving || form.isLifetime}
-                  disabledDates={
-                    form.issueDate
+                  disabledDates={(() => {
+                    const issueDate = parseDateValue(form.issueDate);
+                    const previousDate = parseDateValue(previousValidUntil);
+
+                    const minimumDate = [issueDate, previousDate]
+                      .filter(Boolean)
+                      .reduce((latest, date) =>
+                        !latest || date > latest ? date : latest
+                        , null);
+
+                    return minimumDate
                       ? {
                         before: new Date(
-                          parseDateValue(form.issueDate).getTime() + 24 * 60 * 60 * 1000
+                          minimumDate.getTime() + 24 * 60 * 60 * 1000
                         ),
                       }
-                      : undefined
-                  }
+                      : undefined;
+                  })()}
                 />
 
                 <div className="mt-3">

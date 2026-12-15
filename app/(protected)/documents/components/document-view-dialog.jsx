@@ -95,6 +95,24 @@ const parseDateValue = (value) =>
 
 const toArray = (value) => (Array.isArray(value) ? value : []);
 
+// The version that comes right before the given one (highest lower
+// version number). Returns null for the first version.
+const getPreviousVersion = (version, versions) => {
+    if (!version) return null;
+
+    return (
+        toArray(versions)
+            .filter(
+                (record) =>
+                    String(record.id) !== String(version.id) &&
+                    Number(record.versionNumber) < Number(version.versionNumber)
+            )
+            .sort(
+                (a, b) => Number(b.versionNumber) - Number(a.versionNumber)
+            )[0] || null
+    );
+};
+
 const parseCustomFields = (value) => {
     if (!value) return {};
 
@@ -211,7 +229,7 @@ const buildVersionForm = (version) => ({
     isLifetime: Boolean(version?.isLifetime),
 });
 
-const VersionEditDialog = ({ open, version, closeDialog, onSuccess }) => {
+const VersionEditDialog = ({ open, version, versions = [], closeDialog, onSuccess }) => {
     const [form, setForm] = useState(buildVersionForm(null));
     const [existingAttachments, setExistingAttachments] = useState([]);
     const [newFiles, setNewFiles] = useState([]);
@@ -227,6 +245,29 @@ const VersionEditDialog = ({ open, version, closeDialog, onSuccess }) => {
         setErrors({});
     }, [open, version]);
 
+    // Valid until of the previous version (empty when there is no
+    // previous version or it is a lifetime version).
+    const previousVersion = useMemo(
+        () => getPreviousVersion(version, versions),
+        [version, versions]
+    );
+
+    const previousValidUntil =
+        previousVersion && !previousVersion.isLifetime
+            ? toDateInput(previousVersion.validUntil)
+            : "";
+
+    // Valid until cannot be earlier than the issue date of this
+    // version, or the valid until date of the previous version.
+    const minValidUntil =
+        [form.issueDate, previousValidUntil].filter(Boolean).sort().pop() || "";
+    const minValidUntilDate = minValidUntil
+        ? parseDateValue(minValidUntil)
+        : undefined;
+
+    if (minValidUntilDate) {
+        minValidUntilDate.setDate(minValidUntilDate.getDate() + 1);
+    }
     const updateField = (field, value) => {
         setForm((previous) => {
             const updated = { ...previous, [field]: value };
@@ -240,6 +281,7 @@ const VersionEditDialog = ({ open, version, closeDialog, onSuccess }) => {
             ...previous,
             [field]: "",
             ...(field === "isLifetime" ? { validUntil: "" } : {}),
+            ...(field === "issueDate" ? { validUntil: "" } : {}),
         }));
     };
 
@@ -256,14 +298,22 @@ const VersionEditDialog = ({ open, version, closeDialog, onSuccess }) => {
         const urlError = getUrlError(form.versionDocumentUrl);
         if (urlError) next.versionDocumentUrl = urlError;
 
-        if (
-            !form.isLifetime &&
-            form.issueDate &&
-            form.validUntil &&
-            new Date(form.validUntil) < new Date(form.issueDate)
-        ) {
-            next.validUntil =
-                "Valid until cannot be earlier than the issue date.";
+        if (form.isLifetime && !form.issueDate) {
+            next.issueDate = "Issue date is required when Lifetime is selected.";
+        }
+        
+        if (!form.isLifetime && form.validUntil) {
+            if (form.issueDate && form.validUntil < form.issueDate) {
+                next.validUntil =
+                    "Valid until cannot be earlier than the issue date.";
+            } else if (
+                previousValidUntil &&
+                form.validUntil <= previousValidUntil
+            ) {
+                next.validUntil = `Valid until must be later than the previous version's valid until date (${formatDate(
+                    previousValidUntil
+                )}).`;
+            }
         }
 
         setErrors(next);
@@ -386,17 +436,24 @@ const VersionEditDialog = ({ open, version, closeDialog, onSuccess }) => {
                         <div>
                             <DateField
                                 label="Valid Until"
-                                required={!form.isLifetime}
+                                required={false}
                                 value={form.validUntil}
                                 onChange={(value) => updateField("validUntil", value)}
                                 error={errors.validUntil}
                                 disabled={saving || form.isLifetime}
                                 disabledDates={
-                                    form.issueDate
-                                        ? { before: parseDateValue(form.issueDate) }
+                                    minValidUntilDate
+                                        ? { before: minValidUntilDate }
                                         : undefined
                                 }
                             />
+
+                            {!form.isLifetime && previousValidUntil && (
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                    Previous version is valid until{" "}
+                                    {formatDate(previousValidUntil)}.
+                                </p>
+                            )}
 
                             <div className="mt-3">
                                 <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
@@ -1052,6 +1109,7 @@ export default function DocumentViewDialog({
             <VersionEditDialog
                 open={Boolean(editVersion)}
                 version={editVersion}
+                versions={versions}
                 closeDialog={() => setEditVersion(null)}
                 onSuccess={afterChange}
             />
