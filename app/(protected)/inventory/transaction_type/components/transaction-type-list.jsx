@@ -244,6 +244,8 @@ const TransactionTypeList = () => {
   const [updatedByFilter, setUpdatedByFilter] = useState("");
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkLoading, setBulkLoading] = useState(false);
+  // Right-click row context menu
+  const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
   const [emailRecipient, setEmailRecipient] = useState("");
   const [emailSubject, setEmailSubject] = useState("Transaction Types");
@@ -1143,6 +1145,10 @@ const TransactionTypeList = () => {
   }, []);
 
   const handleDelete = useCallback((item) => {
+    if (item.isProtected) {
+      showErrorToast("Protected Transaction type cannot be deleted.");
+      return;
+    }
     setSelectedTransactionType(item);
     setDeleteDialogOpen(true);
   }, []);
@@ -1151,7 +1157,10 @@ const TransactionTypeList = () => {
     if (!selectedTransactionType?.id) {
       return;
     }
-
+    if (selectedTransactionType.isProtected) {
+      showErrorToast("Protected Transaction type cannot be deleted.");
+      return;
+    }
     try {
       setDeleteLoading(true);
 
@@ -1278,6 +1287,22 @@ const TransactionTypeList = () => {
       return;
     }
 
+    // Check protected records on the current page
+    const selectedItems = transactionTypes.filter((item) =>
+      selectedIds.includes(String(item.id))
+    );
+
+    const protectedItems = selectedItems.filter(
+      (item) => item.isProtected
+    );
+
+    if (protectedItems.length > 0) {
+      showErrorToast(
+        `${protectedItems.length} protected transaction type(s) cannot be deleted.`
+      );
+      return;
+    }
+
     const idsToDelete = [...selectedIds];
 
     try {
@@ -1294,14 +1319,11 @@ const TransactionTypeList = () => {
       const result = await response.json();
 
       if (!response.ok || !result.success) {
-        throw new Error(
-          result.message ||
-          "Bulk delete failed. Your API route must support ids.",
-        );
+        throw new Error(result.message || "Bulk delete failed.");
       }
 
       showSuccessToast(
-        `${result.count ?? idsToDelete.length} transaction type(s) deleted`,
+        `${result.count ?? idsToDelete.length} transaction type(s) deleted`
       );
 
       setShowDeleteDialog(false);
@@ -1318,6 +1340,7 @@ const TransactionTypeList = () => {
   }, [
     selectedIds,
     bulkLoading,
+    transactionTypes,
     refreshTransactionTypes,
     syncInventoryTransactionType,
   ]);
@@ -1499,7 +1522,93 @@ const TransactionTypeList = () => {
     },
     [refreshTransactionTypes, syncInventoryTransactionType],
   );
+  // Shared menu items: used by both the "..." button menu and the right-click menu
+  const renderRowActionItems = useCallback(
+    (item) => (
+      <>
+        {canView && (
+          <DropdownMenuItem
+            onClick={() => {
+              setSelectedTransactionType(item);
+              setViewDialogOpen(true);
+            }}
+          >
+            <Eye className="mr-2 size-4" />
+            View
+          </DropdownMenuItem>
+        )}
 
+        {canEdit && (
+          <DropdownMenuItem
+            disabled={item.isProtected}
+            onClick={() => {
+              setSelectedTransactionType(item);
+              setEditDialogOpen(true);
+            }}
+          >
+            <Pencil className="mr-2 size-4" />
+            Edit
+          </DropdownMenuItem>
+        )}
+
+        {canManage && (
+          <>
+            <DropdownMenuItem onClick={() => openCopyDialog(item)}>
+              <Copy className="mr-2 size-4" />
+              Copy
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={item.isProtected}
+              onClick={() =>
+                updateSingleStatus(
+                  item,
+                  !(
+                    item.status === true ||
+                    item.status === 1 ||
+                    item.status === "1" ||
+                    item.status === "true"
+                  ),
+                )
+              }
+            >
+              <CheckCircle className="mr-2 size-4" /> Mark{" "}
+              {item.status === true ||
+                item.status === 1 ||
+                item.status === "1" ||
+                item.status === "true"
+                ? "Inactive"
+                : "Active"}
+            </DropdownMenuItem>
+          </>
+        )}
+        {canDelete && (
+          <>
+            <DropdownMenuSeparator />
+
+            <DropdownMenuItem
+              className="text-destructive"
+              disabled={item.isProtected}
+              onClick={() => handleDelete(item)}
+            >
+              <Trash2 className="mr-2 size-4" />
+              Delete
+            </DropdownMenuItem>
+          </>
+        )}
+      </>
+    ),
+    [
+      canView,
+      canEdit,
+      canManage,
+      canDelete,
+      handleDelete,
+      handleConfirmCopy,
+      openCopyDialog,
+      updateSingleStatus,
+
+    ],
+  );
   const columns = useMemo(
     () => [
       {
@@ -1564,17 +1673,24 @@ const TransactionTypeList = () => {
             visibility
           />
         ),
-        cell: ({ row }) => (
-          <div className="flex items-center gap-2">
-            <span className="font-medium">
-              {row.original.TransactionType || "-"}
-            </span>
-            <Badge variant="outline" className="gap-1">
-              <ShieldAlert className="size-3.5 text-destructive" />
-              System
-            </Badge>
-          </div>
-        ),
+        cell: ({ row }) => {
+          const isProtected = row.original.isProtected;
+
+          return (
+            <div className="flex items-center flex-wrap gap-2">
+              <span className="font-medium">
+                {row.original.TransactionType || "-"}
+              </span>
+
+              {isProtected && (
+                <Badge variant="outline">
+                  <ShieldAlert className="text-destructive" />
+                  system
+                </Badge>
+              )}
+            </div>
+          );
+        },
         size: 220,
         enableSorting: true,
         enableHiding: true,
@@ -1813,73 +1929,7 @@ const TransactionTypeList = () => {
               </DropdownMenuTrigger>
 
               <DropdownMenuContent align="end">
-                {canView && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setSelectedTransactionType(item);
-                      setViewDialogOpen(true);
-                    }}
-                  >
-                    <Eye className="mr-2 size-4" />
-                    View
-                  </DropdownMenuItem>
-                )}
-
-                {canEdit && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setSelectedTransactionType(item);
-                      setEditDialogOpen(true);
-                    }}
-                  >
-                    <Pencil className="mr-2 size-4" />
-                    Edit
-                  </DropdownMenuItem>
-                )}
-
-                {canManage && (
-                  <>
-                    <DropdownMenuItem onClick={() => openCopyDialog(item)}>
-                      <Copy className="mr-2 size-4" />
-                      Copy
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() =>
-                        updateSingleStatus(
-                          item,
-                          !(
-                            item.status === true ||
-                            item.status === 1 ||
-                            item.status === "1" ||
-                            item.status === "true"
-                          ),
-                        )
-                      }
-                    >
-                      <CheckCircle className="mr-2 size-4" /> Mark{" "}
-                      {item.status === true ||
-                        item.status === 1 ||
-                        item.status === "1" ||
-                        item.status === "true"
-                        ? "Inactive"
-                        : "Active"}
-                    </DropdownMenuItem>
-                  </>
-                )}
-                {canDelete && (
-                  <>
-                    <DropdownMenuSeparator />
-
-                    <DropdownMenuItem
-                      className="text-destructive"
-                      disabled
-                      onClick={() => handleDelete(item)}
-                    >
-                      <Trash2 className="mr-2 size-4" />
-                      Delete
-                    </DropdownMenuItem>
-                  </>
-                )}
+                {renderRowActionItems(item)}
               </DropdownMenuContent>
             </DropdownMenu>
           );
@@ -1888,22 +1938,16 @@ const TransactionTypeList = () => {
     ],
     [
       allCurrentPageSelected,
-      canView,
-      canEdit,
-      canDelete,
-      canManage,
-      handleDelete,
       selectedIds,
       toggleCurrentPageSelection,
       toggleRowSelection,
       customFieldKeys,
-      openCopyDialog,
-      updateSingleStatus,
       transactionTypes,
       bulkLoading,
       setSelectedTransactionType,
       setViewDialogOpen,
       setEditDialogOpen,
+      renderRowActionItems,
     ],
   );
   const columnLabels = useMemo(() => {
@@ -2237,7 +2281,26 @@ const TransactionTypeList = () => {
     manualSorting: true,
     manualFiltering: true,
   });
+  // Right-click on a body row -> open the same actions menu at the cursor
+  const hasRowActions = canView || canEdit || canManage || canDelete;
 
+  const handleRowContextMenu = useCallback(
+    (event) => {
+      if (!hasRowActions) return;
+
+      // Only react to body rows. Header right-click keeps the browser default.
+      const tr = event.target.closest("tbody tr");
+      if (!tr) return;
+
+      const rowIndex = Array.from(tr.parentElement.children).indexOf(tr);
+      const item = transactionTypes[rowIndex];
+      if (!item) return;
+
+      event.preventDefault();
+      setContextMenu({ x: event.clientX, y: event.clientY, item });
+    },
+    [hasRowActions, transactionTypes],
+  );
   const renderToolbar = () => {
     const hasActiveFilters =
       !!searchInput ||
@@ -2531,7 +2594,7 @@ const TransactionTypeList = () => {
           {renderToolbar()}
 
           <CardTable>
-            <ScrollArea className="w-full whitespace-nowrap rounded-md">
+            <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
               <DataGridTable />
               <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
               <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
@@ -2543,7 +2606,34 @@ const TransactionTypeList = () => {
           </CardFooter>
         </Card>
       </DataGrid>
+      {/* Right-click row menu */}
+      {contextMenu && (
+        <DropdownMenu
+          open
+          modal={false}
+          onOpenChange={(open) => {
+            if (!open) setContextMenu(null);
+          }}
+        >
+          <DropdownMenuTrigger asChild>
+            <span
+              aria-hidden
+              className="pointer-events-none fixed size-0"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+            />
+          </DropdownMenuTrigger>
 
+          <DropdownMenuContent
+            align="start"
+            side="bottom"
+            sideOffset={0}
+            className="min-w-44"
+            onCloseAutoFocus={(event) => event.preventDefault()}
+          >
+            {renderRowActionItems(contextMenu.item)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {/* ADD TRANSACTION TYPE */}
 
       <TransactionTypeAddDialog

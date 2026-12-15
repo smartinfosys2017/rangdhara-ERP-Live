@@ -261,7 +261,7 @@ const RoleEditDialog = ({
   const taxOptions = useMemo(
     () =>
       taxes.map((tax) => ({
-        label: tax.name || tax.taxName || tax.rateName || 'Unnamed Tax',
+        label: `${tax.name || tax.taxName || tax.rateName || 'Unnamed Tax'} (${tax.taxrate ?? 0}${tax.type === 'Percent' ? ' %' : ''})`,
         value: String(tax.id),
       })),
     [taxes]

@@ -343,6 +343,8 @@ export default function ItemRateList() {
 
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkLoading, setBulkLoading] = useState(false);
+  // Right-click row context menu
+  const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   /* ------------------------- CONNECTION STATUS -------------------------- */
@@ -1586,7 +1588,56 @@ export default function ItemRateList() {
 
     return () => clearInterval(interval);
   }, [checkDbStatus]);
+  // Shared menu items: used by both the "..." button menu and the right-click menu
+  const renderRowActionItems = useCallback(
+    (item) => (
+      <>
+        {canView && (
+          <DropdownMenuItem
+            onClick={() => {
+              setSelectedItemRate(item);
+              setViewDialogOpen(true);
+            }}
+          >
+            <Eye className="mr-2 size-4" />
+            View
+          </DropdownMenuItem>
+        )}
 
+        {canEdit && (
+          <DropdownMenuItem
+            onClick={() => {
+              setSelectedItemRate(item);
+              setEditDialogOpen(true);
+            }}
+          >
+            <Pencil className="mr-2 size-4" />
+            Edit
+          </DropdownMenuItem>
+        )}
+
+        {canDelete && (
+          <>
+            <DropdownMenuSeparator />
+
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => handleDelete(item)}
+            >
+              <Trash2 className="mr-2 size-4" />
+              Delete
+            </DropdownMenuItem>
+          </>
+        )}
+      </>
+    ),
+    [
+      canView,
+      canEdit,
+      canDelete,
+      handleDelete,
+    ],
+  );
   /* ---------------------------------------------------------------------- */
   /*                                COLUMNS                                  */
   /* ---------------------------------------------------------------------- */
@@ -1961,47 +2012,8 @@ export default function ItemRateList() {
                 </Button>
               </DropdownMenuTrigger>
 
-              <DropdownMenuContent
-                side="bottom"
-                align="end"
-              >
-                {canView && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setSelectedItemRate(item);
-                      setViewDialogOpen(true);
-                    }}
-                  >
-                    <Eye className="mr-2 size-4" />
-                    View
-                  </DropdownMenuItem>
-                )}
-
-                {canEdit && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setSelectedItemRate(item);
-                      setEditDialogOpen(true);
-                    }}
-                  >
-                    <Pencil className="mr-2 size-4" />
-                    Edit
-                  </DropdownMenuItem>
-                )}
-
-                {canDelete && (
-                  <>
-                    <DropdownMenuSeparator />
-
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onClick={() => handleDelete(item)}
-                    >
-                      <Trash2 className="mr-2 size-4" />
-                      Delete
-                    </DropdownMenuItem>
-                  </>
-                )}
+              <DropdownMenuContent side="bottom" align="end">
+                {renderRowActionItems(item)}
               </DropdownMenuContent>
             </DropdownMenu>
           );
@@ -2020,10 +2032,7 @@ export default function ItemRateList() {
       toggleCurrentPageSelection,
       toggleRowSelection,
       customFieldKeys,
-      canView,
-      canEdit,
-      canDelete,
-      handleDelete,
+      renderRowActionItems,
     ]
   );
   const columnLabels = useMemo(() => {
@@ -2499,7 +2508,26 @@ export default function ItemRateList() {
   /* ---------------------------------------------------------------------- */
   /*                                TOOLBAR                                  */
   /* ---------------------------------------------------------------------- */
+  // Right-click on a body row -> open the same actions menu at the cursor
+  const hasRowActions = canView || canEdit || canManage || canDelete;
 
+  const handleRowContextMenu = useCallback(
+    (event) => {
+      if (!hasRowActions) return;
+
+      // Only react to body rows. Header right-click keeps the browser default.
+      const tr = event.target.closest("tbody tr");
+      if (!tr) return;
+
+      const rowIndex = Array.from(tr.parentElement.children).indexOf(tr);
+      const item = itemRates[rowIndex];
+      if (!item) return;
+
+      event.preventDefault();
+      setContextMenu({ x: event.clientX, y: event.clientY, item });
+    },
+    [hasRowActions, itemRates],
+  );
   const renderToolbar = () => {
     const hasActiveFilters =
       Boolean(searchInput || searchQuery) ||
@@ -2813,7 +2841,7 @@ export default function ItemRateList() {
           {renderToolbar()}
 
           <CardTable>
-            <ScrollArea className="w-full whitespace-nowrap rounded-md">
+            <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
               <DataGridTable />
               <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
               <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
@@ -2825,7 +2853,34 @@ export default function ItemRateList() {
           </CardFooter>
         </Card>
       </DataGrid>
+      {/* Right-click row menu */}
+      {contextMenu && (
+        <DropdownMenu
+          open
+          modal={false}
+          onOpenChange={(open) => {
+            if (!open) setContextMenu(null);
+          }}
+        >
+          <DropdownMenuTrigger asChild>
+            <span
+              aria-hidden
+              className="pointer-events-none fixed size-0"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+            />
+          </DropdownMenuTrigger>
 
+          <DropdownMenuContent
+            align="start"
+            side="bottom"
+            sideOffset={0}
+            className="min-w-44"
+            onCloseAutoFocus={(event) => event.preventDefault()}
+          >
+            {renderRowActionItems(contextMenu.item)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {/* ADD ITEM RATE */}
       <ItemRateAddDialog
         open={addDialogOpen}

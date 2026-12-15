@@ -5,7 +5,15 @@ import { checkMenuAccess } from "@/lib/module-access";
 import { systemLog } from "@/services/system-log";
 import { getAuthenticatedUser } from "@/lib/auth-user";
 import { checkMasterUsage } from "@/lib/check-master-usage";
-
+import { getModuleGroupIds } from "@/lib/item-api-handlers";
+import {
+  ITEM_GROUP_MODULES,
+  isSystemGroup,
+  getSystemModuleLabels,
+  systemFlagsSelect,
+  systemFlagsFalse,
+  pickSystemFlags,
+} from "@/lib/item-group-modules";
 // ======================================================
 // HELPERS
 // ======================================================
@@ -243,6 +251,8 @@ export async function GET(request) {
       "status",
       "isDefault",
       "parentId",
+      "isProduction",
+      "isDocument",
       "createdAt",
       "updatedAt",
     ];
@@ -264,6 +274,17 @@ export async function GET(request) {
     }
 
     const where = filterResult.where;
+
+    const moduleKey = searchParams.get("module");
+    if (moduleKey) {
+      if (!ITEM_GROUP_MODULES[moduleKey]) {
+        return NextResponse.json(
+          { success: false, message: "Unknown module." },
+          { status: 400 },
+        );
+      }
+      where.id = { in: await getModuleGroupIds(prisma, moduleKey) };
+    }
     // ======================================================
     // DYNAMIC CUSTOM FIELDS SEARCH
     // ======================================================
@@ -390,6 +411,8 @@ export async function GET(request) {
     // Attach parent, creator, and updater names.
     const data = itemGroups.map((item) => ({
       ...item,
+      isSystem: isSystemGroup(item),
+      systemModules: getSystemModuleLabels(item),
       parentName: item.parentId
         ? parentMap.get(String(item.parentId)) || "-"
         : "Root (No Parent)",
@@ -518,17 +541,7 @@ export async function POST(request) {
           data: { isDefault: false },
         });
       }
-      const user = await getAuthenticatedUser();
 
-      if (!user?.id) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "Authenticated user not found.",
-          },
-          { status: 401 },
-        );
-      }
       const parentValidation = await validateParentCategory(tx, parentId);
 
       if (!parentValidation.valid) {
@@ -541,7 +554,8 @@ export async function POST(request) {
           parentId,
           status: body.status ?? true,
           isDefault: body.isDefault ?? false,
-          isProduction: body.isProduction ?? false,
+          ...systemFlagsFalse,
+          ...pickSystemFlags(body),
           customFields: submittedCustomFields,
           lastSyncAt: new Date(),
           createby: String(user.id),
@@ -667,7 +681,12 @@ export async function PUT(request) {
         { status: 400 },
       );
     }
-
+    if (body.status === false && isSystemGroup(existing)) {
+      return NextResponse.json(
+        { success: false, message: "System item groups cannot be marked inactive." },
+        { status: 409 },
+      );
+    }
     const updated = await prisma.$transaction(async (tx) => {
       if (body.isDefault === true) {
         await tx.itemGroup.updateMany({
@@ -706,9 +725,7 @@ export async function PUT(request) {
         updateData.isDefault = body.isDefault;
       }
 
-      if (body.isProduction !== undefined) {
-        updateData.isProduction = body.isProduction;
-      }
+      Object.assign(updateData, pickSystemFlags(body));
 
       const updatedCustomFields =
         body.customFields !== undefined
@@ -717,17 +734,7 @@ export async function PUT(request) {
       if (body.customFields !== undefined) {
         updateData.customFields = updatedCustomFields;
       }
-      const user = await getAuthenticatedUser();
 
-      if (!user?.id) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "Authenticated user not found.",
-          },
-          { status: 401 },
-        );
-      }
       updateData.updateby = String(user.id);
       // Update parent category only when parentId is supplied.
       if (Object.prototype.hasOwnProperty.call(body, "parentId")) {
@@ -829,54 +836,63 @@ export async function PATCH(request) {
     }
 
     const existingGroups = await prisma.itemGroup.findMany({
-      where: {
-        id: { in: ids },
-        deletedAt: null,
-      },
-      select: {
-        id: true,
-        groupName: true,
-      },
+      where: { id: { in: ids }, deletedAt: null },
+      select: { id: true, groupName: true, ...systemFlagsSelect },
     });
 
     if (!existingGroups.length) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "No active item groups were found.",
-        },
+        { success: false, message: "No active item groups were found." },
         { status: 404 },
       );
     }
 
+    const deactivating = body.status === false;
+    const skipped = deactivating ? existingGroups.filter(isSystemGroup) : [];
+    const targets = deactivating
+      ? existingGroups.filter((g) => !isSystemGroup(g))
+      : existingGroups;
+
+    if (!targets.length) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "System item groups cannot be marked inactive.",
+          skippedIds: skipped.map((g) => g.id),
+        },
+        { status: 409 },
+      );
+    }
+
     const updateResult = await prisma.itemGroup.updateMany({
-      where: {
-        id: { in: existingGroups.map((item) => item.id) },
-        deletedAt: null,
-      },
+      where: { id: { in: targets.map((g) => g.id) }, deletedAt: null },
       data: {
         status: body.status,
+        updateby: String(user.id),
         lastSyncAt: new Date(),
       },
     });
 
-    // Record each changed item in the system log.
-    for (const item of existingGroups) {
+    for (const item of targets) {
       await systemLog({
         event: "update",
         userId: String(user.id),
         entityId: String(item.id),
         entityType: "inventory.item-group",
-        description: `Item Group marked ${body.status ? "active" : "inactive"
-          }: ${item.groupName}`,
+        description: `Item Group marked ${body.status ? "active" : "inactive"}: ${item.groupName}`,
         ipAddress: getClientIp(request),
       });
     }
 
     return NextResponse.json({
       success: true,
-      message: `Item group(s) marked ${body.status ? "active" : "inactive"}.`,
+      message:
+        skipped.length > 0
+          ? `${updateResult.count} item group(s) marked inactive. ${skipped.length} system group(s) were skipped.`
+          : `Item group(s) marked ${body.status ? "active" : "inactive"}.`,
       count: updateResult.count,
+      skippedCount: skipped.length,
+      skippedIds: skipped.map((g) => g.id),
       sync: true,
     });
   } catch (error) {
@@ -948,11 +964,7 @@ export async function DELETE(request) {
         id: { in: ids },
         deletedAt: null,
       },
-      select: {
-        id: true,
-        groupName: true,
-        isProduction: true,
-      },
+      select: { id: true, groupName: true, ...systemFlagsSelect },
     });
 
     if (existingGroups.length !== ids.length) {
@@ -967,22 +979,18 @@ export async function DELETE(request) {
     }
 
     // Separate production and normal item groups.
-    const productionGroups = existingGroups.filter(
-      (item) => item.isProduction === true
-    );
-
-    const deletableGroups = existingGroups.filter(
-      (item) => item.isProduction !== true
-    );
+    const systemGroups = existingGroups.filter(isSystemGroup);
+    const deletableGroups = existingGroups.filter((g) => !isSystemGroup(g));
 
     // Nothing can be deleted if all selected groups are production groups.
     if (!deletableGroups.length) {
       return NextResponse.json(
         {
           success: false,
-          message: "Production item groups cannot be deleted.",
-          skippedIds: productionGroups.map((item) => item.id),
-          skippedGroups: productionGroups.map(
+          message:
+            "Production and Document item groups cannot be deleted.",
+          skippedIds: systemGroups.map((item) => item.id),
+          skippedGroups: systemGroups.map(
             (item) => item.groupName
           ),
         },
@@ -1040,19 +1048,13 @@ export async function DELETE(request) {
     const deleteResult = await prisma.$transaction(async (tx) => {
       // Recheck production status inside the transaction.
       const currentGroups = await tx.itemGroup.findMany({
-        where: {
-          id: { in: activeIds },
-          deletedAt: null,
-        },
-        select: {
-          id: true,
-          isProduction: true,
-        },
+        where: { id: { in: activeIds }, deletedAt: null },
+        select: { id: true, ...systemFlagsSelect },
       });
 
       if (
         currentGroups.length !== activeIds.length ||
-        currentGroups.some((item) => item.isProduction === true)
+        currentGroups.some(isSystemGroup)
       ) {
         throw new Error(
           "One or more item groups cannot be deleted. Please refresh and try again."
@@ -1097,7 +1099,7 @@ export async function DELETE(request) {
         where: {
           id: { in: activeIds },
           deletedAt: null,
-          isProduction: false,
+          ...systemFlagsFalse,
         },
         data: {
           deletedAt: now,
@@ -1127,21 +1129,21 @@ export async function DELETE(request) {
       });
     }
 
-    const skippedCount = productionGroups.length;
+    const skippedCount = systemGroups.length;
 
     return NextResponse.json({
       success: true,
       message:
         skippedCount > 0
-          ? `${deleteResult.count} item group(s) deleted successfully. ${skippedCount} production item group(s) were skipped because they cannot be deleted.`
+          ? `${deleteResult.count} item group(s) deleted successfully. ${skippedCount} system item group(s) were skipped because they cannot be deleted.`
           : deleteResult.count === 1
             ? "Item group deleted successfully."
             : `${deleteResult.count} item group(s) deleted successfully.`,
       count: deleteResult.count,
       deletedIds: activeIds,
       skippedCount,
-      skippedIds: productionGroups.map((item) => item.id),
-      skippedGroups: productionGroups.map(
+      skippedIds: systemGroups.map((item) => item.id),
+      skippedGroups: systemGroups.map(
         (item) => item.groupName
       ),
       sync: true,

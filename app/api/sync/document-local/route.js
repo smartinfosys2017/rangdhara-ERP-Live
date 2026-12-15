@@ -5,39 +5,42 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 // =====================================================
-// the inventory sync route.
+// CLIENTS (singleton so hot-reload doesn't leak connections)
 // =====================================================
 
 const makeClient = (url) =>
   new PrismaClient({ datasources: { db: { url } } });
 
 const g = globalThis;
-const localDb = (g.__productionSyncLocalDb ??= makeClient(process.env.LOCAL_DATABASE_URL));
-const liveDb = (g.__productionSyncLiveDb ??= makeClient(process.env.LIVE_DATABASE_URL));
+const localDb = (g.__syncLocalDb ??= makeClient(process.env.LOCAL_DATABASE_URL));
+const liveDb = (g.__syncLiveDb ??= makeClient(process.env.LIVE_DATABASE_URL));
 
 // =====================================================
 // CONFIG
+// Order matters: parents first, children after.
+//   required : fields that must be non-null
+//   json     : nullable Json columns (null must be written as Prisma.DbNull)
+//   parent   : FK that must already exist in the target DB
 // =====================================================
 
 const SYNC_MODELS = [
- {
-  key: "document",
-  model: "document",
-  label: "Document",
-  required: ["documentName"],
-  json: ["customFields"],
-},
-
-{
-  key: "documentVersion",
-  model: "documentVersion",
-  label: "Document Version",
-  required: ["documentId", "version"],
-  json: ["customFields"],
-  parents: [
-    { model: "document", field: "documentId" },
-  ],
-},
+  {
+    key: "document",
+    model: "document",
+    label: "Document",
+    required: ["documentTitle"],
+    json: ["customFields"],
+  },
+  {
+    key: "documentVersion",
+    model: "documentVersion",
+    label: "Document Version",
+    required: ["documentId", "versionNumber", "documentNumber"],
+    parent: {
+      model: "document",
+      field: "documentId",
+    },
+  },
 ];
 
 const CHUNK_SIZE = 200;
@@ -56,8 +59,7 @@ function chunk(arr, size) {
 }
 
 function toData(record, cfg, now, { withId }) {
-  const data = { ...record };
-  if (cfg.hasLastSyncAt !== false) data.lastSyncAt = now;
+  const data = { ...record, lastSyncAt: now };
   if (!withId) delete data.id;
   for (const f of cfg.json ?? []) {
     if (data[f] === null) data[f] = Prisma.DbNull;
@@ -92,7 +94,10 @@ function pushError(stats, record, error, sourceName, targetName, label) {
 }
 
 // =====================================================
-// - supports several parent FKs per model
+// GENERIC SYNC: CREATE + UPDATE + SOFT DELETE + RESTORE
+// - 2 reads (source rows + lightweight target index) instead of N lookups
+// - batched createMany / transactional updates
+// - falls back to row-by-row only when a batch fails, to isolate bad rows
 // =====================================================
 
 async function syncModel(cfg, { sourceDb, targetDb, sourceName, targetName }) {
@@ -103,29 +108,23 @@ async function syncModel(cfg, { sourceDb, targetDb, sourceName, targetName }) {
     throw new Error(`Prisma model "${cfg.model}" missing in source or target client.`);
   }
 
-  const parentList = cfg.parents ?? (cfg.parent ? [cfg.parent] : []);
-  const hasDeletedAt = cfg.hasDeletedAt !== false;
-
-  for (const p of parentList) {
-    if (!targetDb[p.model]) {
-      throw new Error(`Parent Prisma model "${p.model}" missing in target client.`);
-    }
-  }
-
-  const [records, targetRows, parentIdSets] = await Promise.all([
+  const [records, targetRows, parentRows] = await Promise.all([
     src.findMany({ orderBy: { updatedAt: "asc" } }),
     tgt.findMany({
-      select: { id: true, updatedAt: true, ...(hasDeletedAt ? { deletedAt: true } : {}) },
+      select: {
+        id: true,
+        createdAt: true,
+        updatedAt: true,
+        deletedAt: true,
+      },
     }),
-    Promise.all(
-      parentList.map(async (p) => {
-        const rows = await targetDb[p.model].findMany({ select: { id: true } });
-        return new Set(rows.map((r) => r.id));
-      }),
-    ),
+    cfg.parent
+      ? targetDb[cfg.parent.model].findMany({ select: { id: true } })
+      : Promise.resolve(null),
   ]);
 
   const targetIndex = new Map(targetRows.map((r) => [r.id, r]));
+  const parentIds = parentRows ? new Set(parentRows.map((r) => r.id)) : null;
 
   const stats = emptyStats(records.length);
   const now = new Date();
@@ -138,20 +137,22 @@ async function syncModel(cfg, { sourceDb, targetDb, sourceName, targetName }) {
   for (const rec of records) {
     try {
       if (isMissing(rec.id)) throw new Error(`${cfg.label} ID missing`);
-      if (isMissing(rec.updatedAt)) throw new Error(`${cfg.label} updatedAt missing`);
+      if (isMissing(rec.createdAt)) {
+        throw new Error(`${cfg.label} createdAt missing`);
+      }
 
       for (const f of cfg.required ?? []) {
         if (isMissing(rec[f])) throw new Error(`${cfg.label}: "${f}" missing`);
       }
 
-      parentList.forEach((p, i) => {
-        const parentId = rec[p.field];
+      if (cfg.parent) {
+        const parentId = rec[cfg.parent.field];
         if (isMissing(parentId)) {
-          if (!p.optional) throw new Error(`${p.field} missing`);
-        } else if (!parentIdSets[i].has(parentId)) {
-          throw new Error(`Parent ${p.model} not found in target: ${parentId}`);
+          if (!cfg.parent.optional) throw new Error(`${cfg.parent.field} missing`);
+        } else if (!parentIds.has(parentId)) {
+          throw new Error(`Parent ${cfg.parent.model} not found in target: ${parentId}`);
         }
-      });
+      }
 
       const current = targetIndex.get(rec.id);
 
@@ -160,8 +161,20 @@ async function syncModel(cfg, { sourceDb, targetDb, sourceName, targetName }) {
         continue;
       }
 
-      // Newer side wins
-      if (new Date(rec.updatedAt).getTime() <= new Date(current.updatedAt).getTime()) {
+      // Compare updatedAt when available, otherwise createdAt.
+      const sourceTime = new Date(
+        rec.updatedAt ?? rec.createdAt
+      ).getTime();
+
+      const targetTime = new Date(
+        current.updatedAt ?? current.createdAt
+      ).getTime();
+
+      if (
+        Number.isFinite(sourceTime) &&
+        Number.isFinite(targetTime) &&
+        sourceTime <= targetTime
+      ) {
         stats.skipped++;
         continue;
       }
@@ -182,12 +195,7 @@ async function syncModel(cfg, { sourceDb, targetDb, sourceName, targetName }) {
         data: batch.map((r) => toData(r, cfg, now, { withId: true })),
       });
       batch.forEach(countCreated);
-    } catch (batchError) {
-      console.warn(
-        `${cfg.label} batch create failed (${sourceName} -> ${targetName}), retrying row by row:`,
-        batchError instanceof Error ? batchError.message : batchError,
-      );
-
+    } catch {
       // isolate the bad row(s)
       for (const rec of batch) {
         try {
@@ -212,12 +220,7 @@ async function syncModel(cfg, { sourceDb, targetDb, sourceName, targetName }) {
         ),
       );
       batch.forEach(({ kind }) => stats[kind]++);
-    } catch (batchError) {
-      console.warn(
-        `${cfg.label} batch update failed (${sourceName} -> ${targetName}), retrying row by row:`,
-        batchError instanceof Error ? batchError.message : batchError,
-      );
-
+    } catch {
       for (const { rec, kind } of batch) {
         try {
           await tgt.update({
@@ -243,34 +246,6 @@ async function runDirection(sourceDb, targetDb, sourceName, targetName) {
   return result;
 }
 
-// Fails early with the exact wrong model name(s) and the valid ones.
-function assertModelsExist() {
-  const available = Object.values(Prisma.ModelName ?? {}).map(
-    (name) => name.charAt(0).toLowerCase() + name.slice(1),
-  );
-
-  const wanted = new Set();
-  for (const cfg of SYNC_MODELS) {
-    wanted.add(cfg.model);
-    for (const p of cfg.parents ?? (cfg.parent ? [cfg.parent] : [])) {
-      wanted.add(p.model);
-    }
-  }
-
-  const missing = [...wanted].filter(
-    (name) =>
-      typeof localDb[name]?.findMany !== "function" ||
-      typeof liveDb[name]?.findMany !== "function",
-  );
-
-  if (missing.length) {
-    throw new Error(
-      `Prisma model(s) not found: ${missing.join(", ")}. ` +
-        `Fix the "model" names in SYNC_MODELS. Available models: ${available.join(", ")}`,
-    );
-  }
-}
-
 async function countAll(db) {
   const entries = await Promise.all(
     SYNC_MODELS.map(async (cfg) => [cfg.key, await db[cfg.model].count()]),
@@ -279,22 +254,20 @@ async function countAll(db) {
 }
 
 // =====================================================
-// POST /production sync  (LOCAL <-> LIVE)
+// POST /inventory sync  (LOCAL <-> LIVE)
 // =====================================================
 
 export async function POST() {
-  if (g.__productionSyncRunning) {
+  if (g.__inventorySyncRunning) {
     return NextResponse.json(
       { success: false, message: "A sync is already running." },
       { status: 409 },
     );
   }
 
-  g.__productionSyncRunning = true;
+  g.__inventorySyncRunning = true;
 
   try {
-    assertModelsExist();
-
     await Promise.all([localDb.$queryRaw`SELECT 1`, liveDb.$queryRaw`SELECT 1`]);
 
     const [localBefore, liveBefore] = await Promise.all([
@@ -319,13 +292,27 @@ export async function POST() {
       (sum, dir) => sum + Object.values(dir).reduce((s, r) => s + r.failed, 0),
       0,
     );
+    // Update lastSyncAt only after both directions finish without failures.
+    if (totalFailed === 0) {
+      const syncCompletedAt = new Date();
 
+      for (const cfg of SYNC_MODELS) {
+        await Promise.all([
+          localDb[cfg.model].updateMany({
+            data: { lastSyncAt: syncCompletedAt },
+          }),
+          liveDb[cfg.model].updateMany({
+            data: { lastSyncAt: syncCompletedAt },
+          }),
+        ]);
+      }
+    }
     return NextResponse.json({
       success: true,
       message:
         totalFailed > 0
-          ? `Production synchronization completed with ${totalFailed} failed record(s).`
-          : "Production synchronization completed.",
+          ? `Document synchronization completed with ${totalFailed} failed record(s).`
+          : "Document synchronization completed.",
       totalFailed,
       equal,
       before: { local: localBefore, live: liveBefore },
@@ -334,16 +321,16 @@ export async function POST() {
       liveToLocal,
     });
   } catch (error) {
-    console.error("PRODUCTION SYNC ERROR", error);
+    console.error("DOCUMENT SYNC ERROR", error);
 
     return NextResponse.json(
       {
         success: false,
-        message: error instanceof Error ? error.message : "Production sync failed.",
+        message: error instanceof Error ? error.message : "Document sync failed.",
       },
       { status: 500 },
     );
   } finally {
-    g.__productionSyncRunning = false;
+    g.__inventorySyncRunning = false;
   }
 }

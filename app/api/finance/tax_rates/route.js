@@ -79,11 +79,11 @@ export async function GET(request) {
 
     const where = query
       ? {
-          name: {
-            contains: query,
-            mode: "insensitive",
-          },
-        }
+        name: {
+          contains: query,
+          mode: "insensitive",
+        },
+      }
       : {};
 
     // -------------------------------------------------------
@@ -94,6 +94,7 @@ export async function GET(request) {
       "id",
       "name",
       "taxrate",
+      "type",
       "createdAt",
       "updatedAt",
     ];
@@ -170,15 +171,25 @@ export async function POST(request) {
     const body = await request.json();
 
     const name = typeof body?.name === "string" ? body.name.trim() : "";
+    const type = body?.type || "Percent";
 
+    if (!["Fixed", "Percent"].includes(type)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Tax type must be Fixed or Percent.",
+        },
+        { status: 400 },
+      );
+    }
     // -------------------------------------------------------
     // TAX RATE
     // -------------------------------------------------------
 
     const taxrate =
       body?.taxrate === null ||
-      body?.taxrate === undefined ||
-      body?.taxrate === ""
+        body?.taxrate === undefined ||
+        body?.taxrate === ""
         ? null
         : Number(body.taxrate);
 
@@ -202,12 +213,19 @@ export async function POST(request) {
 
     if (
       taxrate !== null &&
-      (!Number.isFinite(taxrate) || taxrate < 0 || taxrate > 100)
+      (
+        !Number.isFinite(taxrate) ||
+        taxrate < 0 ||
+        (type === "Percent" && taxrate > 100)
+      )
     ) {
       return NextResponse.json(
         {
           success: false,
-          message: "Tax rate must be between 0 and 100.",
+          message:
+            type === "Percent"
+              ? "Tax rate must be between 0 and 100."
+              : "Fixed tax rate must be 0 or greater.",
         },
         { status: 400 },
       );
@@ -244,6 +262,7 @@ export async function POST(request) {
       data: {
         name,
         taxrate,
+        type,
       },
     });
     const user = await getAuthenticatedUser();
@@ -297,15 +316,25 @@ export async function PUT(request) {
     const taxId = Number(body?.id);
 
     const name = typeof body?.name === "string" ? body.name.trim() : "";
+    const type = body?.type || "Percent";
 
+    if (!["Fixed", "Percent"].includes(type)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Tax type must be Fixed or Percent.",
+        },
+        { status: 400 },
+      );
+    }
     // -------------------------------------------------------
     // TAX RATE
     // -------------------------------------------------------
 
     const taxrate =
       body?.taxrate === null ||
-      body?.taxrate === undefined ||
-      body?.taxrate === ""
+        body?.taxrate === undefined ||
+        body?.taxrate === ""
         ? null
         : Number(body.taxrate);
 
@@ -343,12 +372,19 @@ export async function PUT(request) {
 
     if (
       taxrate !== null &&
-      (!Number.isFinite(taxrate) || taxrate < 0 || taxrate > 100)
+      (
+        !Number.isFinite(taxrate) ||
+        taxrate < 0 ||
+        (type === "Percent" && taxrate > 100)
+      )
     ) {
       return NextResponse.json(
         {
           success: false,
-          message: "Tax rate must be between 0 and 100.",
+          message:
+            type === "Percent"
+              ? "Tax rate must be between 0 and 100."
+              : "Fixed tax rate must be 0 or greater.",
         },
         { status: 400 },
       );
@@ -413,6 +449,7 @@ export async function PUT(request) {
       data: {
         name,
         taxrate,
+        type,
       },
     });
     const user = await getAuthenticatedUser();

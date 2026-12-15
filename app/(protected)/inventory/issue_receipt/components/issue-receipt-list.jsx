@@ -413,6 +413,9 @@ const IssueReceiptList = () => {
   // MULTIPLE SELECTION
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkLoading, setBulkLoading] = useState(false);
+  // Right-click row context menu
+  const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
+
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   // CONNECTION STATE
@@ -1373,7 +1376,55 @@ const IssueReceiptList = () => {
 
     return () => clearInterval(interval);
   }, [checkDbStatus]);
+  // Shared menu items: used by both the "..." button menu and the right-click menu
+  const renderRowActionItems = useCallback(
+    (item) => (
+      <>
+        {canView && (
+          <DropdownMenuItem
+            onClick={() => {
+              setSelectedIssueReceipt(item);
+              setViewDialogOpen(true);
+            }}
+          >
+            <Eye className="mr-2 size-4" />
+            View
+          </DropdownMenuItem>
+        )}
 
+        {canEdit && (
+          <DropdownMenuItem
+            onClick={() => {
+              setSelectedIssueReceipt(item);
+              setEditDialogOpen(true);
+            }}
+          >
+            <Pencil className="mr-2 size-4" />
+            Edit
+          </DropdownMenuItem>
+        )}
+
+        {canDelete && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="text-destructive"
+              onClick={() => handleDelete(item)}
+            >
+              <Trash2 className="mr-2 size-4" />
+              Delete
+            </DropdownMenuItem>
+          </>
+        )}
+      </>
+    ),
+    [
+      canView,
+      canEdit,
+      canDelete,
+      handleDelete,
+    ],
+  );
   const columns = useMemo(
     () => [
       {
@@ -1719,42 +1770,7 @@ const IssueReceiptList = () => {
               </DropdownMenuTrigger>
 
               <DropdownMenuContent side="bottom" align="end">
-                {canView && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setSelectedIssueReceipt(item);
-                      setViewDialogOpen(true);
-                    }}
-                  >
-                    <Eye className="mr-2 size-4" />
-                    View
-                  </DropdownMenuItem>
-                )}
-
-                {canEdit && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setSelectedIssueReceipt(item);
-                      setEditDialogOpen(true);
-                    }}
-                  >
-                    <Pencil className="mr-2 size-4" />
-                    Edit
-                  </DropdownMenuItem>
-                )}
-
-                {canDelete && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className="text-destructive"
-                      onClick={() => handleDelete(item)}
-                    >
-                      <Trash2 className="mr-2 size-4" />
-                      Delete
-                    </DropdownMenuItem>
-                  </>
-                )}
+                {renderRowActionItems(item)}
               </DropdownMenuContent>
             </DropdownMenu>
           );
@@ -1776,10 +1792,7 @@ const IssueReceiptList = () => {
       toggleCurrentPageSelection,
       toggleRowSelection,
       customFieldKeys,
-      canView,
-      canEdit,
-      canDelete,
-      handleDelete,
+      renderRowActionItems,
     ],
   );
   const columnLabels = useMemo(() => {
@@ -2338,7 +2351,26 @@ const IssueReceiptList = () => {
     manualSorting: true,
     manualFiltering: true,
   });
+  // Right-click on a body row -> open the same actions menu at the cursor
+  const hasRowActions = canView || canEdit || canManage || canDelete;
 
+  const handleRowContextMenu = useCallback(
+    (event) => {
+      if (!hasRowActions) return;
+
+      // Only react to body rows. Header right-click keeps the browser default.
+      const tr = event.target.closest("tbody tr");
+      if (!tr) return;
+
+      const rowIndex = Array.from(tr.parentElement.children).indexOf(tr);
+      const item = issueReceipts[rowIndex];
+      if (!item) return;
+
+      event.preventDefault();
+      setContextMenu({ x: event.clientX, y: event.clientY, item });
+    },
+    [hasRowActions, issueReceipts],
+  );
   const renderToolbar = () => {
     return (
       <CardHeader className="flex-col flex-wrap items-stretch gap-3 py-5 sm:flex-row sm:items-center">
@@ -2646,7 +2678,7 @@ const IssueReceiptList = () => {
           {renderToolbar()}
 
           <CardTable>
-            <ScrollArea className="w-full whitespace-nowrap rounded-md">
+            <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
               <DataGridTable />
               <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
               <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
@@ -2658,7 +2690,34 @@ const IssueReceiptList = () => {
           </CardFooter>
         </Card>
       </DataGrid>
+      {/* Right-click row menu */}
+      {contextMenu && (
+        <DropdownMenu
+          open
+          modal={false}
+          onOpenChange={(open) => {
+            if (!open) setContextMenu(null);
+          }}
+        >
+          <DropdownMenuTrigger asChild>
+            <span
+              aria-hidden
+              className="pointer-events-none fixed size-0"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+            />
+          </DropdownMenuTrigger>
 
+          <DropdownMenuContent
+            align="start"
+            side="bottom"
+            sideOffset={0}
+            className="min-w-44"
+            onCloseAutoFocus={(event) => event.preventDefault()}
+          >
+            {renderRowActionItems(contextMenu.item)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {/* ADD Stock Movement */}
       <IssueReceiptAddDialog
         open={addDialogOpen}

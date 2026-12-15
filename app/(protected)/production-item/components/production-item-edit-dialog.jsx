@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   RiCheckboxCircleFill,
   RiErrorWarningFill,
+  RiRefreshLine,
 } from "@remixicon/react";
 
 import {
@@ -232,13 +233,14 @@ export default function ProductionItemEditDialog({
   const [machines, setMachines] = useState([]);
   const [itemCondition, setItemCondition] = useState([]);
   const [brandOptions, setBrandOptions] = useState([]);
+  const [brandOptionsLoading, setBrandOptionsLoading] = useState(false);
   const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
   const [customFieldsReady, setCustomFieldsReady] = useState(false);
   const [customFields, setCustomFields] = useState({});
   const [errors, setErrors] = useState({});
   const [form, setForm] = useState(createInitialForm);
   const [itemGroupsReady, setItemGroupsReady] = useState(false);
-
+  const [refreshing, setRefreshing] = useState({});
   // ====================================================
   // DROPDOWN OPTIONS
   // ====================================================
@@ -253,14 +255,6 @@ export default function ProductionItemEditDialog({
   const locationOptions = locations.map((item) => ({
     label: `${item.locationName || "-"}${item.locationCode
       ? ` (${item.locationCode})`
-      : ""
-      }`,
-    value: String(item.id),
-  }));
-
-  const machineOptions = machines.map((item) => ({
-    label: `${item.machineName || "-"}${item.machineCode
-      ? ` (${item.machineCode})`
       : ""
       }`,
     value: String(item.id),
@@ -310,6 +304,43 @@ export default function ProductionItemEditDialog({
     );
   }, []);
 
+  const refreshDropdown = useCallback(async (key, loadFunction) => {
+    try {
+      setRefreshing((prev) => ({
+        ...prev,
+        [key]: true,
+      }));
+
+      await loadFunction();
+
+      showSuccessToast("Dropdown refreshed successfully.");
+    } catch (error) {
+      console.error(`REFRESH ${key} ERROR:`, error);
+      showErrorToast(error?.message || "Failed to refresh dropdown.");
+    } finally {
+      setRefreshing((prev) => ({
+        ...prev,
+        [key]: false,
+      }));
+    }
+  }, [showErrorToast]);
+  const RefreshButton = ({ dropdownKey, loadFunction }) => (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-8 shrink-0"
+      disabled={loading || refreshing[dropdownKey]}
+      onClick={() => refreshDropdown(dropdownKey, loadFunction)}
+      title="Refresh options"
+    >
+      <RiRefreshLine
+        className={`size-4 ${refreshing[dropdownKey] ? "animate-spin" : ""
+          }`}
+      />
+    </Button>
+  );
+
   // ====================================================
   // RESET FORM
   // ====================================================
@@ -319,6 +350,247 @@ export default function ProductionItemEditDialog({
     setErrors({});
     setBrandOptions([]);
   }, []);
+
+  // ====================================================
+  // LOAD ITEM GROUPS
+  // ====================================================
+
+  const loadItemGroups = async () => {
+    try {
+      const res = await apiFetch(
+        "/api/inventory/item-groups?limit=100&status=active"
+      );
+
+      const json = await res.json();
+
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || "Failed to load production categories.");
+      }
+
+      const groups = Array.isArray(json.data) ? json.data : [];
+
+      // Production parent categories.
+      const productionParents = groups.filter(
+        (group) => isTrue(group.isProduction) && !group.parentId
+      );
+
+      const productionParentIds = new Set(
+        productionParents.map((group) => String(group.id))
+      );
+
+      // Include production parents and only their direct children.
+      // Display each production parent followed by its child categories.
+      const filteredGroups = productionParents.flatMap((parent) => {
+        const childGroups = groups.filter(
+          (group) => String(group.parentId) === String(parent.id)
+        );
+
+        return [parent, ...childGroups];
+      });
+
+      setItemGroups(filteredGroups);
+
+      // Select production parent by default.
+      setForm((prev) => {
+        if (prev.ItemGroupid) return prev;
+
+        const defaultProductionParent = productionParents.find(
+          (group) => isTrue(group.isDefault)
+        );
+
+        const selectedParent =
+          defaultProductionParent || productionParents[0];
+
+        return {
+          ...prev,
+          ItemGroupid: selectedParent
+            ? String(selectedParent.id)
+            : "",
+        };
+      });
+    } catch (error) {
+      console.error("LOAD PRODUCTION ITEM GROUPS ERROR:", error);
+      showErrorToast(
+        error.message || "Failed to load production categories."
+      );
+    }
+  };
+
+  // ====================================================
+  // LOAD UNITS
+  // ====================================================
+
+  const loadUnits = async () => {
+    try {
+      const res = await apiFetch(
+        "/api/inventory/unit?limit=100",
+      );
+
+      const json = await res.json();
+
+      setUnits(json.data || []);
+    } catch (error) {
+      console.error("LOAD UNITS ERROR", error);
+    }
+  };
+
+  // ====================================================
+  // LOAD TAXES
+  // ====================================================
+
+  const loadTaxes = async () => {
+    try {
+      const res = await apiFetch(
+        "/api/finance/tax_rates",
+      );
+
+      const json = await res.json();
+
+      setTaxes(json.data || []);
+    } catch (error) {
+      console.error("LOAD TAXES ERROR", error);
+    }
+  };
+
+  // ====================================================
+  // LOAD LOCATIONS
+  // ====================================================
+
+  const loadLocations = async () => {
+    try {
+      const res = await apiFetch(
+        "/api/inventory/location?limit=100&status=active",
+      );
+
+      const json = await res.json();
+
+      setLocations(
+        (json.data || []).filter(
+          (location) =>
+            location.status === true &&
+            !location.deletedAt,
+        ),
+      );
+    } catch (error) {
+      console.error("LOAD LOCATIONS ERROR", error);
+    }
+  };
+
+  // ====================================================
+  // LOAD MACHINES
+  // ====================================================
+
+  const loadMachines = async () => {
+    try {
+      const res = await apiFetch(
+        "/api/inventory/machine-master?limit=100&status=active",
+      );
+
+      const json = await res.json();
+
+      setMachines(
+        (json.data || []).filter(
+          (machine) =>
+            machine.status === true &&
+            !machine.deletedAt,
+        ),
+      );
+    } catch (error) {
+      console.error("LOAD MACHINES ERROR", error);
+    }
+  };
+
+  // ====================================================
+  // LOAD ITEM CONDITION
+  // ====================================================
+
+  const loadItemCondition = async () => {
+    try {
+      const res = await apiFetch(
+        "/api/inventory/product-type?limit=100&status=active",
+      );
+
+      const json = await res.json();
+
+      setItemCondition(
+        (json.data || []).filter(
+          (item) =>
+            item.status === true &&
+            !item.deletedAt,
+        ),
+      );
+    } catch (error) {
+      console.error("LOAD ITEM CONDITION ERROR", error);
+    }
+  };
+
+  const loadBrandOptions = useCallback(async () => {
+    try {
+      setBrandOptionsLoading(true);
+
+      const firstParams = new URLSearchParams({
+        page: "1",
+        limit: "100",
+        query: "",
+        status: "all",
+      });
+
+      const firstResponse = await apiFetch(
+        `/api/inventory/brand_manufacturer?${firstParams.toString()}`
+      );
+      const firstResult = await firstResponse.json();
+
+      if (!firstResponse.ok || !firstResult.success) {
+        throw new Error(
+          firstResult.message || "Failed to load brands / manufacturers."
+        );
+      }
+
+      let records = Array.isArray(firstResult.data)
+        ? [...firstResult.data]
+        : [];
+
+      const totalPages = Number(firstResult.pagination?.totalPages) || 1;
+
+      for (let page = 2; page <= totalPages; page += 1) {
+        const params = new URLSearchParams({
+          page: String(page),
+          limit: "100",
+          query: "",
+          status: "all",
+        });
+
+        const response = await apiFetch(
+          `/api/inventory/brand_manufacturer?${params.toString()}`
+        );
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error(
+            result.message || `Failed to load brand page ${page}.`
+          );
+        }
+
+        if (Array.isArray(result.data)) {
+          records = records.concat(result.data);
+        }
+      }
+
+      const uniqueRecords = Array.from(
+        new Map(records.map((brand) => [String(brand.id), brand])).values()
+      );
+
+      setBrandOptions(uniqueRecords);
+    } catch (error) {
+      console.error("LOAD BRAND / MANUFACTURER ERROR:", error);
+      showErrorToast(
+        error?.message || "Failed to load brands / manufacturers."
+      );
+      setBrandOptions([]);
+    } finally {
+      setBrandOptionsLoading(false);
+    }
+  }, [getBrandLabel, showErrorToast]);
 
   // ====================================================
   // PREFILL ITEM
@@ -982,7 +1254,10 @@ export default function ProductionItemEditDialog({
   const renderBrandField = () => (
     <div className="space-y-2">
       <Label>Brand / Manufacturer</Label>
-
+      <RefreshButton
+        dropdownKey="brands"
+        loadFunction={loadBrandOptions}
+      />
       <MultiSelect
         options={brandSelectOptions}
         value={normalizeIds(form.BrandManufacturerids)}
@@ -1054,7 +1329,10 @@ export default function ProductionItemEditDialog({
                 Item Group{" "}
                 <span className="text-destructive">*</span>
               </Label>
-
+              <RefreshButton
+                dropdownKey="itemGroups"
+                loadFunction={loadItemGroups}
+              />
               <SelectSearch
                 options={itemGroupOptions}
                 value={form.ItemGroupid}
@@ -1168,7 +1446,10 @@ export default function ProductionItemEditDialog({
                 Unit (Abbreviation){" "}
                 <span className="text-destructive">*</span>
               </Label>
-
+              <RefreshButton
+                dropdownKey="units"
+                loadFunction={loadUnits}
+              />
               <SelectSearch
                 options={units.map((unit) => ({
                   value: String(unit.id),
@@ -1244,7 +1525,10 @@ export default function ProductionItemEditDialog({
                   <span className="text-destructive"> *</span>
                 )}
               </Label>
-
+              <RefreshButton
+                dropdownKey="locations"
+                loadFunction={loadLocations}
+              />
               <SelectSearch
                 options={locationOptions}
                 value={form.Locationid}
@@ -1279,9 +1563,18 @@ export default function ProductionItemEditDialog({
                   <span className="text-destructive"> *</span>
                 )}
               </Label>
-
+              <RefreshButton
+                dropdownKey="machines"
+                loadFunction={loadMachines}
+              />
               <SelectSearch
-                options={machineOptions}
+                options={[
+                  { value: "none", label: "No Machine" },
+                  ...machines.map((machine) => ({
+                    value: String(machine.id),
+                    label: `${machine.machineName} - ${machine.machineNumber}`,
+                  })),
+                ]}
                 value={form.Machineid}
                 onValueChange={(value) => {
                   updateField("Machineid", value);
@@ -1312,7 +1605,10 @@ export default function ProductionItemEditDialog({
                 Item Condition{" "}
                 <span className="text-destructive">*</span>
               </Label>
-
+              <RefreshButton
+                dropdownKey="itemCondition"
+                loadFunction={loadItemCondition}
+              />
               <SelectSearch
                 options={itemCondition.map((item) => ({
                   value: String(item.id),
@@ -1390,7 +1686,10 @@ export default function ProductionItemEditDialog({
 
             <div>
               <Label>Tax 1</Label>
-
+              <RefreshButton
+                dropdownKey="taxes"
+                loadFunction={loadTaxes}
+              />
               <SelectSearch
                 options={[
                   { value: "none", label: "No Tax" },
@@ -1401,7 +1700,7 @@ export default function ProductionItemEditDialog({
                     )
                     .map((tax) => ({
                       value: String(tax.id),
-                      label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
+                      label: `${tax.name || tax.taxName} (${tax.taxrate ?? 0}${tax.type === 'Percent' ? ' %' : ''})`,
                     })),
                 ]}
                 value={form.Tax1 || "none"}
@@ -1418,6 +1717,10 @@ export default function ProductionItemEditDialog({
 
             <div>
               <Label>Tax 2</Label>
+              <RefreshButton
+                dropdownKey="taxes"
+                loadFunction={loadTaxes}
+              />
 
               <SelectSearch
                 options={[
@@ -1429,7 +1732,7 @@ export default function ProductionItemEditDialog({
                     )
                     .map((tax) => ({
                       value: String(tax.id),
-                      label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
+                      label: `${tax.name || tax.taxName} (${tax.taxrate ?? 0}${tax.type === 'Percent' ? ' %' : ''})`,
                     })),
                 ]}
                 value={form.Tax2 || "none"}

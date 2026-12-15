@@ -97,6 +97,7 @@ const EMPTY_FORM = {
   description: "",
   parentId: null,
   isProduction: false,
+  isDocument: false,
   status: "true",
   isDefault: "false",
 };
@@ -213,6 +214,7 @@ export default function ItemGroupEditDialog({
         description: ItemGroup.description || "",
         parentId: ItemGroup.parentId || null,
         isProduction: Boolean(ItemGroup.isProduction),
+        isDocument: Boolean(ItemGroup.isDocument),
         status: ItemGroup.status ? "true" : "false",
         isDefault: ItemGroup.isDefault ? "true" : "false",
       });
@@ -513,6 +515,7 @@ export default function ItemGroupEditDialog({
       description: form.description.trim() || null,
       parentId: form.parentId || null,
       isProduction: form.isProduction,
+      isDocument: form.isDocument,
       status: form.status === "true",
       isDefault: form.isDefault === "true",
       customFields: customFields ?? {},
@@ -659,11 +662,11 @@ export default function ItemGroupEditDialog({
               </p>
             )}
 
-            {!hasMoreCategories && categories.length > 0 && (
+            {/* {!hasMoreCategories && categories.length > 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
                 All categories loaded.
               </p>
-            )}
+            )} */}
 
             {!categoriesLoading && categories.length === 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
@@ -677,14 +680,15 @@ export default function ItemGroupEditDialog({
               </p>
             )}
 
-            <p className="mt-1 text-xs text-muted-foreground">
+            {/* <p className="mt-1 text-xs text-muted-foreground">
               Search and select a parent category, or select Root if this
               category should not have a parent.
-            </p>
+            </p> */}
           </div>
 
-          {/* IS PRODUCTION */}
-          {/* <div className="flex items-center gap-3">
+          <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
+            {/* IS PRODUCTION */}
+            <div className="flex items-center gap-3">
               <Checkbox
                 id="isProduction"
                 checked={form.isProduction}
@@ -695,12 +699,29 @@ export default function ItemGroupEditDialog({
 
               <label
                 htmlFor="isProduction"
-                className="cursor-pointer text-sm font-medium"
+                className="cursor-pointer text-sm text-muted-foreground"
               >
-                Is Production Item Group
+                Is Production Group
               </label>
-            </div> */}
+            </div>
 
+            <div className="flex items-center gap-3">
+              <Checkbox
+                id="isDocument"
+                checked={form.isDocument}
+                onCheckedChange={(checked) =>
+                  handleChange("isDocument", checked === true)
+                }
+              />
+
+              <label
+                htmlFor="isDocument"
+                className="cursor-pointer text-sm text-muted-foreground"
+              >
+                Is Document Group
+              </label>
+            </div>
+          </div>
           {/* DESCRIPTION */}
 
           <div>

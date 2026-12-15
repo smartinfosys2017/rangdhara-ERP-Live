@@ -24,6 +24,7 @@ function MultiSelect({
     disabled = false,
     className,
     maxDisplay = 2,
+    title,
 }) {
     const [open, setOpen] = React.useState(false);
     const [search, setSearch] = React.useState("");
@@ -139,6 +140,7 @@ function MultiSelect({
                 <Button
                     type="button"
                     variant="outline"
+                    title={title || getDisplayValue()}
                     disabled={disabled}
                     className={cn(
                         "w-full justify-between font-normal",
@@ -160,8 +162,8 @@ function MultiSelect({
                     align="start"
                     sideOffset={5}
                     className={cn(
-                        "z-50 w-[var(--radix-popover-trigger-width)]",
-                        "min-w-[220px] rounded-md border border-border",
+                        "z-50 w-max min-w-[var(--radix-popover-trigger-width)]",
+                        "max-w-[90vw] rounded-md border border-border",
                         "bg-popover p-0 text-popover-foreground",
                         "shadow-md outline-none"
                     )}
@@ -249,10 +251,12 @@ function MultiSelect({
                                         <button
                                             key={optionValue}
                                             type="button"
+                                            title={option.title || option.label}
                                             disabled={option.disabled}
                                             onClick={() => toggleOption(optionValue)}
                                             className={cn(
-                                                "flex w-full items-center gap-2 rounded-sm px-2 py-2 text-start text-sm",
+                                                "flex w-full items-start gap-2 rounded-sm px-2 py-2 text-start text-sm",
+                                                "whitespace-normal break-words",
                                                 "hover:bg-accent hover:text-accent-foreground",
                                                 "focus-visible:bg-accent focus-visible:outline-none",
                                                 "disabled:pointer-events-none disabled:opacity-50",
@@ -272,7 +276,10 @@ function MultiSelect({
                                                 )}
                                             </span>
 
-                                            <span className="min-w-0 flex-1 truncate">
+                                            <span
+                                                className="min-w-0 flex-1 whitespace-normal break-words"
+                                                title={option.title || option.label}
+                                            >
                                                 {option.label}
                                             </span>
                                         </button>

@@ -1,8 +1,8 @@
-'use client';
+"use client";
 
-import { formatDate } from '@/lib/helpers';
+import { formatDate } from "@/lib/helpers";
 
-import { Button } from '@/components/ui/button';
+import { Button } from "@/components/ui/button";
 
 import {
   Dialog,
@@ -11,25 +11,20 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from "@/components/ui/dialog";
 
 // =======================================================
 // INFO ITEM
 // =======================================================
 
-function InfoItem({
-  label,
-  value,
-}) {
+function InfoItem({ label, value }) {
   return (
     <div className="space-y-1">
       <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
         {label}
       </div>
 
-      <div className="text-sm font-medium text-foreground">
-        {value}
-      </div>
+      <div className="text-sm font-medium text-foreground">{value}</div>
     </div>
   );
 }
@@ -38,24 +33,23 @@ function InfoItem({
 // COMPONENT
 // =======================================================
 
-const taxViewDialog = ({
-  open,
-  closeDialog,
-  tax,
-}) => {
+const TaxViewDialog = ({ open, closeDialog, tax }) => {
   if (!tax) {
     return null;
   }
 
   // =====================================================
-  // TAX RATE
+  // TAX DETAILS
   // =====================================================
 
-  const taxRate =
-    tax.rate ??
-    tax.taxRate ??
-    tax.taxrate ??
-    0;
+  const taxRate = tax.rate ?? tax.taxRate ?? tax.taxrate;
+
+  const taxType = tax.type || "Percent";
+
+  const formattedTaxRate =
+    taxRate !== null && taxRate !== undefined
+      ? `${taxRate}${taxType === "Percent" ? " %" : ""}`
+      : "-";
 
   return (
     <Dialog
@@ -68,83 +62,37 @@ const taxViewDialog = ({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>
-            Tax Details
-          </DialogTitle>
+          <DialogTitle>Tax Details</DialogTitle>
 
-          <DialogDescription>
-            View tax information.
-          </DialogDescription>
+          <DialogDescription>View tax information.</DialogDescription>
         </DialogHeader>
 
-        {/* =============================================
-            TAX INFORMATION
-        ============================================= */}
+        {/* TAX INFORMATION */}
 
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <InfoItem label="Tax ID" value={`#${tax.id}`} />
 
-          {/* TAX ID */}
+          <InfoItem label="Tax Name" value={tax.name || "-"} />
 
-          <InfoItem
-            label="Tax ID"
-            value={`#${tax.id}`}
-          />
+          <InfoItem label="Tax Type" value={taxType} />
 
-          {/* TAX NAME */}
-
-          <InfoItem
-            label="Tax Name"
-            value={tax.name || '-'}
-          />
-
-          {/* TAX RATE */}
-
-          <InfoItem
-            label="Tax Rate"
-            value={`${taxRate}%`}
-          />
-
-          {/* CREATED */}
+          <InfoItem label="Tax Rate" value={formattedTaxRate} />
 
           <InfoItem
             label="Created Date"
-            value={
-              tax.createdAt
-                ? formatDate(
-                    new Date(
-                      tax.createdAt
-                    )
-                  )
-                : '-'
-            }
+            value={tax.createdAt ? formatDate(new Date(tax.createdAt)) : "-"}
           />
-
-          {/* UPDATED */}
 
           <InfoItem
             label="Updated Date"
-            value={
-              tax.updatedAt
-                ? formatDate(
-                    new Date(
-                      tax.updatedAt
-                    )
-                  )
-                : '-'
-            }
+            value={tax.updatedAt ? formatDate(new Date(tax.updatedAt)) : "-"}
           />
         </div>
 
-        {/* =============================================
-            FOOTER
-        ============================================= */}
+        {/* FOOTER */}
 
         <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={closeDialog}
-          >
+          <Button type="button" variant="outline" onClick={closeDialog}>
             Close
           </Button>
         </DialogFooter>
@@ -153,4 +101,4 @@ const taxViewDialog = ({
   );
 };
 
-export default taxViewDialog;
+export default TaxViewDialog;

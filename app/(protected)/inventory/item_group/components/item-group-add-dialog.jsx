@@ -79,6 +79,7 @@ const DEFAULT_FORM = {
   description: "",
   parentId: null,
   isProduction: false,
+  isDocument: false,
   status: "true",
   isDefault: "false",
 };
@@ -133,6 +134,7 @@ export default function ItemGroupAddDialog({
       groupName: item.groupName || "",
       description: item.description || "",
       isProduction: Boolean(item.isProduction),
+      isDocument: Boolean(item.isDocument),
       parentId: item.parentId || null,
       status: item.status ? "true" : "false",
       isDefault: item.isDefault ? "true" : "false",
@@ -238,7 +240,7 @@ export default function ItemGroupAddDialog({
     },
     [],
   );
-  
+
   const resetForm = () => {
     setForm({ ...DEFAULT_FORM });
     setErrors({});
@@ -283,6 +285,7 @@ export default function ItemGroupAddDialog({
         groupName: item.groupName || "",
         description: item.description || "",
         isProduction: Boolean(item.isProduction),
+        isDocument: Boolean(item.isDocument),
         parentId: item.parentId || null,
         status: item.status ? "true" : "false",
         isDefault: item.isDefault ? "true" : "false",
@@ -425,6 +428,7 @@ export default function ItemGroupAddDialog({
       groupName: form.groupName.trim(),
       description: form.description.trim() || null,
       isProduction: form.isProduction,
+      isDocument: form.isDocument,
       parentId: form.parentId || null,
       status: form.status === "true",
       isDefault: form.isDefault === "true",
@@ -571,9 +575,9 @@ export default function ItemGroupAddDialog({
               </p>
             )}
           </div>
-
-          {/* IS PRODUCTION */}
-          {/* <div className="flex items-center gap-3">
+          <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
+            {/* IS PRODUCTION */}
+            <div className="flex items-center gap-3">
               <Checkbox
                 id="isProduction"
                 checked={form.isProduction}
@@ -584,12 +588,30 @@ export default function ItemGroupAddDialog({
 
               <label
                 htmlFor="isProduction"
-                className="cursor-pointer text-sm font-medium"
+                className="cursor-pointer text-sm text-muted-foreground"
               >
-                Is Production Item Group
+                Is Production Group
               </label>
-            </div> */}
+            </div>
 
+            {/* IS DOCUMENT */}
+            <div className="flex items-center gap-3">
+              <Checkbox
+                id="isDocument"
+                checked={form.isDocument}
+                onCheckedChange={(checked) =>
+                  updateField("isDocument", checked === true)
+                }
+              />
+
+              <label
+                htmlFor="isDocument"
+                className="cursor-pointer text-sm text-muted-foreground"
+              >
+                Is Document Group
+              </label>
+            </div>
+          </div>
           {/* DESCRIPTION */}
           <div>
             <label className="mb-2 block text-sm font-medium">

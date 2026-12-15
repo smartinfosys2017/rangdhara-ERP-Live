@@ -1,67 +1,57 @@
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from "@/components/ui/breadcrumb";
+'use client';
 
-import { Container } from "@/components/common/container";
-
+import { Fragment } from 'react';
+import Link from 'next/link';
 import {
   Toolbar,
   ToolbarActions,
+  ToolbarDescription,
   ToolbarHeading,
-  ToolbarTitle,
-} from "@/components/common/toolbar";
+  ToolbarPageTitle,
+} from '@/partials/common/toolbar';
+import { useSettings } from '@/providers/settings-provider';
+import { Button } from '@/components/ui/button';
+import { Container } from '@/components/common/container';
+import { PageNavbar } from '@/app/(protected)/account/page-navbar';
+import { CustomerFormContent } from './content';
 
-import CustomerList from "./components/customer-list";
+// Sends JSON + optional logo as multipart. Point this at your own route / server action.
+async function submitCustomer({ logoFile, ...data }) {
+  const body = new FormData();
+  body.append('data', JSON.stringify(data));
+  if (logoFile) body.append('logo', logoFile);
 
-import { isMenuActiveBySlug } from "@/lib/module-access";
-import { redirect } from "next/navigation";
-
-export const metadata = {
-  title: "Customers",
-  description: "Manage customers.",
-};
-
-export default async function Page() {
-  const active = await isMenuActiveBySlug("customers");
-
-  if (!active) {
-    redirect("/404");
+  const res = await fetch('/api/customers', { method: 'POST', body });
+  if (!res.ok) {
+    const { message } = await res.json().catch(() => ({}));
+    throw new Error(message || 'Failed to save customer');
   }
+}
+
+export default function CustomerFormPage() {
+  const { settings } = useSettings();
 
   return (
-    <>
+    <Fragment>
+      <PageNavbar />
+      {settings?.layout === 'demo1' && (
+        <Container>
+          <Toolbar>
+            <ToolbarHeading>
+              <ToolbarPageTitle />
+              <ToolbarDescription>Add a new customer or vendor</ToolbarDescription>
+            </ToolbarHeading>
+            <ToolbarActions>
+              <Button variant="outline">
+                <Link href="/customers">Back to list</Link>
+              </Button>
+            </ToolbarActions>
+          </Toolbar>
+        </Container>
+      )}
       <Container>
-        <Toolbar>
-          <ToolbarHeading>
-            <ToolbarTitle>Customers</ToolbarTitle>
-
-            <Breadcrumb>
-              <BreadcrumbList>
-                <BreadcrumbItem>
-                  <BreadcrumbLink href="/">Home</BreadcrumbLink>
-                </BreadcrumbItem>
-
-                <BreadcrumbSeparator />
-
-                <BreadcrumbItem>
-                  <BreadcrumbPage>Customer Management</BreadcrumbPage>
-                </BreadcrumbItem>
-              </BreadcrumbList>
-            </Breadcrumb>
-          </ToolbarHeading>
-
-          <ToolbarActions />
-        </Toolbar>
+        <CustomerFormContent onSubmit={submitCustomer} />
       </Container>
-
-      <Container>
-        <CustomerList />
-      </Container>
-    </>
+    </Fragment>
   );
 }

@@ -835,25 +835,25 @@ export async function POST(request) {
     const itemDetails = parseItemDetails(body.itemDetails || []);
 
     // DUPLICATE MACHINE NUMBER CHECK
-    const existingMachine = await prisma.machineMaster.findFirst({
-      where: {
-        machineNumber: {
-          equals: machineNumber,
-          mode: "insensitive",
-        },
-        deletedAt: null,
-      },
-    });
+    // const existingMachine = await prisma.machineMaster.findFirst({
+    //   where: {
+    //     machineNumber: {
+    //       equals: machineNumber,
+    //       mode: "insensitive",
+    //     },
+    //     deletedAt: null,
+    //   },
+    // });
 
-    if (existingMachine) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Machine number already exists.",
-        },
-        { status: 409 }
-      );
-    }
+    // if (existingMachine) {
+    //   return NextResponse.json(
+    //     {
+    //       success: false,
+    //       message: "Machine number already exists.",
+    //     },
+    //     { status: 409 }
+    //   );
+    // }
 
     // CREATE MACHINE + ITEM DETAILS + CHANGE LOG
     const machine = await prisma.$transaction(async (tx) => {
@@ -932,7 +932,7 @@ export async function POST(request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Machine number or machine code already exists.",
+          message: "machine code already exists.",
         },
         { status: 409 }
       );

@@ -328,6 +328,8 @@ export default function ProductionItemList() {
 
     const [bulkLoading, setBulkLoading] = useState(false);
     const [deleteLoading, setDeleteLoading] = useState(false);
+    // Right-click row context menu
+    const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
 
     // COPY DIALOG
     const [copyDialogOpen, setCopyDialogOpen] = useState(false);
@@ -369,7 +371,7 @@ export default function ProductionItemList() {
             syncingRef.current = true;
             setSyncing(true);
 
-            const response = await fetch("/api/sync/production-local", {
+            const response = await fetch("/api/sync/inventory-local", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 cache: "no-store",
@@ -1252,7 +1254,73 @@ export default function ProductionItemList() {
         const interval = setInterval(checkDbStatus, 30000);
         return () => clearInterval(interval);
     }, [checkDbStatus]);
+    // Shared menu items: used by both the "..." button menu and the right-click menu
+    const renderRowActionItems = useCallback(
+        (item) => (
+            <>
+                {canView && (
+                    <DropdownMenuItem
+                        onClick={() => {
+                            setSelectedItem(item);
+                            setViewDialogOpen(true);
+                        }}
+                    >
+                        <Eye className="mr-2 size-4" />
+                        View
+                    </DropdownMenuItem>
+                )}
 
+                {canEdit && (
+                    <DropdownMenuItem
+                        onClick={() => {
+                            setSelectedItem(item);
+                            setEditDialogOpen(true);
+                        }}
+                    >
+                        <Pencil className="mr-2 size-4" />
+                        Edit
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem onClick={() => handleCopyItem(item)}>
+                        <Copy className="mr-2 size-4" />
+                        Copy
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem onClick={() => handleToggleStatus(item)}>
+                        {item.status ? (
+                            <XCircle className="mr-2 size-4" />
+                        ) : (
+                            <CheckCircle className="mr-2 size-4" />
+                        )}
+                        Mark {item.status ? "Inactive" : "Active"}
+                    </DropdownMenuItem>
+                )}
+
+                {canDelete && (
+                    <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" onClick={() => handleDelete(item)}>
+                            <Trash2 className="mr-2 size-4" />
+                            Delete
+                        </DropdownMenuItem>
+                    </>
+                )}
+            </>
+        ),
+        [
+            canView,
+            canEdit,
+            canManage,
+            canDelete,
+            handleDelete,
+            handleCopyItem,
+            handleToggleStatus,
+        ],
+    );
     // -------------------------------------------------------------------------
     // TABLE COLUMNS
     // -------------------------------------------------------------------------
@@ -1411,57 +1479,7 @@ export default function ProductionItemList() {
                             </DropdownMenuTrigger>
 
                             <DropdownMenuContent side="bottom" align="end">
-                                {canView && (
-                                    <DropdownMenuItem
-                                        onClick={() => {
-                                            setSelectedItem(item);
-                                            setViewDialogOpen(true);
-                                        }}
-                                    >
-                                        <Eye className="mr-2 size-4" />
-                                        View
-                                    </DropdownMenuItem>
-                                )}
-
-                                {canEdit && (
-                                    <DropdownMenuItem
-                                        onClick={() => {
-                                            setSelectedItem(item);
-                                            setEditDialogOpen(true);
-                                        }}
-                                    >
-                                        <Pencil className="mr-2 size-4" />
-                                        Edit
-                                    </DropdownMenuItem>
-                                )}
-
-                                {(canManage || canEdit) && (
-                                    <DropdownMenuItem onClick={() => handleCopyItem(item)}>
-                                        <Copy className="mr-2 size-4" />
-                                        Copy
-                                    </DropdownMenuItem>
-                                )}
-
-                                {(canManage || canEdit) && (
-                                    <DropdownMenuItem onClick={() => handleToggleStatus(item)}>
-                                        {item.status ? (
-                                            <XCircle className="mr-2 size-4" />
-                                        ) : (
-                                            <CheckCircle className="mr-2 size-4" />
-                                        )}
-                                        Mark {item.status ? "Inactive" : "Active"}
-                                    </DropdownMenuItem>
-                                )}
-
-                                {canDelete && (
-                                    <>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem variant="destructive" onClick={() => handleDelete(item)}>
-                                            <Trash2 className="mr-2 size-4" />
-                                            Delete
-                                        </DropdownMenuItem>
-                                    </>
-                                )}
+                                {renderRowActionItems(item)}
                             </DropdownMenuContent>
                         </DropdownMenu>
                     );
@@ -1481,13 +1499,7 @@ export default function ProductionItemList() {
             toggleCurrentPageSelection,
             toggleRowSelection,
             customFieldKeys,
-            canView,
-            canEdit,
-            canManage,
-            canDelete,
-            handleDelete,
-            handleCopyItem,
-            handleToggleStatus,
+            renderRowActionItems,
         ],
     );
 
@@ -1504,7 +1516,26 @@ export default function ProductionItemList() {
         manualSorting: true,
         manualFiltering: true,
     });
+    // Right-click on a body row -> open the same actions menu at the cursor
+    const hasRowActions = canView || canEdit || canManage || canDelete;
 
+    const handleRowContextMenu = useCallback(
+        (event) => {
+            if (!hasRowActions) return;
+
+            // Only react to body rows. Header right-click keeps the browser default.
+            const tr = event.target.closest("tbody tr");
+            if (!tr) return;
+
+            const rowIndex = Array.from(tr.parentElement.children).indexOf(tr);
+            const item = items[rowIndex];
+            if (!item) return;
+
+            event.preventDefault();
+            setContextMenu({ x: event.clientX, y: event.clientY, item });
+        },
+        [hasRowActions, items],
+    );
     // -------------------------------------------------------------------------
     // TOOLBAR
     // -------------------------------------------------------------------------
@@ -1741,7 +1772,7 @@ export default function ProductionItemList() {
                     {renderToolbar()}
 
                     <CardTable>
-                        <ScrollArea className="w-full whitespace-nowrap rounded-md">
+                        <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
                             <DataGridTable />
                             <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
                             <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
@@ -1753,7 +1784,34 @@ export default function ProductionItemList() {
                     </CardFooter>
                 </Card>
             </DataGrid>
+            {/* Right-click row menu*/}
+            {contextMenu && (
+                <DropdownMenu
+                    open
+                    modal={false}
+                    onOpenChange={(open) => {
+                        if (!open) setContextMenu(null);
+                    }}
+                >
+                    <DropdownMenuTrigger asChild>
+                        <span
+                            aria-hidden
+                            className="pointer-events-none fixed size-0"
+                            style={{ left: contextMenu.x, top: contextMenu.y }}
+                        />
+                    </DropdownMenuTrigger>
 
+                    <DropdownMenuContent
+                        align="start"
+                        side="bottom"
+                        sideOffset={0}
+                        className="min-w-44"
+                        onCloseAutoFocus={(event) => event.preventDefault()}
+                    >
+                        {renderRowActionItems(contextMenu.item)}
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            )}
             {/* ADD */}
             <ProductionItemAddDialog
                 open={addDialogOpen}

@@ -14,7 +14,6 @@ import {
   DropdownMenuTrigger
 } from
   '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
 import { useSettings } from '@/providers/settings-provider';
 export function SidebarHeader() {
   const pathname = usePathname();
@@ -22,8 +21,6 @@ export function SidebarHeader() {
   const { getOption, settingsLoading } = useSettings();
 
   const companyName = getOption('company.company_name') || 'Rangdhara Fabrics';
-
-  const handleInputChange = () => { };
 
   useEffect(() => {
     MENU_ROOT.forEach((item) => {
@@ -69,21 +66,6 @@ export function SidebarHeader() {
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
-
-      <div className="pt-2.5 px-3.5 mb-1">
-        <div className="relative">
-          <Search className="text-muted-foreground absolute top-1/2 start-3.5 -translate-y-1/2 size-4" />
-          <Input
-            placeholder="Search"
-            onChange={handleInputChange}
-            className="px-9 min-w-0"
-            value="" />
-
-          <span className="text-xs text-muted-foreground absolute end-3.5 top-1/2 -translate-y-1/2">
-            cmd + /
-          </span>
-        </div>
       </div>
     </div>);
 

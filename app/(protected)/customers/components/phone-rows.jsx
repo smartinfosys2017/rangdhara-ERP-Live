@@ -1,0 +1,88 @@
+'use client';
+
+import { Minus, Plus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { SelectSearch } from '@/components/ui/select-search';
+import { EMPTY_PHONE } from '../constants';
+
+// Repeatable "country code + number + default radio + add/remove" rows.
+// Used for both Mobile and WhatsApp. `readOnly` locks it (WhatsApp "same as mobile").
+export function PhoneRows({ rows, onChange, codeOptions, idPrefix, placeholder, readOnly = false }) {
+  const defaultIndex = rows.findIndex((r) => r.isDefault);
+
+  const update = (index, key, value) =>
+    onChange(rows.map((r, i) => (i === index ? { ...r, [key]: value } : r)));
+
+  const add = () => onChange([...rows, { ...EMPTY_PHONE, isDefault: false }]);
+
+  const remove = (index) => {
+    const next = rows.filter((_, i) => i !== index);
+    if (next.length === 0) return onChange([{ ...EMPTY_PHONE }]);
+    if (rows[index]?.isDefault) next[0] = { ...next[0], isDefault: true };
+    onChange(next);
+  };
+
+  const setDefault = (index) => onChange(rows.map((r, i) => ({ ...r, isDefault: i === index })));
+
+  return (
+    <RadioGroup
+      value={String(defaultIndex)}
+      onValueChange={(v) => setDefault(Number(v))}
+      disabled={readOnly}
+      className="space-y-2"
+    >
+      {rows.map((item, index) => (
+        <div key={index} className="flex items-center gap-2 w-full">
+          <SelectSearch
+            className="w-[200px] shrink-0"
+            value={item.countryCode}
+            onValueChange={(value) => update(index, 'countryCode', value)}
+            options={codeOptions}
+            placeholder="Select Code"
+            disabled={readOnly}
+          />
+
+          <Input
+            type="tel"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            className="min-w-0 flex-1"
+            value={item.number}
+            placeholder={placeholder}
+            disabled={readOnly}
+            onChange={(e) => update(index, 'number', e.target.value.replace(/\D/g, ''))}
+          />
+
+          <RadioGroupItem value={String(index)} id={`${idPrefix}-${index}`} className="shrink-0" title="Default number" />
+
+          {!readOnly && (
+            <>
+              <Button
+                type="button"
+                variant="destructive"
+                size="icon"
+                className="size-9 shrink-0"
+                title="Remove number"
+                onClick={() => remove(index)}
+              >
+                <Minus className="size-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="size-9 shrink-0"
+                title="Add number"
+                onClick={add}
+              >
+                <Plus className="size-4" />
+              </Button>
+            </>
+          )}
+        </div>
+      ))}
+    </RadioGroup>
+  );
+}

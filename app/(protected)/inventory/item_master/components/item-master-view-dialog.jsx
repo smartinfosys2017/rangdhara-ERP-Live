@@ -142,7 +142,13 @@ export default function ItemMasterViewDialog({
 
     const data = taxes.find((item) => String(item.id) === String(id));
 
-    return data?.name || data?.taxName || id || "-";
+    if (!data) return id;
+
+    const name = data.name || data.taxName || id;
+    const rate = data.taxrate ?? data.rate;
+    const type = data.type || "Percent";
+
+    return `${name} (${rate ?? 0}${type === "Percent" ? " %" : ""})`;
   };
 
   // =======================================================

@@ -77,12 +77,12 @@ import DocumentsDeleteDialog from "./documents-delete-dialog";
 import { getDocumentUploadUrl } from "@/lib/document-files";
 
 const API_URL = "/api/documents";
-const SYNC_URL = "/api/sync/production-local"; // change if your sync route is different
+const SYNC_URL = "/api/sync/document-local"; // change if your sync route is different
 const PAGE_URL = "/documents";
 const QUERY_KEY = "documents";
 const VERSIONS_QUERY_KEY = "document-versions";
 const MAX_FILES = 10;
-
+const TEMPORARILY_DISABLE_SYNC = true;
 // ===================================================
 // HELPERS
 // ===================================================
@@ -332,6 +332,8 @@ const DocumentList = () => {
     // Selection and bulk actions
     const [selectedIds, setSelectedIds] = useState([]);
     const [bulkLoading, setBulkLoading] = useState(false);
+    // Right-click row context menu
+    const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
     const [issueDateFrom, setIssueDateFrom] = useState("");
     const [issueDateTo, setIssueDateTo] = useState("");
 
@@ -387,10 +389,15 @@ const DocumentList = () => {
 
     const refreshDocuments = useCallback(async () => {
         await queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
-        await queryClient.invalidateQueries({ queryKey: [VERSIONS_QUERY_KEY] });
     }, [queryClient]);
 
     const syncDocuments = useCallback(async () => {
+        // Temporarily disable synchronization
+        if (TEMPORARILY_DISABLE_SYNC) {
+            console.log("Document synchronization is temporarily disabled.");
+            return null;
+        }
+
         if (typeof navigator !== "undefined" && !navigator.onLine) {
             setIsOnline(false);
             return null;
@@ -408,7 +415,7 @@ const DocumentList = () => {
                 cache: "no-store",
             });
 
-            const result = await response.json();
+            const result = await response.json().catch(() => ({}));
 
             if (!response.ok || !result.success) {
                 throw new Error(result?.message || "Document sync failed");
@@ -418,7 +425,7 @@ const DocumentList = () => {
             return result;
         } catch (error) {
             console.error("DOCUMENT SYNC ERROR", error);
-            showErrorToast(error.message);
+            showErrorToast(error?.message || "Document sync failed");
             return null;
         } finally {
             syncingRef.current = false;
@@ -1227,8 +1234,8 @@ const DocumentList = () => {
             );
             setSelectedDocument(null);
 
-            await refreshDocuments();
             await syncDocuments();
+            await refreshDocuments();
         } catch (error) {
             console.error("DOCUMENT DELETE ERROR", error);
             showErrorToast(error.message || "Delete failed");
@@ -1385,8 +1392,8 @@ const DocumentList = () => {
             setCopyDialogOpen(false);
             resetCopyState();
 
+            // await syncDocuments();
             await refreshDocuments();
-            await syncDocuments();
         } catch (error) {
             console.error("DOCUMENT COPY ERROR", error);
             showErrorToast(error.message);
@@ -1429,8 +1436,8 @@ const DocumentList = () => {
                     "document-status",
                 );
 
+                // await syncDocuments();
                 await refreshDocuments();
-                await syncDocuments();
             } catch (error) {
                 console.error("DOCUMENT STATUS ERROR", error);
                 showErrorToast(error.message);
@@ -1479,8 +1486,8 @@ const DocumentList = () => {
                 setInactiveDialogOpen(false);
                 setSelectedIds([]);
 
+                // await syncDocuments();
                 await refreshDocuments();
-                await syncDocuments();
             } catch (error) {
                 console.error("BULK STATUS ERROR", error);
                 showErrorToast(error.message);
@@ -1553,8 +1560,8 @@ const DocumentList = () => {
             setBulkDeleteDialogOpen(false);
             setSelectedIds([]);
 
+            // await syncDocuments();
             await refreshDocuments();
-            await syncDocuments();
         } catch (error) {
             console.error("BULK DELETE ERROR", error);
             showErrorToast(error.message);
@@ -1601,7 +1608,106 @@ const DocumentList = () => {
 
         return () => clearInterval(interval);
     }, [checkDbStatus]);
+    // Shared menu items: used by both the "..." button menu and the right-click menu
+    const renderRowActionItems = useCallback(
+        (document) => (
+            <>
+                {canView && (
+                    <DropdownMenuItem
+                        onClick={() => {
+                            setSelectedDocument(document);
+                            setViewDialogOpen(true);
+                        }}
+                    >
+                        <Eye className="mr-2 size-4" />
+                        View
+                    </DropdownMenuItem>
+                )}
 
+                {/* {canView && (
+                                    <DropdownMenuItem
+                                        onClick={() => {
+                                            setSelectedDocument(document);
+                                            setHistoryDialogOpen(true);
+                                        }}
+                                    >
+                                        <History className="mr-2 size-4" />
+                                        Version History
+                                    </DropdownMenuItem>
+                                )} */}
+
+                {canEdit && (
+                    <DropdownMenuItem
+                        onClick={() => {
+                            setSelectedDocument(document);
+                            setEditDialogOpen(true);
+                        }}
+                    >
+                        <Pencil className="mr-2 size-4" />
+                        Edit
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem
+                        disabled={Boolean(document.isLifetime)}
+                        onClick={() => {
+                            setSelectedDocument(document);
+                            setVersionDialogOpen(true);
+                        }}
+                    >
+                        <FilePlus2 className="mr-2 size-4" />
+                        Add Version
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem
+                        onClick={() => void handleCopyDocument(document)}
+                    >
+                        <Copy className="mr-2 size-4" />
+                        Copy
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem
+                        onClick={() => void handleToggleDocumentStatus(document)}
+                    >
+                        {document.status ? (
+                            <XCircle className="mr-2 size-4" />
+                        ) : (
+                            <CheckCircle className="mr-2 size-4" />
+                        )}
+                        Mark {document.status ? "Inactive" : "Active"}
+                    </DropdownMenuItem>
+                )}
+
+                {canDelete && (
+                    <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                            className="text-destructive"
+                            // disabled={Boolean(document.isProduction)}
+                            onClick={() => handleDelete(document)}
+                        >
+                            <Trash2 className="mr-2 size-4" />
+                            Delete
+                        </DropdownMenuItem>
+                    </>
+                )}
+            </>
+        ),
+        [
+            canView,
+            canEdit,
+            canManage,
+            canDelete,
+            handleDelete,
+            handleCopyDocument,
+            handleToggleDocumentStatus,
+        ],
+    );
     // ===================================================
     // COLUMNS
     // ===================================================
@@ -1671,12 +1777,12 @@ const DocumentList = () => {
                             {row.original.documentTitle || "-"}
                         </span>
 
-                        {row.original.isProduction && (
+                        {/* {row.original.isProduction && (
                             <Badge variant="outline">
                                 <ShieldAlert className="text-destructive" />
                                 System
                             </Badge>
-                        )}
+                        )} */}
                     </div>
                 ),
                 size: 250,
@@ -1866,7 +1972,7 @@ const DocumentList = () => {
                                 </Badge>
                             ))}
                             {tags.length > 3 && (
-                                <Badge variant="outline">+{tags.length - 3}</Badge>
+                                <span className="text-muted-foreground text-xs ms-1">{tags.length - 3} more</span>
                             )}
                         </div>
                     );
@@ -2029,90 +2135,7 @@ const DocumentList = () => {
                             </DropdownMenuTrigger>
 
                             <DropdownMenuContent align="end">
-                                {canView && (
-                                    <DropdownMenuItem
-                                        onClick={() => {
-                                            setSelectedDocument(document);
-                                            setViewDialogOpen(true);
-                                        }}
-                                    >
-                                        <Eye className="mr-2 size-4" />
-                                        View
-                                    </DropdownMenuItem>
-                                )}
-
-                                {/* {canView && (
-                                    <DropdownMenuItem
-                                        onClick={() => {
-                                            setSelectedDocument(document);
-                                            setHistoryDialogOpen(true);
-                                        }}
-                                    >
-                                        <History className="mr-2 size-4" />
-                                        Version History
-                                    </DropdownMenuItem>
-                                )} */}
-
-                                {canEdit && (
-                                    <DropdownMenuItem
-                                        onClick={() => {
-                                            setSelectedDocument(document);
-                                            setEditDialogOpen(true);
-                                        }}
-                                    >
-                                        <Pencil className="mr-2 size-4" />
-                                        Edit
-                                    </DropdownMenuItem>
-                                )}
-
-                                {(canManage || canEdit) && (
-                                    <DropdownMenuItem
-                                        disabled={Boolean(document.isLifetime)}
-                                        onClick={() => {
-                                            setSelectedDocument(document);
-                                            setVersionDialogOpen(true);
-                                        }}
-                                    >
-                                        <FilePlus2 className="mr-2 size-4" />
-                                        Add Version
-                                    </DropdownMenuItem>
-                                )}
-
-                                {(canManage || canEdit) && (
-                                    <DropdownMenuItem
-                                        onClick={() => void handleCopyDocument(document)}
-                                    >
-                                        <Copy className="mr-2 size-4" />
-                                        Copy
-                                    </DropdownMenuItem>
-                                )}
-
-                                {(canManage || canEdit) && (
-                                    <DropdownMenuItem
-                                        onClick={() => void handleToggleDocumentStatus(document)}
-                                    >
-                                        {document.status ? (
-                                            <XCircle className="mr-2 size-4" />
-                                        ) : (
-                                            <CheckCircle className="mr-2 size-4" />
-                                        )}
-                                        Mark {document.status ? "Inactive" : "Active"}
-                                    </DropdownMenuItem>
-                                )}
-
-                                {canDelete && (
-                                    <>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem
-                                            className="text-destructive"
-                                            disabled={Boolean(document.isProduction)}
-                                            onClick={() => handleDelete(document)}
-                                        >
-                                            <Trash2 className="mr-2 size-4" />
-                                            Delete
-                                        </DropdownMenuItem>
-                                    </>
-                                )}
+                                {renderRowActionItems(document)}
                             </DropdownMenuContent>
                         </DropdownMenu>
                     );
@@ -2127,14 +2150,7 @@ const DocumentList = () => {
             toggleCurrentPageSelection,
             toggleRowSelection,
             customFieldKeys,
-            canView,
-            canEdit,
-            canManage,
-            canDelete,
-            handleDelete,
-            handleCopyDocument,
-            handleToggleDocumentStatus,
-            customFieldKeys,
+            renderRowActionItems,
         ],
     );
 
@@ -2150,7 +2166,26 @@ const DocumentList = () => {
         manualSorting: true,
         manualFiltering: true,
     });
+    // Right-click on a body row -> open the same actions menu at the cursor
+    const hasRowActions = canView || canEdit || canManage || canDelete;
 
+    const handleRowContextMenu = useCallback(
+        (event) => {
+            if (!hasRowActions) return;
+
+            // Only react to body rows. Header right-click keeps the browser default.
+            const tr = event.target.closest("tbody tr");
+            if (!tr) return;
+
+            const rowIndex = Array.from(tr.parentElement.children).indexOf(tr);
+            const item = documents[rowIndex];
+            if (!item) return;
+
+            event.preventDefault();
+            setContextMenu({ x: event.clientX, y: event.clientY, item });
+        },
+        [hasRowActions, documents],
+    );
     // ===================================================
     // TOOLBAR
     // ===================================================
@@ -2370,7 +2405,7 @@ const DocumentList = () => {
                     {renderToolbar()}
 
                     <CardTable>
-                        <ScrollArea className="w-full whitespace-nowrap rounded-md">
+                        <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
                             <DataGridTable />
                             <ScrollBar
                                 orientation="horizontal"
@@ -2388,7 +2423,34 @@ const DocumentList = () => {
                     </CardFooter>
                 </Card>
             </DataGrid>
+            {/* Right-click row menu */}
+            {contextMenu && (
+                <DropdownMenu
+                    open
+                    modal={false}
+                    onOpenChange={(open) => {
+                        if (!open) setContextMenu(null);
+                    }}
+                >
+                    <DropdownMenuTrigger asChild>
+                        <span
+                            aria-hidden
+                            className="pointer-events-none fixed size-0"
+                            style={{ left: contextMenu.x, top: contextMenu.y }}
+                        />
+                    </DropdownMenuTrigger>
 
+                    <DropdownMenuContent
+                        align="start"
+                        side="bottom"
+                        sideOffset={0}
+                        className="min-w-44"
+                        onCloseAutoFocus={(event) => event.preventDefault()}
+                    >
+                        {renderRowActionItems(contextMenu.item)}
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            )}
             <DocumentAddDialog
                 open={addDialogOpen}
                 closeDialog={() => setAddDialogOpen(false)}
@@ -2403,8 +2465,8 @@ const DocumentList = () => {
                         documentName: newDocument?.documentTitle,
                     });
 
+                    // await syncDocuments();
                     await refreshDocuments();
-                    await syncDocuments();
                 }}
             />
 
@@ -2429,8 +2491,8 @@ const DocumentList = () => {
                         documentName: title,
                     });
 
+                    // await syncDocuments();
                     await refreshDocuments();
-                    await syncDocuments();
                 }}
             />
 
@@ -2450,8 +2512,8 @@ const DocumentList = () => {
                         documentName: updatedDocument?.documentTitle || selectedDocument?.documentTitle,
                     });
 
+                    // await syncDocuments();
                     await refreshDocuments();
-                    await syncDocuments();
                 }}
             />
 

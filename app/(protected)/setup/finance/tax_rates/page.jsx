@@ -34,10 +34,10 @@ export default async function Page() {
   }
   return (
     <>
-      <Container>
+      {/*<Container>
         <Toolbar>
           <ToolbarHeading>
-            {/* <ToolbarTitle>
+             <ToolbarTitle>
               taxs
             </ToolbarTitle>
 
@@ -57,12 +57,12 @@ export default async function Page() {
                   </BreadcrumbPage>
                 </BreadcrumbItem>
               </BreadcrumbList>
-            </Breadcrumb> */}
+            </Breadcrumb> 
           </ToolbarHeading>
 
           <ToolbarActions />
         </Toolbar>
-      </Container>
+      </Container>*/}
 
       <Container>
         <TaxList />

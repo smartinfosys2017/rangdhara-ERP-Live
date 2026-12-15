@@ -549,6 +549,7 @@ model Tax {
   id         Int       @id @default(autoincrement())
   name       String
   taxrate    Float?
+  type       String    @default("Percent")
   createby   String?
   updateby   String?
   createdAt  DateTime  @default(now())
@@ -733,6 +734,7 @@ model TransactionType {
   EffectOnTransaction EffectOnTransaction
   status              Boolean             @default(true)
   isDefault           Boolean             @default(false)
+  isProtected         Boolean             @default(false)
   createby            String?
   updateby            String?
   createdAt           DateTime            @default(now())
@@ -1600,7 +1602,7 @@ model QuestionnaireCandidateDetail {
 
 model MachineMaster {
   id            String               @id @default(uuid()) @db.VarChar(36)
-  machineNumber String               @unique @db.VarChar(255)
+  machineNumber String               @db.VarChar(255)
   machineName   String               @db.VarChar(255)
   machineCode   String               @unique @db.VarChar(25)
   ipAddress     String?              @db.VarChar(45)
@@ -1622,6 +1624,7 @@ model MachineMaster {
   changeLogs    MachineChangeLog[]
   Production    Production[]
 
+  @@index([machineNumber])
   @@index([machineName])
   @@index([OperateId])
   @@index([status])
@@ -1699,6 +1702,7 @@ model BrandManufacturer {
   websiteURL       String?           @db.VarChar(255)
   description      String?
   status           Boolean           @default(true)
+  isProtected      Boolean           @default(false)
   createby         String?
   updateby         String?
   createdAt        DateTime          @default(now())

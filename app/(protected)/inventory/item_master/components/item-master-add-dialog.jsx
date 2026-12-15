@@ -1218,7 +1218,7 @@ export default function ItemMasterAddDialog({
                 )
                 .map((tax) => ({
                   value: String(tax.id),
-                  label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
+                  label: `${tax.name || tax.taxName} (${tax.taxrate ?? 0}${tax.type === 'Percent' ? ' %' : ''})`,
                 }))}
               value={String(form.Tax1 || "")}
               onValueChange={(value) => updateField("Tax1", value)}
@@ -1244,7 +1244,7 @@ export default function ItemMasterAddDialog({
                 )
                 .map((tax) => ({
                   value: String(tax.id),
-                  label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
+                  label: `${tax.name || tax.taxName} (${tax.taxrate ?? 0}${tax.type === 'Percent' ? ' %' : ''})`,
                 }))}
               value={String(form.Tax2 || "")}
               onValueChange={(value) => updateField("Tax2", value)}

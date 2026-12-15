@@ -115,6 +115,24 @@ export default function ItemGroupViewDialog({
 
               <p className="text-sm">{ItemGroup.groupName || "-"}</p>
             </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="rounded-lg border p-4">
+                <div className="mb-2 flex items-center gap-2 font-semibold">
+                  <CheckCircle className="h-4 w-4" />
+                  Is Production Group
+                </div>
+
+                <p className="text-sm">{ItemGroup.isProduction ? "True" : "False"}</p>
+              </div>
+              
+              <div className="rounded-lg border p-4">
+                <div className="mb-2 flex items-center gap-2 font-semibold">
+                  <CheckCircle className="h-4 w-4" />
+                  Is Document Group
+                </div>
+                <p className="text-sm">{ItemGroup.isDocument ? "True" : "False"}</p>
+              </div>
+            </div>
 
             {/* DESCRIPTION */}
 

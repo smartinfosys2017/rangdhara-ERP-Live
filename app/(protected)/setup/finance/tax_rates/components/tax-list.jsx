@@ -436,7 +436,6 @@ const TaxList = () => {
 
       {
         accessorKey: 'taxrate',
-
         id: 'taxrate',
 
         header: ({ column }) => (
@@ -448,31 +447,25 @@ const TaxList = () => {
         ),
 
         cell: ({ row }) => {
-          const taxRate =
-            row.original.taxrate;
+          const taxRate = row.original.taxrate;
+          const taxType = row.original.type;
 
           return (
             <span className="font-medium">
-              {taxRate !== null &&
-                taxRate !== undefined
-                ? `${taxRate}%`
+              {taxRate !== null && taxRate !== undefined
+                ? `${taxRate}${taxType === 'Percent' ? ' %' : ''}`
                 : '-'}
             </span>
           );
         },
 
         size: 150,
-
         enableSorting: true,
-
         enableHiding: false,
 
         meta: {
           headerTitle: 'Tax Rate',
-
-          skeleton: (
-            <Skeleton className="h-7 w-16" />
-          ),
+          skeleton: <Skeleton className="h-7 w-16" />,
         },
       },
 

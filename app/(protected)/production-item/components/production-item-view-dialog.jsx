@@ -142,7 +142,13 @@ export default function ProductionItemViewDialog({
 
     const data = taxes.find((item) => String(item.id) === String(id));
 
-    return data?.name || data?.taxName || id || "-";
+    if (!data) return id;
+
+    const name = data.name || data.taxName || id;
+    const rate = data.taxrate ?? data.rate;
+    const type = data.type || "Percent";
+
+    return `${name} (${rate ?? 0}${type === "Percent" ? " %" : ""})`;
   };
 
   // =======================================================
@@ -173,8 +179,8 @@ export default function ProductionItemViewDialog({
     if (!data) return id;
 
     return data.machineCode
-      ? `${data.machineName} (${data.machineCode})`
-      : data.machineName || "-";
+      ? `${data.machineName} - ${data.machineNumber}`
+      : data.machineNumber || "-";
   };
 
   // =======================================================

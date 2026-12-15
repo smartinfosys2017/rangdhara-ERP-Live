@@ -80,6 +80,7 @@ export async function POST(request) {
         const body = await request.json();
 
         const {
+            module: moduleName = "item-group",
             recipients,
             to,
             subject,
@@ -87,8 +88,42 @@ export async function POST(request) {
             attachExcel = true,
             selectedIds = [],
             filters = {},
+            sorting = [],
+            sort,
+            dir,
         } = body;
 
+        const allowedSortFields = [
+            "id",
+            "groupName",
+            "description",
+            "status",
+            "isDefault",
+            "parentId",
+            "isProduction",
+            "isDocument",
+            "createdAt",
+            "updatedAt",
+        ];
+
+        const requestedSort = Array.isArray(sorting) ? sorting[0] : null;
+
+        const sortField = allowedSortFields.includes(
+            requestedSort?.id || sort
+        )
+            ? requestedSort?.id || sort
+            : "createdAt";
+
+        const sortDirection =
+            requestedSort?.id
+                ? requestedSort.desc
+                    ? "desc"
+                    : "asc"
+                : dir === "asc"
+                    ? "asc"
+                    : "desc";
+
+        const isDocumentGroup = moduleName === "document-group";
         // Support both recipients and to.
         const recipientEmails = normalizeRecipients(recipients ?? to);
 
@@ -275,14 +310,19 @@ export async function POST(request) {
         const itemGroups = await prisma.ItemGroup.findMany({
             where,
             orderBy: {
-                createdAt: "desc",
+                [sortField]: sortDirection,
             },
             select: {
                 id: true,
                 groupName: true,
+                parentId: true,
                 description: true,
                 status: true,
                 isDefault: true,
+                isProduction: true,
+                isDocument: true,
+                createby: true,
+                updateby: true,
                 createdAt: true,
                 updatedAt: true,
             },
@@ -297,6 +337,54 @@ export async function POST(request) {
                 { status: 404 }
             );
         }
+        const parentIds = [
+            ...new Set(
+                itemGroups.map((item) => item.parentId).filter((id) => id != null)
+            ),
+        ];
+
+        const parents = parentIds.length
+            ? await prisma.ItemGroup.findMany({
+                where: { id: { in: parentIds } },
+                select: { id: true, groupName: true },
+            })
+            : [];
+
+        const parentNameById = new Map(
+            parents.map((parent) => [String(parent.id), parent.groupName])
+        );
+
+        const getParentName = (item) =>
+            item.parentId != null
+                ? parentNameById.get(String(item.parentId)) || "-"
+                : "Root (No Parent)";
+
+        const userIds = [
+            ...new Set(
+                itemGroups
+                    .flatMap((item) => [item.createby, item.updateby])
+                    .filter(Boolean)
+            ),
+        ];
+
+        const users = userIds.length
+            ? await prisma.user.findMany({
+                where: { id: { in: userIds } },
+                select: { id: true, name: true, firstName: true, lastName: true, email: true },
+            })
+            : [];
+
+        const userNameById = new Map(
+            users.map((u) => [
+                String(u.id),
+                u.name ||
+                [u.firstName, u.lastName].filter(Boolean).join(" ") ||
+                u.email,
+            ])
+        );
+
+        const getUserName = (id) =>
+            id ? userNameById.get(String(id)) || String(id) : "-";
 
         // 6. Generate Excel attachment when requested.
         let attachments = [];
@@ -306,11 +394,16 @@ export async function POST(request) {
             const rows = itemGroups.map((item) => ({
                 ID: item.id,
                 "Group Name": item.groupName ?? "",
+                "Parent Category": getParentName(item),
+                "Is Production Group": item.isProduction ? "True" : "False",
+                "Is Document Group": item.isDocument ? "True" : "False",
                 Description: item.description ?? "",
                 Status: item.status ? "Active" : "Inactive",
                 "Default Group": item.isDefault ? "Yes" : "No",
                 "Created Date": formatDate(item.createdAt),
+                "Created By": getUserName(item.createby),
                 "Updated Date": formatDate(item.updatedAt),
+                "Updated By": getUserName(item.updateby),
             }));
 
             const worksheet = XLSX.utils.json_to_sheet(rows);
@@ -318,11 +411,16 @@ export async function POST(request) {
             worksheet["!cols"] = [
                 { wch: 38 },
                 { wch: 28 },
+                { wch: 25 },
+                { wch: 22 },
+                { wch: 22 },
                 { wch: 45 },
                 { wch: 16 },
                 { wch: 18 },
                 { wch: 24 },
+                { wch: 25 },
                 { wch: 24 },
+                { wch: 25 },
             ];
 
             const workbook = XLSX.utils.book_new();
@@ -330,7 +428,7 @@ export async function POST(request) {
             XLSX.utils.book_append_sheet(
                 workbook,
                 worksheet,
-                "Item Groups"
+                isDocumentGroup ? "Document Groups" : "Item Groups"
             );
 
             const excelBuffer = XLSX.write(workbook, {
@@ -338,9 +436,13 @@ export async function POST(request) {
                 bookType: "xlsx",
             });
 
-            fileName = `inventory-item-groups-${new Date()
-                .toISOString()
-                .slice(0, 10)}.xlsx`;
+            const baseName = isDocumentGroup
+                ? "document-groups"
+                : "inventory-item-groups";
+
+            const scope = selectedIds.length > 0 ? "selected" : "all";
+
+            fileName = `${baseName}-${scope}-${new Date().toISOString().slice(0, 10)}.xlsx`;
 
             attachments = [
                 {
@@ -355,11 +457,14 @@ export async function POST(request) {
         // 7. Build email content.
         const plainMessage = String(message || "").trim();
 
+        const reportLabel = isDocumentGroup ? "Document Groups" : "Item Groups";
+        const reportLabelLower = isDocumentGroup ? "document groups" : "item groups";
+
         const emailText = [
             plainMessage ||
-            "Please find the Item Groups report for your review.",
+            `Please find the ${reportLabel} report for your review.`,
             "",
-            `Total item groups: ${itemGroups.length}`,
+            `Total ${reportLabelLower}: ${itemGroups.length}`,
             attachExcel ? `Attachment: ${fileName}` : "No Excel attachment included.",
             "",
             "Regards,",
@@ -368,30 +473,30 @@ export async function POST(request) {
 
         const safeMessage = escapeHtml(
             plainMessage ||
-            "Please find the Item Groups report for your review."
+            `Please find the ${reportLabel} report for your review.`
         ).replace(/\r\n|\r|\n/g, "<br>");
 
         const emailHtml = `
-      <div style="font-family:Arial,sans-serif;color:#333;line-height:1.7">
-        <h2 style="margin-bottom:16px">Item Groups Report</h2>
+            <div style="font-family:Arial,sans-serif;color:#333;line-height:1.7">
+                <h2 style="margin-bottom:16px">${reportLabel} Report</h2>
 
-        <p>${safeMessage}</p>
+                <p>${safeMessage}</p>
 
-        <p>
-          <strong>Total item groups:</strong>
-          ${itemGroups.length}
-        </p>
+                <p>
+                <strong>Total ${reportLabelLower}:</strong>
+                ${itemGroups.length}
+                </p>
 
-        <p>
-          ${attachExcel
+                <p>
+                ${attachExcel
                 ? "The Excel report is attached to this email."
                 : "No Excel attachment was requested."
             }
-        </p>
+                </p>
 
-        <p>Regards,<br>Inventory Management Team</p>
-      </div>
-    `;
+                <p>Regards,<br>Inventory Management Team</p>
+            </div>
+            `;
 
         // 8. Send using your existing SMTP/queue helper.
         const result = await sendEmail({
@@ -416,6 +521,10 @@ export async function POST(request) {
             itemGroupCount: itemGroups.length,
             attachmentIncluded: attachments.length > 0,
             fileName,
+            sorting: {
+                sort: sortField,
+                dir: sortDirection,
+            },
             filters: {
                 query,
                 status,

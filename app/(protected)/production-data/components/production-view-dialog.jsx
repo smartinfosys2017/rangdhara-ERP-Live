@@ -119,7 +119,7 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
   );
 
   const hasCustomFields = Object.keys(customFields).length > 0;
-  const machineCode = item.machine?.machineCode || item.machineCode;
+  const machineNumber = item.machine?.machineNumber || item.machineNumber;
   const itemSku = item.item?.SKU || item.itemSKU;
   const unitAbbreviation =
     item.unit?.abbreviation || item.unitAbbreviation || "";
@@ -172,14 +172,8 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
               </div>
 
               <p className="text-sm">
-                {formatValue(item.machine?.machineName || item.machineName)}
+                {formatValue(item.machine?.machineName || item.machineName)} - {machineNumber}
               </p>
-
-              {machineCode && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Machine Code: {machineCode}
-                </p>
-              )}
             </div>
 
             {/* ITEM */}

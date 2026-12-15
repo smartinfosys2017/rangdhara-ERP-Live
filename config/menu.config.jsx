@@ -581,9 +581,20 @@ export const MENU_SIDEBAR = [
   { heading: "User" },
   { heading: "diveder" },
   {
-    title: "Documents",
-    icon: Users,
-    path: "/documents",
+    title: "documents",
+    icon: Warehouse,
+    children: [
+      {
+        title: "Document",
+        path: "/documents",
+        permission: "document.list"
+      },
+      {
+        title: "Document Group",
+        path: "/document-group",
+        permission: "document-group.list",
+      },
+    ],
     permission: "documents.list",
   },
   // {
@@ -1431,11 +1442,22 @@ export const MENU_SIDEBAR_COMPACT = [
     path: "/support",
     permission: "support.list",
   },
-    { heading: "diveder" },
+  { heading: "diveder" },
   {
-    title: "Documents",
-    icon: Users,
-    path: "/documents",
+    title: "documents",
+    icon: Warehouse,
+    children: [
+      {
+        title: "Document",
+        path: "/documents",
+        permission: "document.list"
+      },
+      {
+        title: "Document Group",
+        path: "/document-group",
+        permission: "document-group.list",
+      },
+    ],
     permission: "documents.list",
   },
 

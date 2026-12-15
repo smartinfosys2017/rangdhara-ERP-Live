@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { RiRefreshLine } from "@remixicon/react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import {
-    CalendarIcon,
+    CalendarDays,
     Check,
     ChevronsUpDown,
     Search,
@@ -47,7 +48,7 @@ import {
     AlertIcon,
     AlertTitle,
 } from "@/components/ui/alert";
-
+import { SelectSearch } from "@/components/ui/select-search";
 import ProductionCustomFields, {
     validateRequiredCustomFields,
 } from "./production-custom-fields";
@@ -61,6 +62,7 @@ const API = {
     production: "/api/production",
     departments: "/api/hr/departments",
     staff: "/api/production?type=staff",
+    positions: "/api/hr/Position?page=1&limit=10000&sort=createdAt&dir=desc",
 };
 
 // ======================================================
@@ -206,13 +208,6 @@ const fetchJson = async (url, key) => {
 
     return result;
 };
-
-const toTitleCase = (value = "") =>
-    String(value)
-        .replace(/([a-z])([A-Z])/g, "$1 $2")
-        .replace(/[_-]+/g, " ")
-        .toLowerCase()
-        .replace(/\b\w/g, (char) => char.toUpperCase());
 
 const capitalizeWords = (value = "") =>
     String(value).replace(/(^|\s)([a-z])/g, (_, space, char) =>
@@ -362,6 +357,11 @@ function SearchableDropdown({
                         type="button"
                         variant="outline"
                         role="combobox"
+                        title={
+                            selected
+                                ? getOptionLabel(selected)
+                                : placeholder
+                        }
                         aria-expanded={open}
                         disabled={disabled || loading}
                         className={`h-9 w-full justify-between px-2.5 text-xs font-normal ${invalid
@@ -431,6 +431,7 @@ function SearchableDropdown({
                                         <button
                                             key={optionId}
                                             type="button"
+                                            title={getOptionLabel(option) || ""}
                                             onClick={() => {
                                                 onChange(String(optionId));
                                                 setOpen(false);
@@ -503,12 +504,110 @@ export default function ProductionBulkAddDialog({
 
     const [staffByEntry, setStaffByEntry] = useState({});
     const [loadingStaffByEntry, setLoadingStaffByEntry] = useState({});
-
+    const [refreshing, setRefreshing] = useState({});
     const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
 
-    const showDuplicateAlert = (message) => {
-        showErrorToast(message);
+    const refreshDropdown = useCallback(async (key, loadFunction) => {
+        try {
+            setRefreshing((prev) => ({
+                ...prev,
+                [key]: true,
+            }));
+
+            await loadFunction();
+
+            showSuccessToast("Dropdown refreshed successfully.");
+        } catch (error) {
+            console.error(`REFRESH ${key} ERROR:`, error);
+            showErrorToast(error?.message || "Failed to refresh dropdown.");
+        } finally {
+            setRefreshing((prev) => ({
+                ...prev,
+                [key]: false,
+            }));
+        }
+    }, []);
+
+    const loadAllDropdowns = async () => {
+        const [dropdownResult, departmentResult, positionResult] =
+            await Promise.all([
+                fetchJson(API.dropdowns, "production dropdowns"),
+                fetchJson(API.departments, "departments"),
+                fetchJson(API.positions, "positions"),
+            ]);
+
+        const data = dropdownResult?.data || {};
+
+        setShifts(Array.isArray(data.shifts) ? data.shifts : []);
+        setMachines(Array.isArray(data.machines) ? data.machines : []);
+        setItems(Array.isArray(data.items) ? data.items : []);
+        setUnits(Array.isArray(data.units) ? data.units : []);
+
+        setDepartments(getResponseList(departmentResult));
+        setPositions(getResponseList(positionResult));
     };
+    const RefreshButton = ({ dropdownKey, loadFunction }) => (
+        <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 shrink-0"
+            disabled={
+                loadingDropdowns ||
+                refreshing[dropdownKey] ||
+                (dropdownKey === "all" && Object.values(refreshing).some(Boolean))
+            }
+            onClick={() => refreshDropdown(dropdownKey, loadFunction)}
+            title="Refresh options"
+        >
+            <RiRefreshLine
+                className={`size-4 ${refreshing[dropdownKey] ? "animate-spin" : ""
+                    }`}
+            />
+        </Button>
+    );
+    const shiftOptions = useMemo(
+        () =>
+            shifts.map((shift) => {
+                const label = getShiftLabel(shift);
+
+                return {
+                    value: String(shift.id),
+                    label,
+                    title: label,
+                };
+            }),
+        [shifts],
+    );
+
+    const itemOptions = useMemo(
+        () =>
+            items.map((item) => {
+                const label = getItemName(item);
+
+                return {
+                    value: String(getItemId(item)),
+                    label,
+                    title: label,
+                };
+            }),
+        [items],
+    );
+
+    const machineOptions = useMemo(
+        () =>
+            machines.map((machine) => {
+                const label = `${machine.machineName || ""} - ${machine.machineNumber || ""}`;
+
+                return {
+                    value: String(machine.id),
+                    label,
+                    title: label,
+                };
+            }),
+        [machines],
+    );
+
     // ======================================================
     // INITIALIZE
     // ======================================================
@@ -540,10 +639,7 @@ export default function ProductionBulkAddDialog({
                     await Promise.allSettled([
                         fetchJson(API.dropdowns, "production dropdowns"),
                         fetchJson(API.departments, "departments"),
-                        fetchJson(
-                            "/api/hr/Position?page=1&limit=10000&sort=createdAt&dir=desc",
-                            "positions"
-                        ),
+                        fetchJson(API.positions, "positions"),
                     ]);
 
                 if (cancelled) return;
@@ -1409,6 +1505,10 @@ export default function ProductionBulkAddDialog({
                         <div>
                             <DialogTitle>
                                 Bulk Production Entry
+                                <RefreshButton
+                                    dropdownKey="all"
+                                    loadFunction={loadAllDropdowns}
+                                />
                             </DialogTitle>
 
                             <DialogDescription>
@@ -1520,11 +1620,12 @@ export default function ProductionBulkAddDialog({
                                                                 <Button
                                                                     type="button"
                                                                     variant="outline"
-                                                                    className={`h-9 w-full justify-between px-2.5 text-xs font-normal ${rowErrors.productionDate
+                                                                    className={`w-full justify-start text-left font-normal ${rowErrors.productionDate
                                                                         ? "border-destructive"
                                                                         : ""
                                                                         }`}
                                                                 >
+                                                                    <CalendarDays className="mr-2 size-4" />
                                                                     <span className="truncate">
                                                                         {entry.productionDate
                                                                             ? format(
@@ -1533,7 +1634,7 @@ export default function ProductionBulkAddDialog({
                                                                             )
                                                                             : "Pick a date"}
                                                                     </span>
-                                                                    <CalendarIcon className="size-3.5 shrink-0 text-muted-foreground" />
+
                                                                 </Button>
                                                             </PopoverTrigger>
 
@@ -1568,67 +1669,59 @@ export default function ProductionBulkAddDialog({
 
                                                     {/* SHIFT */}
                                                     <div className="w-[190px] shrink-0">
-                                                        <SearchableDropdown
-                                                            label="Shift"
-                                                            placeholder="Select shift"
-                                                            searchPlaceholder="Search shift..."
+                                                        <SelectSearch
+                                                            options={shiftOptions}
                                                             value={entry.shiftId}
-                                                            options={shifts}
-                                                            getOptionId={(option) => option.id}
-                                                            getOptionLabel={getShiftLabel}
-                                                            onChange={(value) =>
+                                                            onValueChange={(value) =>
                                                                 updateEntry(entry.rowId, "shiftId", value)
                                                             }
-                                                            loading={loadingDropdowns}
-                                                            error={null}
-                                                            invalid={
-                                                                !!rowErrors.shiftId ||
-                                                                !!rowErrors.duplicateDateShift
+                                                            placeholder="Select shift"
+                                                            searchPlaceholder="Search shift..."
+                                                            emptyMessage="No shifts found."
+                                                            disabled={loadingDropdowns}
+                                                            triggerClassName={
+                                                                rowErrors.shiftId || rowErrors.duplicateDateShift
+                                                                    ? "!border-destructive"
+                                                                    : ""
                                                             }
                                                         />
                                                     </div>
 
                                                     {/* ITEM */}
                                                     <div className="w-[200px] shrink-0 space-y-1">
-                                                        <SearchableDropdown
-                                                            label="Item"
-                                                            placeholder="Select item"
-                                                            searchPlaceholder="Search item..."
+                                                        <SelectSearch
+                                                            options={itemOptions}
                                                             value={entry.itemId}
-                                                            options={items}
-                                                            getOptionId={getItemId}
-                                                            getOptionLabel={getItemName}
-                                                            onChange={(value) =>
+                                                            onValueChange={(value) =>
                                                                 handleItemChange(entry.rowId, value)
                                                             }
-                                                            loading={loadingDropdowns}
-                                                            disabled={items.length === 0}
-                                                            error={null}
-                                                            invalid={
-                                                                !!rowErrors.itemId ||
-                                                                !!rowErrors.duplicateDateItem
+                                                            placeholder="Select item"
+                                                            searchPlaceholder="Search item..."
+                                                            emptyMessage="No items found."
+                                                            disabled={loadingDropdowns || items.length === 0}
+                                                            triggerClassName={
+                                                                rowErrors.itemId || rowErrors.duplicateDateItem
+                                                                    ? "!border-destructive"
+                                                                    : ""
                                                             }
                                                         />
                                                     </div>
 
                                                     {/* MACHINE */}
                                                     <div className="w-[200px] shrink-0">
-                                                        <SearchableDropdown
-                                                            label="Machine"
-                                                            placeholder="Select machine"
-                                                            searchPlaceholder="Search machine..."
+                                                        <SelectSearch
+                                                            options={machineOptions}
                                                             value={entry.machineId}
-                                                            options={machines}
-                                                            getOptionId={(option) => option.id}
-                                                            getOptionLabel={(option) =>
-                                                                `${option.machineName || ""} (${option.machineCode || ""})`
-                                                            }
-                                                            onChange={(value) =>
+                                                            onValueChange={(value) =>
                                                                 handleMachineChange(entry.rowId, value)
                                                             }
-                                                            loading={loadingDropdowns}
-                                                            error={null}
-                                                            invalid={!!rowErrors.machineId}
+                                                            placeholder="Select machine"
+                                                            searchPlaceholder="Search machine..."
+                                                            emptyMessage="No machines found."
+                                                            disabled={loadingDropdowns}
+                                                            triggerClassName={
+                                                                rowErrors.machineId ? "!border-destructive" : ""
+                                                            }
                                                         />
                                                     </div>
 
@@ -1637,6 +1730,14 @@ export default function ProductionBulkAddDialog({
                                                         <MultiSelect
                                                             options={departmentOptions}
                                                             value={entry.departmentIds}
+                                                            title={
+                                                                departmentOptions
+                                                                    .filter((department) =>
+                                                                        entry.departmentIds.includes(String(department.value))
+                                                                    )
+                                                                    .map((department) => department.label)
+                                                                    .join(", ") || "Select departments"
+                                                            }
                                                             onValueChange={(values) =>
                                                                 handleDepartmentsChange(entry.rowId, values)
                                                             }
@@ -1652,6 +1753,12 @@ export default function ProductionBulkAddDialog({
                                                         <MultiSelect
                                                             options={staffOptions}
                                                             value={entry.staffIds}
+                                                            title={staffOptions
+                                                                .filter((staff) =>
+                                                                    entry.staffIds.includes(String(staff.value))
+                                                                )
+                                                                .map((staff) => staff.label)
+                                                                .join(", ") || "Select staff"}
                                                             onValueChange={(values) =>
                                                                 updateEntry(
                                                                     entry.rowId,

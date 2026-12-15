@@ -172,18 +172,21 @@ export default function ProductionItemAddDialog({
       }));
     }
   }, [showErrorToast]);
+
   const RefreshButton = ({ dropdownKey, loadFunction }) => (
     <Button
       type="button"
       variant="ghost"
       size="icon"
       className="size-8 shrink-0"
-      disabled={loading || refreshing[dropdownKey]}
+      disabled={loading || refreshing.all || refreshing[dropdownKey]}
       onClick={() => refreshDropdown(dropdownKey, loadFunction)}
       title="Refresh options"
     >
       <RiRefreshLine
-        className={`size-4 ${refreshing[dropdownKey] ? "animate-spin" : ""
+        className={`size-4 ${refreshing[dropdownKey] || refreshing.all
+          ? "animate-spin"
+          : ""
           }`}
       />
     </Button>
@@ -496,6 +499,44 @@ export default function ProductionItemAddDialog({
     }
   };
 
+  const refreshAllDropdowns = async () => {
+    const dropdowns = [
+      ["itemGroups", loadItemGroups],
+      ["brands", loadBrandOptions],
+      ["units", loadUnits],
+      ["taxes", loadTaxes],
+      ["locations", loadLocations],
+      ["machines", loadMachines],
+      ["itemCondition", loadItemCondition],
+    ];
+
+    try {
+      setRefreshing((prev) => ({
+        ...prev,
+        all: true,
+        ...Object.fromEntries(
+          dropdowns.map(([key]) => [key, true])
+        ),
+      }));
+
+      await Promise.all(
+        dropdowns.map(([, loadFunction]) => loadFunction())
+      );
+
+      showSuccessToast("All dropdowns refreshed successfully.");
+    } catch (error) {
+      console.error("REFRESH ALL DROPDOWNS ERROR:", error);
+      showErrorToast("Failed to refresh dropdowns.");
+    } finally {
+      setRefreshing((prev) => ({
+        ...prev,
+        all: false,
+        ...Object.fromEntries(
+          dropdowns.map(([key]) => [key, false])
+        ),
+      }));
+    }
+  };
   // ====================================================
   // UPDATE FIELD
   // ====================================================
@@ -819,7 +860,23 @@ export default function ProductionItemAddDialog({
       <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[700px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
-          <DialogTitle>Add Item</DialogTitle>
+          <div className="flex items-center justify-between gap-3">
+            <DialogTitle>Add Item
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0"
+                disabled={loading || refreshing.all}
+                onClick={refreshAllDropdowns}
+                title="Refresh all dropdowns"
+              >
+                <RiRefreshLine
+                  className={`size-4 ${refreshing.all ? "animate-spin" : ""}`}
+                />
+              </Button>
+            </DialogTitle>
+          </div>
 
           <DialogDescription>
             Create new Production item.
@@ -1139,7 +1196,7 @@ export default function ProductionItemAddDialog({
 
             {/* BRAND / MANUFACTURER */}
 
-            <div className="space-y-2">
+            <div className="">
               <Label>Brand / Manufacturer</Label>
               <RefreshButton
                 dropdownKey="brands"
@@ -1253,7 +1310,7 @@ export default function ProductionItemAddDialog({
                   )
                   .map((tax) => ({
                     value: String(tax.id),
-                    label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
+                    label: `${tax.name || tax.taxName} (${tax.taxrate ?? 0}${tax.type === 'Percent' ? ' %' : ''})`,
                   }))}
                 value={String(form.Tax1 || "")}
                 onValueChange={(value) => updateField("Tax1", value)}
@@ -1279,7 +1336,7 @@ export default function ProductionItemAddDialog({
                   )
                   .map((tax) => ({
                     value: String(tax.id),
-                    label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
+                    label: `${tax.name || tax.taxName} (${tax.taxrate ?? 0}${tax.type === 'Percent' ? ' %' : ''})`,
                   }))}
                 value={String(form.Tax2 || "")}
                 onValueChange={(value) => updateField("Tax2", value)}

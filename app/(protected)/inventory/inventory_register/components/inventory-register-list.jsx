@@ -10,6 +10,10 @@ import {
 } from "@tanstack/react-table";
 import * as XLSX from "xlsx";
 import {
+  Bookmark,
+  BookmarkPlus,
+  Check,
+  Star,
   CalendarDays,
   CheckCircle,
   Funnel,
@@ -60,9 +64,10 @@ import { DataGridTable } from "@/components/ui/data-grid-table";
 import { DataGridColumnVisibility } from '@/components/ui/data-grid-column-visibility';
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
+import { Badge } from "@/components/ui/badge";
 import InventoryRegisterAddDialog from "../../issue_receipt/components/issue-receipt-add-dialog";
 import { StoreClientFiltersSheet } from "./sheet/filters-sheet";
-
+import ReportTemplateDialog from "./report-template-dialog";
 const showSuccessToast = (message) => {
   toast.custom(
     () => (
@@ -292,20 +297,21 @@ const InventoryRegisterList = () => {
   const [addedTo, setAddedTo] = useState("");
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
-
-  // Restock level: balance <= level, balance > level (check one, or none for all)
-  const [restockLte, setRestockLte] = useState(false);
-  const [restockGt, setRestockGt] = useState(false);
-
-  // Multi-select filters hold arrays of string IDs.
   const [groupFilter, setGroupFilter] = useState([]);
   const [itemFilter, setItemFilter] = useState([]);
-  const [itemTypeFilter, setItemTypeFilter] = useState([]);
+
+  const [balanceMin, setBalanceMin] = useState("");
+  const [balanceMax, setBalanceMax] = useState("");
+
+  const [restockLevelMin, setRestockLevelMin] = useState("");
+  const [restockLevelMax, setRestockLevelMax] = useState("");
+  const [createdBy, setCreatedBy] = useState("");
+  const [updatedBy, setUpdatedBy] = useState("");
 
   // Filter options
+
   const [groupOptions, setGroupOptions] = useState([]);
   const [itemOptions, setItemOptions] = useState([]);
-  const [itemTypeOptions, setItemTypeOptions] = useState([]);
 
   // MULTIPLE SELECTION
   const [selectedIds, setSelectedIds] = useState([]);
@@ -336,9 +342,15 @@ const InventoryRegisterList = () => {
   const [attachExcel, setAttachExcel] = useState(true);
   const [emailSending, setEmailSending] = useState(false);
 
-  // The restock filter value sent to the API: "lte", "gt", or "" for all.
-  const restockLevelFilter =
-    restockLte && !restockGt ? "lte" : restockGt && !restockLte ? "gt" : "";
+  // ===================================================
+  // REPORT TEMPLATES
+  // ===================================================
+
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  const [reportDraftFilters, setReportDraftFilters] = useState(null);
+  const [activeReportTemplate, setActiveReportTemplate] = useState(null);
+  const [deletingReportId, setDeletingReportId] = useState(null);
+  const defaultTemplateAppliedRef = useRef(false);
 
   const refreshRegister = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: ["inventory-register"] });
@@ -389,19 +401,17 @@ const InventoryRegisterList = () => {
         return getRows(json);
       };
 
-      const [groups, items, types] = await Promise.allSettled([
+      const [groups, items] = await Promise.allSettled([
         load("/api/inventory/item-groups?limit=10000"),
         load("/api/inventory/item-master?limit=10000"),
-        load("/api/inventory/product-type?limit=10000"),
       ]);
 
       if (cancelled) return;
 
       if (groups.status === "fulfilled") setGroupOptions(groups.value);
       if (items.status === "fulfilled") setItemOptions(items.value);
-      if (types.status === "fulfilled") setItemTypeOptions(types.value);
 
-      if ([groups, items, types].some((r) => r.status === "rejected")) {
+      if ([groups, items].some((result) => result.status === "rejected")) {
         showErrorToast("Some filter options could not be loaded");
       }
     };
@@ -427,14 +437,27 @@ const InventoryRegisterList = () => {
         dir: sorting?.[0]?.desc ? "desc" : "asc",
       });
 
-      if (restockLevelFilter) {
-        params.set("restockLevel", restockLevelFilter);
-      }
-
-      // Multi-select filters are sent as repeated params: groupId=1&groupId=2
+      // Group and item filters
       groupFilter.forEach((id) => params.append("groupId", id));
       itemFilter.forEach((id) => params.append("itemId", id));
-      itemTypeFilter.forEach((id) => params.append("itemTypeId", id));
+
+      // Balance range
+      if (balanceMin !== "") {
+        params.set("balanceMin", balanceMin);
+      }
+
+      if (balanceMax !== "") {
+        params.set("balanceMax", balanceMax);
+      }
+
+      // Restock level range
+      if (restockLevelMin !== "") {
+        params.set("restockLevelMin", restockLevelMin);
+      }
+
+      if (restockLevelMax !== "") {
+        params.set("restockLevelMax", restockLevelMax);
+      }
 
       return params;
     },
@@ -445,10 +468,12 @@ const InventoryRegisterList = () => {
       updatedFrom,
       updatedTo,
       sorting,
-      restockLevelFilter,
       groupFilter,
       itemFilter,
-      itemTypeFilter,
+      balanceMin,
+      balanceMax,
+      restockLevelMin,
+      restockLevelMax,
     ],
   );
 
@@ -478,10 +503,12 @@ const InventoryRegisterList = () => {
       addedTo,
       updatedFrom,
       updatedTo,
-      restockLevelFilter,
       groupFilter,
       itemFilter,
-      itemTypeFilter,
+      balanceMin,
+      balanceMax,
+      restockLevelMin,
+      restockLevelMax,
     ],
     queryFn: fetchRegister,
     staleTime: 0,
@@ -537,7 +564,28 @@ const InventoryRegisterList = () => {
     [dynamicLocations],
   );
   const totalRecords = Number(data?.pagination?.total || registerRows.length);
+  // ---------- Saved report templates ----------
+  const { data: reportTemplatesData } = useQuery({
+    queryKey: ["report-templates", "StockRegister"],
+    queryFn: async () => {
+      const response = await apiFetch(
+        "/api/inventory/report?moduleName=StockRegister"
+      );
+      const result = await response.json();
 
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Failed to load report templates.");
+      }
+
+      return result.data || [];
+    },
+    staleTime: 30000,
+  });
+
+  const reportTemplates = useMemo(
+    () => reportTemplatesData || [],
+    [reportTemplatesData],
+  );
   const currentPageIds = useMemo(
     () => registerRows.map((item) => String(item.id)),
     [registerRows],
@@ -722,10 +770,12 @@ const InventoryRegisterList = () => {
     addedTo,
     updatedFrom,
     updatedTo,
-    restockLevelFilter,
     groupFilter,
     itemFilter,
-    itemTypeFilter,
+    balanceMin,
+    balanceMax,
+    restockLevelMin,
+    restockLevelMax,
   ]);
 
   // Reset results when the search box is emptied (for example, the browser "x").
@@ -748,17 +798,27 @@ const InventoryRegisterList = () => {
   const clearFilters = useCallback(() => {
     setSearchInput("");
     setSearchQuery("");
+
     setAddedFrom("");
     setAddedTo("");
     setUpdatedFrom("");
     setUpdatedTo("");
-    setRestockLte(false);
-    setRestockGt(false);
+
     setGroupFilter([]);
     setItemFilter([]);
-    setItemTypeFilter([]);
+
+    setBalanceMin("");
+    setBalanceMax("");
+
+    setRestockLevelMin("");
+    setRestockLevelMax("");
+
     setSelectedIds([]);
-    setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+
+    setPagination((prev) => ({
+      ...prev,
+      pageIndex: 0,
+    }));
   }, []);
 
   const toggleRowSelection = useCallback((id) => {
@@ -985,10 +1045,12 @@ const InventoryRegisterList = () => {
             addedTo,
             updatedFrom,
             updatedTo,
-            restockLevel: restockLevelFilter,
             groupId: groupFilter,
             itemId: itemFilter,
-            itemTypeId: itemTypeFilter,
+            balanceMin,
+            balanceMax,
+            restockLevelMin,
+            restockLevelMax,
           },
         }),
       });
@@ -1253,7 +1315,360 @@ const InventoryRegisterList = () => {
       machineLocations,
     ],
   );
+  const columnLabels = useMemo(() => {
+    const labels = {};
+    columns.forEach((col) => {
+      const id = col.id || col.accessorKey;
+      if (!id || id === "select" || id === "actions") return;
+      labels[id] = col.meta?.headerTitle || id;
+    });
+    return labels;
+  }, [columns]);
 
+  const visibleColumnIds = useMemo(() => {
+    return columns
+      .map((col) => col.id || col.accessorKey)
+      .filter(
+        (id) =>
+          id &&
+          id !== "select" &&
+          id !== "actions" &&
+          columnVisibility[id] !== false,
+      );
+  }, [columns, columnVisibility]);
+
+  const applyReportTemplate = useCallback(
+    (template, { silent = false } = {}) => {
+      if (!template) return;
+
+      const filters = template.filterOptions || {};
+
+      const nextSearch = String(
+        filters.search ?? filters.query ?? ""
+      ).trim();
+
+      setSearchInput(nextSearch);
+      setSearchQuery(nextSearch);
+
+      setAddedFrom(filters.addedFrom || "");
+      setAddedTo(filters.addedTo || "");
+      setUpdatedFrom(filters.updatedFrom || "");
+      setUpdatedTo(filters.updatedTo || "");
+
+      setGroupFilter(
+        Array.isArray(filters.groupId) ? filters.groupId : []
+      );
+
+      setItemFilter(
+        Array.isArray(filters.itemId) ? filters.itemId : []
+      );
+
+      setBalanceMin(filters.balanceMin ?? "");
+      setBalanceMax(filters.balanceMax ?? "");
+
+      setRestockLevelMin(filters.restockLevelMin ?? "");
+      setRestockLevelMax(filters.restockLevelMax ?? "");
+
+      if (Array.isArray(template.columns) && template.columns.length > 0) {
+        const visibleSet = new Set(template.columns);
+        const nextVisibility = {};
+
+        columns.forEach((col) => {
+          const colId = col.id || col.accessorKey;
+
+          if (
+            !colId ||
+            colId === "select" ||
+            colId === "actions" ||
+            col.enableHiding === false
+          ) {
+            return;
+          }
+
+          nextVisibility[colId] = visibleSet.has(colId);
+        });
+
+        setColumnVisibility(nextVisibility);
+      }
+
+      if (Array.isArray(template.sortBy) && template.sortBy.length > 0) {
+        setSorting(
+          template.sortBy
+            .filter((item) => item?.id)
+            .map((item) => ({
+              id: item.id,
+              desc: Boolean(item.desc),
+            }))
+        );
+      } else if (
+        template.sortBy &&
+        typeof template.sortBy === "object" &&
+        template.sortBy.field
+      ) {
+        setSorting([
+          {
+            id: template.sortBy.field,
+            desc: template.sortBy.order === "desc",
+          },
+        ]);
+      }
+
+      setPagination((prev) => ({
+        ...prev,
+        pageIndex: 0,
+      }));
+
+      setActiveReportTemplate(template);
+
+      if (!silent) {
+        showSuccessToast(`Applied template "${template.name}".`);
+      }
+    },
+    [columns]
+  );
+
+  const handleRemoveSingleFilter = (key) => {
+    switch (key) {
+      case "search":
+        setSearchInput("");
+        setSearchQuery("");
+        break;
+
+      case "groups":
+        setGroupFilter([]);
+        break;
+
+      case "items":
+        setItemFilter([]);
+        break;
+
+      case "balance":
+        setBalanceMin("");
+        setBalanceMax("");
+        break;
+
+      case "restockLevel":
+        setRestockLevelMin("");
+        setRestockLevelMax("");
+        break;
+
+      case "added":
+        setAddedFrom("");
+        setAddedTo("");
+        break;
+
+      case "updated":
+        setUpdatedFrom("");
+        setUpdatedTo("");
+        break;
+
+      default:
+        break;
+    }
+
+    setPagination((prev) => ({
+      ...prev,
+      pageIndex: 0,
+    }));
+
+    setActiveReportTemplate(null);
+  };
+
+  const activeFilterBadges = useMemo(() => {
+    const badges = [];
+
+    const rangeLabel = (from, to) =>
+      `${from || "Any"} - ${to || "Any"}`;
+
+    const getNames = (ids, options, idKeys, nameKeys) =>
+      ids
+        .map((id) => {
+          const option = options.find((item) =>
+            idKeys.some((key) => String(item?.[key]) === String(id))
+          );
+
+          if (!option) return String(id);
+
+          const nameKey = nameKeys.find(
+            (key) => option?.[key] != null && String(option[key]).trim()
+          );
+
+          return nameKey ? String(option[nameKey]) : String(id);
+        })
+        .join(", ");
+
+    if (searchQuery) {
+      badges.push({
+        key: "search",
+        label: `Search: ${searchQuery}`,
+      });
+    }
+
+    if (groupFilter.length) {
+      badges.push({
+        key: "groups",
+        label: `Item Group: ${getNames(
+          groupFilter,
+          groupOptions,
+          ["id", "ItemGroupid"],
+          ["name", "GroupName", "ItemGroupName"]
+        )}`,
+      });
+    }
+
+    if (itemFilter.length) {
+      badges.push({
+        key: "items",
+        label: `Item: ${getNames(
+          itemFilter,
+          itemOptions,
+          ["id", "ItemMasterid"],
+          ["name", "ItemName"]
+        )}`,
+      });
+    }
+
+    if (balanceMin !== "" || balanceMax !== "") {
+      badges.push({
+        key: "balance",
+        label: `Balance: ${rangeLabel(balanceMin, balanceMax)}`,
+      });
+    }
+
+    if (restockLevelMin !== "" || restockLevelMax !== "") {
+      badges.push({
+        key: "restockLevel",
+        label: `Restock Level: ${rangeLabel(
+          restockLevelMin,
+          restockLevelMax
+        )}`,
+      });
+    }
+
+    if (addedFrom || addedTo) {
+      badges.push({
+        key: "added",
+        label: `Created Date: ${rangeLabel(addedFrom, addedTo)}`,
+      });
+    }
+
+    if (updatedFrom || updatedTo) {
+      badges.push({
+        key: "updated",
+        label: `Updated Date: ${rangeLabel(updatedFrom, updatedTo)}`,
+      });
+    }
+
+    return badges;
+  }, [
+    searchQuery,
+    groupFilter,
+    itemFilter,
+    groupOptions,
+    itemOptions,
+    balanceMin,
+    balanceMax,
+    restockLevelMin,
+    restockLevelMax,
+    addedFrom,
+    addedTo,
+    updatedFrom,
+    updatedTo,
+  ]);
+
+  const handleClearAllFilters = useCallback(() => {
+    clearFilters();
+    setColumnVisibility({});
+    setActiveReportTemplate(null);
+  }, [clearFilters]);
+
+
+  const handleDeleteReportTemplate = useCallback(
+    async (event, template) => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (!template?.id || deletingReportId) return;
+
+      try {
+        setDeletingReportId(template.id);
+
+        const response = await apiFetch("/api/inventory/report", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: template.id }),
+        });
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error(result.message || "Failed to delete report template.");
+        }
+
+        if (activeReportTemplate?.id === template.id) {
+          setActiveReportTemplate(null);
+        }
+
+        await queryClient.invalidateQueries({
+          queryKey: ["report-templates", "StockRegister"],
+        });
+
+        showSuccessToast("Report template deleted successfully.");
+      } catch (error) {
+        console.error("DELETE REPORT TEMPLATE ERROR:", error);
+        showErrorToast(error.message || "Failed to delete report template.");
+      } finally {
+        setDeletingReportId(null);
+      }
+    },
+    [activeReportTemplate?.id, deletingReportId, queryClient],
+  );
+
+  useEffect(() => {
+    if (defaultTemplateAppliedRef.current || !reportTemplates.length) {
+      return;
+    }
+
+    const defaultTemplate = reportTemplates.find((tpl) => tpl.isDefault);
+    defaultTemplateAppliedRef.current = true;
+
+    if (defaultTemplate) {
+      applyReportTemplate(defaultTemplate, { silent: true });
+    }
+  }, [reportTemplates, applyReportTemplate]);
+  const currentFilterOptions = useMemo(
+    () => ({
+      search: searchQuery || searchInput.trim() || "",
+      query: searchQuery || searchInput.trim() || "",
+
+      addedFrom,
+      addedTo,
+      updatedFrom,
+      updatedTo,
+
+      groupId: groupFilter,
+      itemId: itemFilter,
+
+      balanceMin,
+      balanceMax,
+
+      restockLevelMin,
+      restockLevelMax,
+    }),
+    [
+      searchQuery,
+      searchInput,
+      addedFrom,
+      addedTo,
+      updatedFrom,
+      updatedTo,
+      groupFilter,
+      itemFilter,
+      balanceMin,
+      balanceMax,
+      restockLevelMin,
+      restockLevelMax,
+    ]
+  );
   const table = useReactTable({
     columns,
     data: registerRows,
@@ -1332,23 +1747,6 @@ const InventoryRegisterList = () => {
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {selectedIds.length > 0 && (
-            <div className="">
-              <div className="flex flex-wrap gap-2">
-                {canDelete && (
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    disabled={bulkLoading}
-                    onClick={handleBulkDelete}
-                  >
-                    <Trash2 className="mr-2 size-4" />
-                    {selectedIds.length} Delete Selected
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}
           <div
             className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
             role="status"
@@ -1412,12 +1810,6 @@ const InventoryRegisterList = () => {
             }
             setPagination={setPagination}
 
-            restockFilter={restockLevelFilter}
-            setRestockFilter={(value) => {
-              setRestockLte(value === "lte");
-              setRestockGt(value === "gt");
-            }}
-
             selectedGroupIds={groupFilter}
             setSelectedGroupIds={setGroupFilter}
             groups={groupOptions}
@@ -1426,24 +1818,105 @@ const InventoryRegisterList = () => {
             setItemNameFilter={setItemFilter}
             itemMasterList={itemOptions}
 
-            itemTypeFilter={itemTypeFilter}
-            setItemTypeFilter={setItemTypeFilter}
-            productTypes={itemTypeOptions}
+            balanceMin={balanceMin}
+            setBalanceMin={setBalanceMin}
+            balanceMax={balanceMax}
+            setBalanceMax={setBalanceMax}
 
-            addedFrom={addedFrom}
-            setAddedFrom={setAddedFrom}
-            addedTo={addedTo}
-            setAddedTo={setAddedTo}
+            restockLevelMin={restockLevelMin}
+            setRestockLevelMin={setRestockLevelMin}
+            restockLevelMax={restockLevelMax}
+            setRestockLevelMax={setRestockLevelMax}
 
-            updatedFrom={updatedFrom}
-            setUpdatedFrom={setUpdatedFrom}
-            updatedTo={updatedTo}
-            setUpdatedTo={setUpdatedTo}
+            createdBy={createdBy}
+            setCreatedBy={setCreatedBy}
+            updatedBy={updatedBy}
+            setUpdatedBy={setUpdatedBy}
+
             searchInput={searchInput}
             setSearchInput={setSearchInput}
             handleSearch={handleSearch}
+            onSaveReportTemplate={(draftFilters) => {
+              setReportDraftFilters(draftFilters);
+              setReportDialogOpen(true);
+            }}
           />
 
+        </div>
+        {(activeReportTemplate || activeFilterBadges.length > 0) && (
+          <div className="w-full space-y-1.5 rounded-md border border-border/80 bg-muted/30 px-3 py-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                <Funnel className="size-3.5" />
+                <span>Filter Options</span>
+
+                {activeReportTemplate && (
+                  <span className="ml-2 inline-flex items-center gap-1 text-foreground">
+                    <Bookmark className="size-3.5 text-primary" />
+                    Template: {activeReportTemplate.name}
+                  </span>
+                )}
+              </div>
+
+              {activeFilterBadges.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearAllFilters}
+                  className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-destructive"
+                >
+                  <X className="size-3.5" />
+                  Clear all
+                </button>
+              )}
+            </div>
+
+            {activeFilterBadges.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {activeFilterBadges.map(({ key, label }) => (
+                  <Badge
+                    key={key}
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 bg-background font-normal"
+                  >
+                    {label}
+                    <button
+                      type="button"
+                      aria-label={`Remove filter: ${label}`}
+                      title="Remove filter"
+                      onClick={() => handleRemoveSingleFilter(key)}
+                      className="text-muted-foreground hover:text-destructive"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                All records (no active filters applied)
+              </p>
+            )}
+          </div>
+        )}
+        <div className="w-full">
+          {selectedIds.length > 0 && (
+            <div className="">
+              <div className="flex flex-wrap gap-2">
+                {canDelete && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={bulkLoading}
+                    onClick={handleBulkDelete}
+                  >
+                    <Trash2 className="mr-2 size-4" />
+                    {selectedIds.length} Delete Selected
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </CardHeader>
     );
@@ -1821,6 +2294,36 @@ const InventoryRegisterList = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* SAVE REPORT TEMPLATE */}
+      <ReportTemplateDialog
+        open={reportDialogOpen}
+        onOpenChange={(open) => {
+          setReportDialogOpen(open);
+
+          if (!open) {
+            setReportDraftFilters(null);
+          }
+        }}
+        moduleName="StockRegister"
+        filterOptions={reportDraftFilters || currentFilterOptions}
+        columns={visibleColumnIds}
+        columnLabels={columnLabels}
+        sortBy={sorting}
+        activeTemplate={activeReportTemplate}
+        onSaved={async (savedTemplate) => {
+          if (reportDraftFilters) {
+            applyReportTemplate(savedTemplate, { silent: true });
+          } else if (savedTemplate) {
+            setActiveReportTemplate(savedTemplate);
+          }
+
+          setReportDraftFilters(null);
+
+          await queryClient.invalidateQueries({
+            queryKey: ["report-templates", "StockRegister"],
+          });
+        }}
+      />
     </>
   );
 };

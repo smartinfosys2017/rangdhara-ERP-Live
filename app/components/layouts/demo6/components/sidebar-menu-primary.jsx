@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useEffect, useState , useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import * as Icons from "lucide-react";
-
+import { Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { usePermissionMenu } from "@/hooks/use-permission-menu";
 import { cn } from "@/lib/utils";
 
@@ -23,7 +24,59 @@ export function SidebarMenuPrimary() {
   const { menuSidebarCompact, permissions, status } = usePermissionMenu();
 
   const menuItems = Array.isArray(menuSidebarCompact) ? menuSidebarCompact : [];
+  const [searchQuery, setSearchQuery] = useState("");
 
+  const filterMenuItems = (items, query) => {
+    if (!Array.isArray(items)) return [];
+
+    return items.reduce((filtered, item) => {
+      if (item.heading || item.disabled) return filtered;
+
+      const titleMatches = item.title
+        ?.toLowerCase()
+        .includes(query.toLowerCase());
+
+      const filteredChildren = filterMenuItems(item.children, query);
+
+      if (titleMatches) {
+        filtered.push(item);
+      } else if (filteredChildren.length > 0) {
+        filtered.push({
+          ...item,
+          children: filteredChildren,
+        });
+      }
+
+      return filtered;
+    }, []);
+  };
+
+  const filteredMenuItems = searchQuery.trim()
+    ? filterMenuItems(menuItems, searchQuery.trim())
+    : menuItems;
+  const searchInputRef = useRef(null);
+
+  useEffect(() => {
+    const handleShortcut = (event) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.key === "/"
+      ) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+
+      if (event.key === "Escape") {
+        searchInputRef.current?.blur();
+      }
+    };
+
+    window.addEventListener("keydown", handleShortcut);
+
+    return () => {
+      window.removeEventListener("keydown", handleShortcut);
+    };
+  }, []);
   /*
    * ============================================================
    * DYNAMIC ICON
@@ -214,14 +267,39 @@ export function SidebarMenuPrimary() {
   };
 
   return (
-    <AccordionMenu
-      type="single"
-      selectedValue={pathname}
-      matchPath={matchPath}
-      collapsible
-      classNames={classNames}
-    >
-      {buildMenu(menuItems)}
-    </AccordionMenu>
+    <>
+      <div className="px-3.5 mb-3">
+        <div className="relative">
+          <Search className="text-muted-foreground absolute top-1/2 start-3.5 -translate-y-1/2 size-4" />
+
+          <Input
+            ref={searchInputRef}
+            placeholder="Search menu..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="px-9 min-w-0"
+          />
+          <span className="text-xs text-muted-foreground absolute end-3.5 top-1/2 -translate-y-1/2">
+            cmd + /
+          </span>
+        </div>
+      </div>
+
+      <AccordionMenu
+        type="single"
+        selectedValue={pathname}
+        matchPath={matchPath}
+        collapsible
+        classNames={classNames}
+      >
+        {filteredMenuItems.length > 0 ? (
+          buildMenu(filteredMenuItems)
+        ) : searchQuery.trim() ? (
+          <div className="px-4 py-6 text-center text-sm text-muted-foreground">
+            No menu items found.
+          </div>
+        ) : null}
+      </AccordionMenu>
+    </>
   );
 }

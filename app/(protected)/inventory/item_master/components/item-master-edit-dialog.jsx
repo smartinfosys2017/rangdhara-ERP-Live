@@ -1364,7 +1364,7 @@ export default function ItemMasterEditDialog({
                   )
                   .map((tax) => ({
                     value: String(tax.id),
-                    label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
+                    label: `${tax.name || tax.taxName} (${tax.taxrate ?? 0}${tax.type === 'Percent' ? ' %' : ''})`,
                   })),
               ]}
               value={form.Tax1 || "none"}
@@ -1392,7 +1392,7 @@ export default function ItemMasterEditDialog({
                   )
                   .map((tax) => ({
                     value: String(tax.id),
-                    label: `${tax.name || tax.taxName} (${tax.taxrate} %)`,
+                    label: `${tax.name || tax.taxName} (${tax.taxrate ?? 0}${tax.type === 'Percent' ? ' %' : ''})`,
                   })),
               ]}
               value={form.Tax2 || "none"}

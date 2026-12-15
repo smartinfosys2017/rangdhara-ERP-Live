@@ -519,7 +519,7 @@ const RoleList = () => {
       new Map(
         taxes.map((tax) => [
           String(tax.id),
-          tax.taxName || tax.name || tax.taxRateName,
+          `${tax.taxName || tax.name || tax.taxRateName} - ${tax.taxrate ?? 0}${tax.type === 'Percent' ? ' %' : ''}`,
         ])
       ),
     [taxes]
@@ -1562,9 +1562,9 @@ const RoleList = () => {
           <DataGridToolbar />
           <CardTable>
             <ScrollArea className="w-full whitespace-nowrap rounded-md">
-                <DataGridTable />
-              <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400"/>
-               <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
+              <DataGridTable />
+              <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
+              <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
             </ScrollArea>
           </CardTable>
           <CardFooter>

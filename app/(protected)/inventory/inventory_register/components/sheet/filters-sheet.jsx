@@ -1,20 +1,26 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
-import { format, parseISO } from 'date-fns';
-import { CalendarDays, ChevronDown, Search, X, } from 'lucide-react';
+import { useEffect, useState } from "react";
+import {
+  format,
+  parseISO,
+  startOfDay,
+  subDays,
+  startOfMonth,
+  subMonths,
+  endOfMonth,
+} from "date-fns";
+import { BookmarkPlus, CalendarDays, Search, X } from "lucide-react";
+import { toast } from "sonner";
 
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Calendar } from '@/components/ui/calendar';
-
+import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Calendar } from "@/components/ui/calendar";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
-
+} from "@/components/ui/popover";
 import {
   Sheet,
   SheetBody,
@@ -23,121 +29,48 @@ import {
   SheetHeader,
   SheetTitle,
   SheetTrigger,
-} from '@/components/ui/sheet';
+} from "@/components/ui/sheet";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { MultiSelect } from "@/components/ui/multi-select";
+import { SelectSearch } from "@/components/ui/select-search";
 
-/* =========================================================
-   MULTI SELECT DROPDOWN
-========================================================= */
+// ======================================================
+// HELPERS
+// ======================================================
 
-function MultiSelectDropdown({
-  label,
-  placeholder,
-  options = [],
-  selectedIds = [],
-  setSelectedIds,
-  getId,
-  getLabel,
-}) {
-  const [isOpen, setIsOpen] = useState(false);
+// Works with the common API response shapes.
+const getRows = (result) => {
+  if (Array.isArray(result)) return result;
+  if (Array.isArray(result?.data)) return result.data;
+  if (Array.isArray(result?.data?.items)) return result.data.items;
+  if (Array.isArray(result?.items)) return result.items;
+  if (Array.isArray(result?.results)) return result.results;
+  return [];
+};
 
-  const normalizedSelectedIds = (selectedIds || []).map(String);
+async function fetchJson(url, fallbackMessage) {
+  const response = await fetch(url, {
+    method: "GET",
+    credentials: "same-origin",
+    headers: {
+      Accept: "application/json",
+    },
+  });
 
-  const updateSelection = (id, checked) => {
-    const normalizedId = String(id);
+  const result = await response.json();
 
-    setSelectedIds((previous) => {
-      const current = (previous || []).map(String);
+  if (!response.ok || result.success === false) {
+    throw new Error(result.message || fallbackMessage);
+  }
 
-      if (checked) {
-        return current.includes(normalizedId)
-          ? current
-          : [...current, normalizedId];
-      }
-
-      return current.filter((value) => value !== normalizedId);
-    });
-  };
-
-  return (
-    <div className="min-w-0 space-y-1.5">
-      <label className="text-sm font-medium">{label}</label>
-
-      <div className="relative">
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full justify-between font-normal"
-          onClick={() => setIsOpen((previous) => !previous)}
-          aria-expanded={isOpen}
-        >
-          <span className="truncate">
-            {normalizedSelectedIds.length
-              ? `${normalizedSelectedIds.length} selected`
-              : placeholder}
-          </span>
-
-          <ChevronDown
-            className={`ml-2 size-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''
-              }`}
-          />
-        </Button>
-
-        {isOpen && (
-          <div className="absolute z-50 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-border bg-background p-2 shadow-md">
-            {options.length === 0 ? (
-              <p className="p-2 text-sm text-muted-foreground">
-                No options available
-              </p>
-            ) : (
-              <>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="mb-1 w-full justify-start"
-                  disabled={normalizedSelectedIds.length === 0}
-                  onClick={() => setSelectedIds([])}
-                >
-                  Clear selection
-                </Button>
-
-                {options.map((option, index) => {
-                  const rawId = getId(option);
-
-                  if (rawId == null) return null;
-
-                  const id = String(rawId);
-
-                  return (
-                    <label
-                      key={id || index}
-                      className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-2 text-sm hover:bg-muted"
-                    >
-                      <Checkbox
-                        checked={normalizedSelectedIds.includes(id)}
-                        onCheckedChange={(checked) =>
-                          updateSelection(id, checked === true)
-                        }
-                      />
-
-                      <span className="break-words">
-                        {getLabel(option)}
-                      </span>
-                    </label>
-                  );
-                })}
-              </>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
+  return result;
 }
-
-/* =========================================================
-   DATE HELPERS
-========================================================= */
 
 const toDate = (value) => {
   if (!value) return undefined;
@@ -152,19 +85,225 @@ const toDateRange = (from, to) => ({
   to: toDate(to),
 });
 
-const toDateString = (date) =>
-  date ? format(date, 'yyyy-MM-dd') : '';
+const toDateString = (date) => (date ? format(date, "yyyy-MM-dd") : "");
 
-/* =========================================================
-   DATE RANGE FILTER
-========================================================= */
+const EMPTY_RANGE = { from: undefined, to: undefined };
 
-function DateRangeFilter({ label, date, setDate }) {
+const getPresetDateRange = (presetKey) => {
+  const today = startOfDay(new Date());
+
+  switch (presetKey) {
+    case "today":
+      return { from: today, to: today };
+
+    case "yesterday": {
+      const yesterday = subDays(today, 1);
+      return { from: yesterday, to: yesterday };
+    }
+
+    case "7d":
+      return { from: subDays(today, 6), to: today };
+
+    case "30d":
+      return { from: subDays(today, 29), to: today };
+
+    case "thisMonth":
+      return { from: startOfMonth(today), to: today };
+
+    case "previousMonth": {
+      const previousMonth = subMonths(today, 1);
+
+      return {
+        from: startOfMonth(previousMonth),
+        to: endOfMonth(previousMonth),
+      };
+    }
+
+    case "12m":
+      return { from: subMonths(today, 12), to: today };
+
+    default:
+      return EMPTY_RANGE;
+  }
+};
+
+const detectDatePreset = (dateRange) => {
+  const fromStr = toDateString(dateRange?.from);
+  const toStr = toDateString(dateRange?.to);
+
+  if (!fromStr && !toStr) return "any";
+
+  const presets = [
+    "today",
+    "yesterday",
+    "7d",
+    "30d",
+    "thisMonth",
+    "previousMonth",
+    "12m",
+  ];
+
+  for (const presetKey of presets) {
+    const range = getPresetDateRange(presetKey);
+
+    if (
+      fromStr === toDateString(range.from) &&
+      toStr === toDateString(range.to)
+    ) {
+      return presetKey;
+    }
+  }
+
+  return "custom";
+};
+
+// ======================================================
+// NUMBER RANGE (MIN / MAX)
+// ======================================================
+
+const BLOCKED_NUMBER_KEYS = ["e", "E", "+", "-"];
+
+const NumberRangeFilter = ({
+  label,
+  minValue,
+  maxValue,
+  setMinValue,
+  setMaxValue,
+  minPlaceholder,
+  maxPlaceholder,
+}) => {
+  const blockInvalidKeys = (event) => {
+    if (BLOCKED_NUMBER_KEYS.includes(event.key)) event.preventDefault();
+  };
+
+  const hasRange = minValue !== "" || maxValue !== "";
+
   return (
-    <div className="min-w-0 space-y-2">
-      <label className="text-sm font-medium">{label}</label>
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <label className="text-sm font-medium">{label}</label>
 
-      <Popover>
+        {hasRange && (
+          <button
+            type="button"
+            onClick={() => {
+              setMinValue("");
+              setMaxValue("");
+            }}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <input
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step="any"
+          placeholder={minPlaceholder}
+          value={minValue}
+          onKeyDown={blockInvalidKeys}
+          onChange={(event) => setMinValue(event.target.value)}
+          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+        />
+
+        <input
+          type="number"
+          inputMode="decimal"
+          min={minValue !== "" ? minValue : "0"}
+          step="any"
+          placeholder={maxPlaceholder}
+          value={maxValue}
+          onKeyDown={blockInvalidKeys}
+          onChange={(event) => setMaxValue(event.target.value)}
+          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+        />
+      </div>
+    </div>
+  );
+};
+
+// ======================================================
+// DATE RANGE FILTER
+// ======================================================
+
+const DateRangeFilter = ({ label, date, setDate }) => {
+  const [preset, setPreset] = useState(() => detectDatePreset(date));
+  const [calendarOpen, setCalendarOpen] = useState(false);
+
+  const today = startOfDay(new Date());
+  const previousMonth = subMonths(today, 1);
+
+  useEffect(() => {
+    setPreset(detectDatePreset(date));
+  }, [date?.from, date?.to]);
+
+  const handlePresetChange = (nextPreset) => {
+    if (!nextPreset) return;
+
+    setPreset(nextPreset);
+
+    if (nextPreset === "any") {
+      setDate(EMPTY_RANGE);
+      setCalendarOpen(false);
+      return;
+    }
+
+    if (nextPreset === "custom") {
+      setCalendarOpen(true);
+      return;
+    }
+
+    setDate(getPresetDateRange(nextPreset));
+    setCalendarOpen(false);
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-medium text-mono">{label}</span>
+
+        {(date?.from || date?.to) && (
+          <button
+            type="button"
+            onClick={() => {
+              setPreset("any");
+              setDate(EMPTY_RANGE);
+              setCalendarOpen(false);
+            }}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
+      <Select value={preset || "any"} onValueChange={handlePresetChange}>
+        <SelectTrigger className="w-full">
+          <SelectValue placeholder="Select date range" />
+        </SelectTrigger>
+
+        <SelectContent>
+          <SelectItem value="any">Any Time</SelectItem>
+          <SelectItem value="today">Today</SelectItem>
+          <SelectItem value="yesterday">Yesterday</SelectItem>
+          <SelectItem value="7d">Last 7 Days</SelectItem>
+          <SelectItem value="30d">Last 30 Days</SelectItem>
+          <SelectItem value="thisMonth">
+            This Month - {format(today, "MMM")}
+          </SelectItem>
+          <SelectItem value="previousMonth">
+            Previous Month - {format(previousMonth, "MMM")}
+          </SelectItem>
+          <SelectItem value="12m">Last 12 Months</SelectItem>
+          <SelectItem value="custom">Custom</SelectItem>
+        </SelectContent>
+      </Select>
+
+      <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
         <PopoverTrigger asChild>
           <Button
             type="button"
@@ -173,46 +312,111 @@ function DateRangeFilter({ label, date, setDate }) {
           >
             <CalendarDays className="size-4 shrink-0" />
 
-            <span className="truncate">
-              {date?.from
-                ? date.to
-                  ? `${format(date.from, 'LLL dd, y')} - ${format(
-                    date.to,
-                    'LLL dd, y',
-                  )}`
-                  : format(date.from, 'LLL dd, y')
-                : 'Select date range'}
-            </span>
+            {date?.from ? (
+              date?.to ? (
+                <span className="truncate">
+                  {format(date.from, "LLL dd, y")} -{" "}
+                  {format(date.to, "LLL dd, y")}
+                </span>
+              ) : (
+                <span className="truncate">
+                  {format(date.from, "LLL dd, y")}
+                </span>
+              )
+            ) : (
+              <span className="text-muted-foreground">
+                Select custom date range
+              </span>
+            )}
           </Button>
         </PopoverTrigger>
 
-        <PopoverContent
-          className="w-auto max-w-[95vw] p-0"
-          align="start"
-        >
+        <PopoverContent className="w-auto p-0" align="start">
           <Calendar
             mode="range"
             defaultMonth={date?.from}
             selected={date}
-            onSelect={setDate}
-            numberOfMonths={1}
+            onSelect={(nextRange) => {
+              setDate(nextRange || EMPTY_RANGE);
+
+              setPreset(detectDatePreset(nextRange) || "custom");
+
+              if (nextRange?.from && nextRange?.to) {
+                setCalendarOpen(false);
+              }
+            }}
+            numberOfMonths={2}
           />
         </PopoverContent>
       </Popover>
     </div>
   );
-}
+};
 
-/* =========================================================
-   STORE CLIENT FILTERS SHEET
-========================================================= */
+// ======================================================
+// USER FILTER
+// ======================================================
+
+const UserFilter = ({
+  label,
+  value,
+  onChange,
+  users = [],
+  loading = false,
+}) => {
+  const options = users.map((user) => ({
+    value: String(user.id),
+    label: user.name || user.username || "Unknown user",
+  }));
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <label className="text-sm font-medium">{label}</label>
+
+        {value && (
+          <button
+            type="button"
+            onClick={() => onChange("")}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
+      <SelectSearch
+        options={options}
+        value={value || ""}
+        onValueChange={(next) => onChange(next || "")}
+        placeholder={
+          loading ? "Loading users..." : `All ${label.toLowerCase()}`
+        }
+        searchPlaceholder="Search users..."
+        emptyMessage="No users found."
+        disabled={loading}
+      />
+    </div>
+  );
+};
+
+// ======================================================
+// STORE CLIENT FILTERS SHEET
+// ======================================================
 
 export function StoreClientFiltersSheet({
   trigger,
   setPagination,
 
-  restockFilter = '',
-  setRestockFilter,
+  balanceMin = "",
+  setBalanceMin,
+  balanceMax = "",
+  setBalanceMax,
+
+  restockLevelMin = "",
+  setRestockLevelMin,
+  restockLevelMax = "",
+  setRestockLevelMax,
 
   selectedGroupIds = [],
   setSelectedGroupIds,
@@ -220,68 +424,190 @@ export function StoreClientFiltersSheet({
   itemNameFilter = [],
   setItemNameFilter,
 
-  itemTypeFilter = [],
-  setItemTypeFilter,
+  unitIds = [],
+  setUnitIds,
 
   groups: initialGroups = [],
-  productTypes = [],
-  itemMasterList = [],
+  itemMasterList: initialItems = [],
+  units: initialUnits = [],
 
-  addedFrom = '',
+  addedFrom = "",
   setAddedFrom,
-  addedTo = '',
+  addedTo = "",
   setAddedTo,
 
-  updatedFrom = '',
+  updatedFrom = "",
   setUpdatedFrom,
-  updatedTo = '',
+  updatedTo = "",
   setUpdatedTo,
-  searchInput,
+
+  createdBy = "",
+  setCreatedBy,
+  updatedBy = "",
+  setUpdatedBy,
+
+  searchInput = "",
   setSearchInput,
+  handleSearch,
+  onSaveReportTemplate,
 }) {
   const [open, setOpen] = useState(false);
 
-  const [draftRestockFilter, setDraftRestockFilter] =
-    useState(restockFilter);
+  // ======================================================
+  // DROPDOWN DATA
+  // ======================================================
 
-  const [draftGroupIds, setDraftGroupIds] =
-    useState([...selectedGroupIds]);
+  const [groups, setGroups] = useState(initialGroups);
+  const [itemMasterList, setItemMasterList] = useState(initialItems);
+  const [units, setUnits] = useState(initialUnits);
+  const [dropdownLoading, setDropdownLoading] = useState(false);
 
-  const [draftItemNames, setDraftItemNames] =
-    useState([...itemNameFilter]);
+  // ======================================================
+  // USER DATA
+  // ======================================================
 
-  const [draftItemTypes, setDraftItemTypes] =
-    useState([...itemTypeFilter]);
+  const [users, setUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(false);
 
-  const [draftAddedDate, setDraftAddedDate] = useState(
-    () => toDateRange(addedFrom, addedTo),
+  // ======================================================
+  // DRAFT FILTERS (applied only when "Apply" is pressed)
+  // ======================================================
+
+  const [draftGroupIds, setDraftGroupIds] = useState([...selectedGroupIds]);
+  const [draftItemNames, setDraftItemNames] = useState([...itemNameFilter]);
+  const [draftUnitIds, setDraftUnitIds] = useState([...unitIds]);
+
+  const [draftAddedDate, setDraftAddedDate] = useState(() =>
+    toDateRange(addedFrom, addedTo),
+  );
+  const [draftUpdatedDate, setDraftUpdatedDate] = useState(() =>
+    toDateRange(updatedFrom, updatedTo),
   );
 
-  const [draftUpdatedDate, setDraftUpdatedDate] = useState(
-    () => toDateRange(updatedFrom, updatedTo),
+  const [draftBalanceMin, setDraftBalanceMin] = useState(balanceMin ?? "");
+  const [draftBalanceMax, setDraftBalanceMax] = useState(balanceMax ?? "");
+
+  const [draftRestockLevelMin, setDraftRestockLevelMin] = useState(
+    restockLevelMin ?? "",
   );
+  const [draftRestockLevelMax, setDraftRestockLevelMax] = useState(
+    restockLevelMax ?? "",
+  );
+
+  const [draftCreatedBy, setDraftCreatedBy] = useState(createdBy || "");
+  const [draftUpdatedBy, setDraftUpdatedBy] = useState(updatedBy || "");
+
+  // ======================================================
+  // LOAD DROPDOWN DATA
+  // ======================================================
 
   useEffect(() => {
     if (!open) return;
 
-    setDraftRestockFilter(restockFilter);
+    let active = true;
+
+    const loadDropdowns = async () => {
+      try {
+        setDropdownLoading(true);
+
+        const [groupResult, itemResult, unitResult] = await Promise.all([
+          fetchJson(
+            "/api/inventory/item-groups?limit=10000&status=active",
+            "Failed to load item groups.",
+          ),
+          fetchJson(
+            "/api/inventory/item-master?limit=10000&status=active",
+            "Failed to load items.",
+          ),
+          fetchJson(
+            "/api/inventory/unit?limit=10000&status=active",
+            "Failed to load units.",
+          ),
+        ]);
+
+        if (!active) return;
+
+        setGroups(getRows(groupResult));
+        setItemMasterList(getRows(itemResult));
+        setUnits(getRows(unitResult));
+      } catch (error) {
+        console.error("STOCK REGISTER DROPDOWN ERROR:", error);
+      } finally {
+        if (active) setDropdownLoading(false);
+      }
+    };
+
+    loadDropdowns();
+
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  // ======================================================
+  // LOAD CREATED BY / UPDATED BY USERS
+  // ======================================================
+
+  useEffect(() => {
+    if (!open) return;
+
+    let active = true;
+
+    const loadUsers = async () => {
+      try {
+        setUsersLoading(true);
+
+        const result = await fetchJson(
+          "/api/inventory/filter-users",
+          "Failed to load users.",
+        );
+
+        if (active) setUsers(getRows(result));
+      } catch (error) {
+        console.error("FILTER USERS ERROR:", error);
+
+        if (active) setUsers([]);
+      } finally {
+        if (active) setUsersLoading(false);
+      }
+    };
+
+    loadUsers();
+
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  // ======================================================
+  // SYNC DRAFTS WITH APPLIED FILTERS WHEN THE SHEET OPENS
+  // ======================================================
+
+  useEffect(() => {
+    if (!open) return;
+
     setDraftGroupIds([...selectedGroupIds]);
     setDraftItemNames([...itemNameFilter]);
-    setDraftItemTypes([...itemTypeFilter]);
+    setDraftUnitIds([...unitIds]);
 
     setDraftAddedDate(toDateRange(addedFrom, addedTo));
     setDraftUpdatedDate(toDateRange(updatedFrom, updatedTo));
-  }, [
-    open,
-    restockFilter,
-    selectedGroupIds,
-    itemNameFilter,
-    itemTypeFilter,
-    addedFrom,
-    addedTo,
-    updatedFrom,
-    updatedTo,
-  ]);
+
+    setDraftBalanceMin(balanceMin ?? "");
+    setDraftBalanceMax(balanceMax ?? "");
+
+    setDraftRestockLevelMin(restockLevelMin ?? "");
+    setDraftRestockLevelMax(restockLevelMax ?? "");
+
+    setDraftCreatedBy(createdBy || "");
+    setDraftUpdatedBy(updatedBy || "");
+    // Only re-sync when the sheet opens, so typing is never overwritten.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  // ======================================================
+  // HELPERS
+  // ======================================================
 
   const resetPagination = () => {
     setPagination?.((previous) => ({
@@ -290,46 +616,170 @@ export function StoreClientFiltersSheet({
     }));
   };
 
-  const hasInventoryFilters =
-    Boolean(draftRestockFilter) ||
-    draftGroupIds.length > 0 ||
-    draftItemNames.length > 0 ||
-    draftItemTypes.length > 0;
+  // Returns an error message, or "" when every draft value is valid.
+  const validateDrafts = () => {
+    const numericRanges = [
+      { min: draftBalanceMin, max: draftBalanceMax, label: "Balance" },
+      {
+        min: draftRestockLevelMin,
+        max: draftRestockLevelMax,
+        label: "Restock level",
+      },
+    ];
 
-  const hasDateFilters =
-    Boolean(draftAddedDate?.from) ||
-    Boolean(draftAddedDate?.to) ||
-    Boolean(draftUpdatedDate?.from) ||
-    Boolean(draftUpdatedDate?.to);
+    for (const range of numericRanges) {
+      const values = [range.min, range.max].filter((v) => v !== "");
+
+      if (values.some((v) => !Number.isFinite(Number(v)))) {
+        return `Please enter valid ${range.label.toLowerCase()} values.`;
+      }
+
+      if (values.some((v) => Number(v) < 0)) {
+        return `${range.label} values cannot be negative.`;
+      }
+
+      if (
+        range.min !== "" &&
+        range.max !== "" &&
+        Number(range.min) > Number(range.max)
+      ) {
+        return `${range.label} minimum cannot be greater than maximum.`;
+      }
+    }
+
+    const dateRanges = [
+      { date: draftAddedDate, label: "Created Date" },
+      { date: draftUpdatedDate, label: "Updated Date" },
+    ];
+
+    for (const range of dateRanges) {
+      if (
+        range.date?.from &&
+        range.date?.to &&
+        range.date.from > range.date.to
+      ) {
+        return `${range.label}: From date cannot be after To date.`;
+      }
+    }
+
+    return "";
+  };
+
+  // Everything currently selected in the sheet, in the shape the
+  // list page and the saved report template both use.
+  const buildFilterOptions = () => {
+    const search = String(searchInput ?? "").trim();
+
+    return {
+      search,
+      query: search,
+
+      addedFrom: toDateString(draftAddedDate?.from),
+      addedTo: toDateString(draftAddedDate?.to),
+      updatedFrom: toDateString(draftUpdatedDate?.from),
+      updatedTo: toDateString(draftUpdatedDate?.to),
+
+      groupId: [...draftGroupIds],
+      itemId: [...draftItemNames],
+      unitId: [...draftUnitIds],
+
+      balanceMin: draftBalanceMin,
+      balanceMax: draftBalanceMax,
+      restockLevelMin: draftRestockLevelMin,
+      restockLevelMax: draftRestockLevelMax,
+
+      createdBy: draftCreatedBy,
+      updatedBy: draftUpdatedBy,
+    };
+  };
+
+  // ======================================================
+  // SAVE REPORT TEMPLATE
+  // ======================================================
+
+  const handleReportTemplate = () => {
+    if (typeof onSaveReportTemplate !== "function") {
+      console.error("onSaveReportTemplate callback was not provided.");
+      return;
+    }
+
+    const error = validateDrafts();
+
+    if (error) {
+      toast.error(error);
+      return;
+    }
+
+    onSaveReportTemplate(buildFilterOptions());
+    setOpen(false);
+  };
+
+  // ======================================================
+  // RESET FILTERS
+  // ======================================================
 
   const handleReset = () => {
-    setDraftRestockFilter('');
     setDraftGroupIds([]);
     setDraftItemNames([]);
-    setDraftItemTypes([]);
+    setDraftUnitIds([]);
 
-    setDraftAddedDate({ from: undefined, to: undefined });
-    setDraftUpdatedDate({ from: undefined, to: undefined });
+    setDraftAddedDate(EMPTY_RANGE);
+    setDraftUpdatedDate(EMPTY_RANGE);
 
-    setRestockFilter?.('');
+    setDraftBalanceMin("");
+    setDraftBalanceMax("");
+    setDraftRestockLevelMin("");
+    setDraftRestockLevelMax("");
+
+    setDraftCreatedBy("");
+    setDraftUpdatedBy("");
+
     setSelectedGroupIds?.([]);
     setItemNameFilter?.([]);
-    setItemTypeFilter?.([]);
+    setUnitIds?.([]);
 
-    setAddedFrom?.('');
-    setAddedTo?.('');
-    setUpdatedFrom?.('');
-    setUpdatedTo?.('');
-    setSearchInput("");
+    setBalanceMin?.("");
+    setBalanceMax?.("");
+
+    setRestockLevelMin?.("");
+    setRestockLevelMax?.("");
+
+    setAddedFrom?.("");
+    setAddedTo?.("");
+
+    setUpdatedFrom?.("");
+    setUpdatedTo?.("");
+
+    setCreatedBy?.("");
+    setUpdatedBy?.("");
+
+    setSearchInput?.("");
+
     resetPagination();
     setOpen(false);
   };
 
+  // ======================================================
+  // APPLY FILTERS
+  // ======================================================
+
   const handleApply = () => {
-    setRestockFilter?.(draftRestockFilter);
+    const error = validateDrafts();
+
+    if (error) {
+      toast.error(error);
+      return;
+    }
+
     setSelectedGroupIds?.([...draftGroupIds]);
     setItemNameFilter?.([...draftItemNames]);
-    setItemTypeFilter?.([...draftItemTypes]);
+    setUnitIds?.([...draftUnitIds]);
+
+    setBalanceMin?.(draftBalanceMin);
+    setBalanceMax?.(draftBalanceMax);
+
+    setRestockLevelMin?.(draftRestockLevelMin);
+    setRestockLevelMax?.(draftRestockLevelMax);
 
     setAddedFrom?.(toDateString(draftAddedDate?.from));
     setAddedTo?.(toDateString(draftAddedDate?.to));
@@ -337,21 +787,34 @@ export function StoreClientFiltersSheet({
     setUpdatedFrom?.(toDateString(draftUpdatedDate?.from));
     setUpdatedTo?.(toDateString(draftUpdatedDate?.to));
 
-    resetPagination();
+    setCreatedBy?.(draftCreatedBy);
+    setUpdatedBy?.(draftUpdatedBy);
+
+    // Apply the search text typed in the sheet as well.
+    if (typeof handleSearch === "function") {
+      handleSearch();
+    } else {
+      resetPagination();
+    }
+
     setOpen(false);
   };
+
+  // ======================================================
+  // UI
+  // ======================================================
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>{trigger}</SheetTrigger>
 
-      <SheetContent className="sm:w-[320px] sm:max-w-none inset-5 start-auto h-auto rounded-lg p-0 [&_[data-slot=sheet-close]]:top-4.5 [&_[data-slot=sheet-close]]:end-5">
-        <SheetHeader className="border-b border-border px-5 py-3.5">
+      <SheetContent className="flex flex-col gap-0 overflow-hidden sm:w-[340px] sm:max-w-none inset-5 start-auto h-[calc(100dvh-2.5rem)] rounded-lg p-0 [&_[data-slot=sheet-close]]:top-4.5 [&_[data-slot=sheet-close]]:end-5">
+        <SheetHeader className="shrink-0 border-b border-border px-5 py-3.5">
           <SheetTitle>Stock Filters</SheetTitle>
         </SheetHeader>
 
-        <SheetBody className="min-h-0 flex-1 py-0">
-          <ScrollArea className="h-[calc(100dvh-12rem)]">
+        <SheetBody className="flex-1 min-h-0 overflow-hidden py-0">
+          <ScrollArea className="h-full">
             {/* SEARCH */}
             <div className="px-5 pt-5">
               <div className="relative">
@@ -359,27 +822,23 @@ export function StoreClientFiltersSheet({
 
                 <input
                   type="text"
-                  value={searchInput}
-                  onChange={(event) => setSearchInput(event.target.value)}
+                  value={searchInput ?? ""}
+                  onChange={(event) => setSearchInput?.(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
-                      handleSearch(event);
-                      setOpen(false);
+                      handleApply();
                     }
                   }}
-                  placeholder="Search brand/manufacturer"
+                  placeholder="Search stock register"
                   className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-9 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   autoComplete="off"
                 />
 
-                {searchInput.length > 0 && (
+                {String(searchInput ?? "").length > 0 && (
                   <button
                     type="button"
                     aria-label="Clear search"
-                    onClick={() => {
-                      setSearchInput("");
-                      setOpen(false);
-                    }}
+                    onClick={() => setSearchInput?.("")}
                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
                   >
                     <X className="size-4" />
@@ -387,120 +846,144 @@ export function StoreClientFiltersSheet({
                 )}
               </div>
             </div>
+
             <div className="space-y-5 p-5">
+              {/* BALANCE RANGE */}
+              <NumberRangeFilter
+                label="Balance Range"
+                minValue={draftBalanceMin}
+                maxValue={draftBalanceMax}
+                setMinValue={setDraftBalanceMin}
+                setMaxValue={setDraftBalanceMax}
+                minPlaceholder="Min balance"
+                maxPlaceholder="Max balance"
+              />
 
-              {/* INVENTORY FILTERS */}
-              {/* RESTOCK LEVEL */}
-              <div className="min-w-0 space-y-1.5">
-                <label className="text-sm font-medium">
-                  Restock Level
-                </label>
-
-                <select
-                  value={draftRestockFilter}
-                  onChange={(event) => setDraftRestockFilter(event.target.value)}
-                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                >
-                  <option value="">All stock levels</option>
-                  <option value="lte">Balance ≤ restock level</option>
-                  <option value="gt">Balance &gt; restock level</option>
-                </select>
-              </div>
+              {/* RESTOCK LEVEL RANGE */}
+              <NumberRangeFilter
+                label="Restock Level Range"
+                minValue={draftRestockLevelMin}
+                maxValue={draftRestockLevelMax}
+                setMinValue={setDraftRestockLevelMin}
+                setMaxValue={setDraftRestockLevelMax}
+                minPlaceholder="Min restock"
+                maxPlaceholder="Max restock"
+              />
 
               {/* GROUP NAME */}
-              <MultiSelectDropdown
+              <MultiSelect
                 label="Group Name"
-                placeholder="All groups"
-                options={initialGroups}
+                placeholder={
+                  dropdownLoading ? "Loading groups..." : "All groups"
+                }
+                options={groups}
                 selectedIds={draftGroupIds}
                 setSelectedIds={setDraftGroupIds}
-                getId={(item) =>
-                  item.id ?? item._id ?? item.groupId
-                }
+                getId={(item) => item.id ?? item._id ?? item.groupId}
                 getLabel={(item) =>
                   item.groupName ??
                   item.GroupName ??
                   item.name ??
-                  'Unnamed group'
+                  "Unnamed group"
                 }
               />
 
               {/* ITEM NAME */}
-              <MultiSelectDropdown
+              <MultiSelect
                 label="Item Name"
-                placeholder="All items"
+                placeholder={
+                  dropdownLoading ? "Loading items..." : "All items"
+                }
                 options={itemMasterList}
                 selectedIds={draftItemNames}
                 setSelectedIds={setDraftItemNames}
-                getId={(item) =>
-                  item.id ?? item.ItemMasterid ?? item.itemId
-                }
+                getId={(item) => item.id ?? item.ItemMasterid ?? item.itemId}
                 getLabel={(item) =>
                   item.ItemName ??
                   item.ItemMasterName ??
                   item.itemName ??
                   item.name ??
-                  'Unnamed item'
+                  "Unnamed item"
                 }
               />
 
-              {/* ITEM TYPE */}
-              <MultiSelectDropdown
-                label="Item Type"
-                placeholder="All item types"
-                options={productTypes}
-                selectedIds={draftItemTypes}
-                setSelectedIds={setDraftItemTypes}
-                getId={(item) =>
-                  item.id ??
-                  item.ItemTypeid ??
-                  item.productTypeId
+              {/* UNIT */}
+              <MultiSelect
+                label="Unit"
+                placeholder={
+                  dropdownLoading ? "Loading units..." : "All units"
                 }
+                options={units}
+                selectedIds={draftUnitIds}
+                setSelectedIds={setDraftUnitIds}
+                getId={(item) => item.id ?? item.Unitid ?? item.unitId}
                 getLabel={(item) =>
-                  item.ItemTypeName ??
-                  item.itemTypeName ??
-                  item.ProductType ??
-                  item.name ??
-                  'Unnamed item type'
+                  item.UnitName ?? item.unitName ?? item.name ?? "Unnamed unit"
                 }
               />
 
               <div className="border-b border-border" />
-              {/* DATE FILTERS */}
-              <div className="grid grid-cols-1 gap-5">
-                <DateRangeFilter
-                  label="Created Date"
-                  date={draftAddedDate}
-                  setDate={setDraftAddedDate}
-                />
 
-                <DateRangeFilter
-                  label="Updated Date"
-                  date={draftUpdatedDate}
-                  setDate={setDraftUpdatedDate}
-                />
-              </div>
+              {/* CREATED BY */}
+              <UserFilter
+                label="Created By"
+                value={draftCreatedBy}
+                onChange={setDraftCreatedBy}
+                users={users}
+                loading={usersLoading}
+              />
 
+              {/* CREATED DATE */}
+              <DateRangeFilter
+                label="Created Date"
+                date={draftAddedDate}
+                setDate={setDraftAddedDate}
+              />
+
+              {/* UPDATED BY */}
+              <UserFilter
+                label="Updated By"
+                value={draftUpdatedBy}
+                onChange={setDraftUpdatedBy}
+                users={users}
+                loading={usersLoading}
+              />
+
+              {/* UPDATED DATE */}
+              <DateRangeFilter
+                label="Updated Date"
+                date={draftUpdatedDate}
+                setDate={setDraftUpdatedDate}
+              />
             </div>
           </ScrollArea>
         </SheetBody>
 
-        <SheetFooter className="flex flex-row gap-3 border-t border-border px-5 py-3.5">
-          <Button
-            type="button"
-            variant="outline"
-            className="basis-1/2"
-            onClick={handleReset}
-          >
-            Reset
-          </Button>
+        <SheetFooter className="shrink-0 !flex !flex-col !items-stretch !justify-start gap-2.5 border-t border-border bg-background px-5 py-4 !space-x-0">
+          <div className="grid w-full grid-cols-2 gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={handleReset}
+            >
+              Reset
+            </Button>
+
+            <Button type="button" className="w-full" onClick={handleApply}>
+              Apply
+            </Button>
+          </div>
 
           <Button
             type="button"
-            className="basis-1/2"
-            onClick={handleApply}
+            variant="outline"
+            className="w-full justify-center gap-2 border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary"
+            onClick={handleReportTemplate}
+            disabled={!onSaveReportTemplate}
           >
-            Apply
+            <BookmarkPlus className="size-4" />
+            <span>Save as Report Template</span>
           </Button>
         </SheetFooter>
       </SheetContent>

@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { RiRefreshLine } from "@remixicon/react";
 import { toast } from "sonner";
 import { format } from "date-fns";
-import { CalendarIcon, Check, ChevronsUpDown, Search } from "lucide-react";
+import { CalendarDays, Check, ChevronsUpDown, Search } from "lucide-react";
 
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -24,7 +25,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { SelectSearch } from "@/components/ui/select-search";
 import { MultiSelect } from "@/components/ui/multi-select";
+import { Label } from "@/components/ui/label";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 import ProductionCustomFields, { validateRequiredCustomFields, } from "./production-custom-fields";
@@ -266,196 +269,6 @@ const getStaffName = (staff, positions = []) => {
 };
 
 // ======================================================
-// SEARCHABLE DROPDOWN
-// ======================================================
-
-function SearchableDropdown({
-    label,
-    placeholder,
-    searchPlaceholder,
-    value,
-    options,
-    getOptionId,
-    getOptionLabel,
-    getOptionDescription,
-    onChange,
-    disabled,
-    loading,
-    error,
-    invalid = false,
-}) {
-    const [open, setOpen] = useState(false);
-    const [search, setSearch] = useState("");
-
-    const getDisplayLabel = (option) =>
-        capitalizeWords(getOptionLabel(option) || "");
-
-    const filteredOptions = useMemo(() => {
-        const query = search.trim().toLowerCase();
-
-        if (!query) return options;
-
-        return options.filter((option) => {
-            const optionLabel = String(getOptionLabel(option) || "");
-            const optionDescription = String(
-                getOptionDescription?.(option) || "",
-            );
-
-            return `${optionLabel} ${optionDescription}`
-                .toLowerCase()
-                .includes(query);
-        });
-    }, [options, search, getOptionLabel, getOptionDescription]);
-
-    const selected = options.find(
-        (option) => String(getOptionId(option)) === String(value),
-    );
-
-    return (
-        <div className="space-y-2">
-            <label className="mb-2 block text-sm font-medium">
-                {toTitleCase(label)}{" "}
-                <span className="text-destructive">*</span>
-            </label>
-
-            <Popover
-                open={open}
-                onOpenChange={(nextOpen) => {
-                    setOpen(nextOpen);
-                    if (!nextOpen) setSearch("");
-                }}
-            >
-                <PopoverTrigger asChild>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        role="combobox"
-                        aria-expanded={open}
-                        aria-invalid={invalid}
-                        disabled={disabled || loading}
-                        className={`h-auto min-h-10 w-full justify-between py-2 font-normal ${invalid ? "!border-destructive" : ""
-                            }`}
-                    >
-                        <div className="min-w-0 flex-1 text-left">
-                            {loading ? (
-                                "Loading..."
-                            ) : selected ? (
-                                <>
-                                    <span className="block truncate font-medium">
-                                        {getDisplayLabel(selected)}
-                                    </span>
-
-                                    {getOptionDescription?.(selected) && (
-                                        <span className="block text-xs text-muted-foreground">
-                                            {getOptionDescription(selected)}
-                                        </span>
-                                    )}
-                                </>
-                            ) : (
-                                <span className="text-muted-foreground">
-                                    {placeholder}
-                                </span>
-                            )}
-                        </div>
-
-                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                    </Button>
-                </PopoverTrigger>
-
-                <PopoverContent
-                    align="start"
-                    className="w-[var(--radix-popover-trigger-width)] p-0"
-                >
-                    <div className="flex items-center border-b px-3">
-                        <Search className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
-
-                        <Input
-                            value={search}
-                            onChange={(event) => setSearch(event.target.value)}
-                            placeholder={searchPlaceholder}
-                            className="h-10 border-0 shadow-none focus-visible:ring-0"
-                        />
-                    </div>
-
-                    <div className="max-h-56 overflow-y-auto overscroll-contain">
-                        <div className="p-1">
-                            {/* Placeholder / Clear Selection */}
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    onChange("");
-                                    setOpen(false);
-                                    setSearch("");
-                                }}
-                                className="flex w-full items-center justify-between rounded-sm px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                            >
-                                <span className="text-muted-foreground">
-                                    {placeholder}
-                                </span>
-
-                                <Check
-                                    className={`ml-2 h-4 w-4 ${!value ? "opacity-100" : "opacity-0"
-                                        }`}
-                                />
-                            </button>
-
-                            {filteredOptions.length > 0 ? (
-                                filteredOptions.map((option) => {
-                                    const optionId = getOptionId(option);
-                                    const description =
-                                        getOptionDescription?.(option);
-
-                                    return (
-                                        <button
-                                            key={optionId}
-                                            type="button"
-                                            onClick={() => {
-                                                onChange(String(optionId));
-                                                setOpen(false);
-                                                setSearch("");
-                                            }}
-                                            className="flex w-full items-center justify-between gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                                        >
-                                            <div className="min-w-0 flex-1">
-                                                <span className="block truncate font-medium">
-                                                    {getDisplayLabel(option)}
-                                                </span>
-
-                                                {description && (
-                                                    <span className="mt-1 block text-xs text-muted-foreground">
-                                                        {description}
-                                                    </span>
-                                                )}
-                                            </div>
-
-                                            <Check
-                                                className={`ml-2 h-4 w-4 shrink-0 ${String(value) ===
-                                                    String(optionId)
-                                                    ? "opacity-100"
-                                                    : "opacity-0"
-                                                    }`}
-                                            />
-                                        </button>
-                                    );
-                                })
-                            ) : (
-                                <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                                    No options found.
-                                </p>
-                            )}
-                        </div>
-                    </div>
-                </PopoverContent>
-            </Popover>
-
-            {error && (
-                <p className="text-xs text-destructive">{error}</p>
-            )}
-        </div>
-    );
-}
-
-// ======================================================
 // COMPONENT
 // ======================================================
 
@@ -480,8 +293,84 @@ export default function ProductionAddDialog({
     const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
     const [customFields, setCustomFields] = useState({});
     const [positions, setPositions] = useState([]);
+    const [refreshing, setRefreshing] = useState({});
+
     const DUPLICATE_PRODUCTION_MESSAGE =
         "The same item cannot be selected more than once for the same production date. Kindly correct the entries.";
+
+    const refreshDropdown = useCallback(async (key, loadFunction) => {
+        try {
+            setRefreshing((prev) => ({
+                ...prev,
+                [key]: true,
+            }));
+
+            await loadFunction();
+
+            showSuccessToast("Dropdown refreshed successfully.");
+        } catch (error) {
+            console.error(`REFRESH ${key} ERROR:`, error);
+            showErrorToast(error?.message || "Failed to refresh dropdown.");
+        } finally {
+            setRefreshing((prev) => ({
+                ...prev,
+                [key]: false,
+            }));
+        }
+    }, []);
+
+    const loadShifts = async () => {
+        const result = await fetchJson(API.dropdowns, "production dropdowns");
+        setShifts(Array.isArray(result?.data?.shifts) ? result.data.shifts : []);
+    };
+
+    const loadItems = async () => {
+        const result = await fetchJson(API.dropdowns, "production dropdowns");
+        setItems(Array.isArray(result?.data?.items) ? result.data.items : []);
+    };
+    const loadAllDropdowns = async () => {
+        const [dropdownResult, departmentResult, positionResult] =
+            await Promise.all([
+                fetchJson(API.dropdowns, "production dropdowns"),
+                fetchJson(API.departments, "departments"),
+                fetchJson(API.positions, "positions"),
+            ]);
+
+        const data = dropdownResult?.data || {};
+
+        setShifts(Array.isArray(data.shifts) ? data.shifts : []);
+        setMachines(Array.isArray(data.machines) ? data.machines : []);
+        setItems(Array.isArray(data.items) ? data.items : []);
+        setUnits(Array.isArray(data.units) ? data.units : []);
+
+        setDepartments(getResponseList(departmentResult));
+        setPositions(getResponseList(positionResult));
+    };
+    const loadMachines = async () => {
+        const result = await fetchJson(API.dropdowns, "production dropdowns");
+        setMachines(Array.isArray(result?.data?.machines) ? result.data.machines : []);
+    };
+
+    const RefreshButton = ({ dropdownKey, loadFunction }) => (
+        <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 shrink-0"
+            disabled={
+                loadingDropdowns ||
+                refreshing[dropdownKey] ||
+                (dropdownKey === "all" && Object.values(refreshing).some(Boolean))
+            }
+            onClick={() => refreshDropdown(dropdownKey, loadFunction)}
+            title="Refresh options"
+        >
+            <RiRefreshLine
+                className={`size-4 ${refreshing[dropdownKey] ? "animate-spin" : ""
+                    }`}
+            />
+        </Button>
+    );
     // ======================================================
     // INITIALIZE FORM
     // ======================================================
@@ -992,7 +881,12 @@ export default function ProductionAddDialog({
                 variant="fullscreen"
             >
                 <DialogHeader>
-                    <DialogTitle>Add Production</DialogTitle>
+                    <DialogTitle>Add Production
+                        <RefreshButton
+                            dropdownKey="all"
+                            loadFunction={loadAllDropdowns}
+                        />
+                    </DialogTitle>
                     <DialogDescription>Create a new production record.</DialogDescription>
                 </DialogHeader>
 
@@ -1010,19 +904,18 @@ export default function ProductionAddDialog({
                                     <Button
                                         type="button"
                                         variant="outline"
-                                        className={`w-full justify-between font-normal ${errors.productionDate
+                                        className={`w-full justify-start text-left font-normal ${errors.productionDate
                                             ? "!border-destructive"
                                             : ""
                                             }`}
                                     >
+                                        <CalendarDays className="mr-2 size-4" />
                                         {form.productionDate
                                             ? format(
                                                 new Date(`${form.productionDate.slice(0, 10)}T00:00:00`),
                                                 "dd MMM yyyy",
                                             )
                                             : "Pick a Date"}
-
-                                        <CalendarIcon className="size-4 text-muted-foreground" />
                                     </Button>
                                 </PopoverTrigger>
 
@@ -1057,51 +950,115 @@ export default function ProductionAddDialog({
                         </div>
 
                         {/* SHIFT */}
-                        <SearchableDropdown
-                            label="Select Shift"
-                            placeholder="Select shift"
-                            searchPlaceholder="Search shift..."
-                            value={form.shiftId}
-                            options={shifts}
-                            getOptionId={(option) => option.id}
-                            getOptionLabel={getShiftLabel}
-                            onChange={(value) => updateField("shiftId", value)}
-                            loading={loadingDropdowns}
-                            error={errors.shiftId}
-                            invalid={!!errors.shiftId}
-                        />
+                        <div className="">
+                            <div className="flex items-center justify-between">
+                                <Label>
+                                    Select Shift <span className="text-destructive">*</span>
+                                </Label>
+
+                                <RefreshButton
+                                    dropdownKey="shifts"
+                                    loadFunction={loadShifts}
+                                />
+                            </div>
+
+                            <SelectSearch
+                                options={shifts.map((shift) => {
+                                    const label = getShiftLabel(shift);
+
+                                    return {
+                                        value: String(shift.id),
+                                        label,
+                                        title: label,
+                                    };
+                                })}
+                                value={form.shiftId}
+                                onValueChange={(value) => updateField("shiftId", value)}
+                                placeholder="Select shift"
+                                searchPlaceholder="Search shift..."
+                                emptyMessage="No shift found."
+                                disabled={loadingDropdowns}
+                                triggerClassName={errors.shiftId ? "border-destructive" : ""}
+                            />
+
+                            {errors.shiftId && (
+                                <p className="text-xs text-destructive">{errors.shiftId}</p>
+                            )}
+                        </div>
+
                         {/* ITEM */}
-                        <SearchableDropdown
-                            label="Item"
-                            placeholder="Select item"
-                            searchPlaceholder="Search item..."
-                            value={form.itemId}
-                            options={items}
-                            getOptionId={getItemId}
-                            getOptionLabel={getItemName}
-                            onChange={handleItemChange}
-                            loading={loadingDropdowns}
-                            disabled={items.length === 0}
-                            error={errors.itemId}
-                            invalid={!!errors.itemId}
-                        />
+                        <div className="">
+                            <div className="flex items-center justify-between">
+                                <Label>
+                                    Item <span className="text-destructive">*</span>
+                                </Label>
+
+                                <RefreshButton
+                                    dropdownKey="items"
+                                    loadFunction={loadItems}
+                                />
+                            </div>
+
+                            <SelectSearch
+                                options={items.map((item) => {
+                                    const label = getItemName(item);
+
+                                    return {
+                                        value: String(getItemId(item)),
+                                        label,
+                                        title: label,
+                                    };
+                                })}
+                                value={form.itemId}
+                                onValueChange={handleItemChange}
+                                placeholder="Select item"
+                                searchPlaceholder="Search item..."
+                                emptyMessage="No item found."
+                                disabled={loadingDropdowns || items.length === 0}
+                                triggerClassName={errors.itemId ? "border-destructive" : ""}
+                            />
+
+                            {errors.itemId && (
+                                <p className="text-xs text-destructive">{errors.itemId}</p>
+                            )}
+                        </div>
 
                         {/* MACHINE */}
-                        <SearchableDropdown
-                            label="Select Machine"
-                            placeholder="Select machine"
-                            searchPlaceholder="Search machine..."
-                            value={form.machineId}
-                            options={machines}
-                            getOptionId={(option) => option.id}
-                            getOptionLabel={(option) =>
-                                `${option.machineName || ""} (${option.machineCode || ""})`
-                            }
-                            onChange={handleMachineChange}
-                            loading={loadingDropdowns}
-                            error={errors.machineId}
-                            invalid={!!errors.machineId}
-                        />
+                        <div className="">
+                            <div className="flex items-center justify-between">
+                                <Label>
+                                    Select Machine <span className="text-destructive">*</span>
+                                </Label>
+
+                                <RefreshButton
+                                    dropdownKey="machines"
+                                    loadFunction={loadMachines}
+                                />
+                            </div>
+
+                            <SelectSearch
+                                options={machines.map((machine) => {
+                                    const label = `${machine.machineName || ""} - ${machine.machineNumber || ""}`;
+
+                                    return {
+                                        value: String(machine.id),
+                                        label,
+                                        title: label,
+                                    };
+                                })}
+                                value={form.machineId}
+                                onValueChange={handleMachineChange}
+                                placeholder="Select machine"
+                                searchPlaceholder="Search machine..."
+                                emptyMessage="No machine found."
+                                disabled={loadingDropdowns}
+                                triggerClassName={errors.machineId ? "border-destructive" : ""}
+                            />
+
+                            {errors.machineId && (
+                                <p className="text-xs text-destructive">{errors.machineId}</p>
+                            )}
+                        </div>
 
                         {/* DEPARTMENTS */}
                         <div className="space-y-2">
@@ -1113,6 +1070,14 @@ export default function ProductionAddDialog({
                             <MultiSelect
                                 options={departmentOptions}
                                 value={form.departmentIds}
+                                title={
+                                    departmentOptions
+                                        .filter((department) =>
+                                            form.departmentIds.includes(String(department.value))
+                                        )
+                                        .map((department) => department.label)
+                                        .join(", ") || "No departments"
+                                }
                                 onValueChange={handleDepartmentsChange}
                                 placeholder="Select departments"
                                 searchPlaceholder="Search departments..."
@@ -1137,6 +1102,12 @@ export default function ProductionAddDialog({
                             <MultiSelect
                                 options={staffOptions}
                                 value={form.staffIds}
+                                title={staffOptions
+                                    .filter((staff) =>
+                                        form.staffIds.includes(String(staff.value))
+                                    )
+                                    .map((staff) => staff.label)
+                                    .join(", ") || "No staff"}
                                 onValueChange={handleStaffChange}
                                 placeholder={
                                     form.departmentIds.length

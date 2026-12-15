@@ -400,11 +400,135 @@ const MODULE_CONFIG_MAP = {
       UpdatedByName: { label: "Updated By", format: (item) => item.UpdatedByName || item.updatebyName || item.updateby || "-", },
     },
   },
-  "inventory register": {
-    label: "Inventory Register",
+  StockRegister: {
+    label: "Stock Register",
     endpoint: "/api/inventory/invnetory-register",
-    defaultColumns: [],
-    columnMap: {},
+
+    defaultColumns: [
+      "id",
+      "GroupName",
+      "ItemName",
+      "UnitMeasure",
+      "Balance",
+      "RestockLevel",
+      "LocationQty",
+      "MachineQty",
+      "VendorQty",
+      "AddedDate",
+      "AddedBy",
+      "LastUpdateDate",
+      "LastUpdatedBy",
+    ],
+
+    columnMap: {
+      id: {
+        label: "ID",
+        format: (item) => item.id || "-",
+      },
+      GroupName: {
+        label: "Group Name",
+        format: (item) => item.GroupName || "-",
+      },
+      ItemName: {
+        label: "Item Name",
+        format: (item) => item.ItemName || "-",
+      },
+      UnitMeasure: {
+        label: "Unit Measure",
+        format: (item) => item.UnitMeasure || "-",
+      },
+      Balance: {
+        label: "Balance",
+        format: (item) => item.Balance ?? 0,
+      },
+      RestockLevel: {
+        label: "Restock Level",
+        format: (item) => item.RestockLevel ?? 0,
+      },
+      LocationQty: {
+        label: "Location Quantity",
+        format: (item) => item.LocationQty ?? 0,
+      },
+      MachineQty: {
+        label: "Machine Quantity",
+        format: (item) => item.MachineQty ?? 0,
+      },
+      VendorQty: {
+        label: "Vendor Quantity",
+        format: (item) => item.VendorQty ?? 0,
+      },
+      AddedDate: {
+        label: "Created Date",
+        format: (item) => formatDate(item.AddedDate),
+      },
+      AddedBy: {
+        label: "Created By",
+        format: (item) => item.AddedBy || "-",
+      },
+      LastUpdateDate: {
+        label: "Updated Date",
+        format: (item) => formatDate(item.LastUpdateDate),
+      },
+      LastUpdatedBy: {
+        label: "Updated By",
+        format: (item) => item.LastUpdatedBy || "-",
+      },
+      manageQtyByLocation: {
+        label: "Manage Quantity By Location",
+        format: (item) =>
+          Array.isArray(item.manageQtyByLocation)
+            ? JSON.stringify(item.manageQtyByLocation)
+            : "-",
+      },
+      brandWiseQty: {
+        label: "Brand Wise Quantity",
+        format: (item) =>
+          Array.isArray(item.brandWiseQty)
+            ? JSON.stringify(item.brandWiseQty)
+            : "-",
+      },
+      latestIssueReceipt: {
+        label: "Latest Issue / Receipt",
+        format: (item) =>
+          item.latestIssueReceipt
+            ? JSON.stringify(item.latestIssueReceipt)
+            : "-",
+      },
+    },
+
+    filters: [
+      { id: "search", label: "Search", type: "text" },
+      { id: "groupId", label: "Item Group", type: "multi-select" },
+      { id: "itemId", label: "Item", type: "multi-select" },
+      { id: "unitId", label: "Unit", type: "multi-select" },
+      { id: "status", label: "Status", type: "select" },
+      { id: "createdBy", label: "Created By", type: "select" },
+      { id: "createdFrom", label: "Created From", type: "date" },
+      { id: "createdTo", label: "Created To", type: "date" },
+      { id: "updatedBy", label: "Updated By", type: "select" },
+      { id: "updatedFrom", label: "Updated From", type: "date" },
+      { id: "updatedTo", label: "Updated To", type: "date" },
+      {
+        id: "balanceMin",
+        label: "Minimum Balance",
+        type: "number",
+      },
+      {
+        id: "balanceMax",
+        label: "Maximum Balance",
+        type: "number",
+      },
+      {
+        id: "restockLevelMin",
+        label: "Minimum Restock Level",
+        type: "number",
+      },
+      {
+        id: "restockLevelMax",
+        label: "Maximum Restock Level",
+        type: "number",
+      },
+    ],
   },
   "inventory change log": {
     label: "Inventory Change Log",
@@ -548,6 +672,30 @@ const extractFilterBadges = (filterOptions, userLabels = {}) => {
       );
     }
   }
+  // Stock Register filters
+  const balanceMin = filterOptions.balanceMin;
+  const balanceMax = filterOptions.balanceMax;
+
+  if (
+    (balanceMin !== "" && balanceMin != null) ||
+    (balanceMax !== "" && balanceMax != null)
+  ) {
+    badges.push(
+      `Balance: ${balanceMin ?? "Any"} - ${balanceMax ?? "Any"}`
+    );
+  }
+
+  const restockLevelMin = filterOptions.restockLevelMin;
+  const restockLevelMax = filterOptions.restockLevelMax;
+
+  if (
+    (restockLevelMin !== "" && restockLevelMin != null) ||
+    (restockLevelMax !== "" && restockLevelMax != null)
+  ) {
+    badges.push(
+      `Restock Level: ${restockLevelMin ?? "Any"} - ${restockLevelMax ?? "Any"}`
+    );
+  }
   return badges;
 };
 
@@ -653,6 +801,8 @@ const ReportsList = () => {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [reportToDelete, setReportToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  // Right-click row context menu
+  const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
 
   // ===================================================
   // FETCH SAVED REPORT TEMPLATES
@@ -878,6 +1028,14 @@ const ReportsList = () => {
           params.append(key, String(value));
         });
       });
+    }
+    // Stock Register filters 
+    if (normalizeModuleName(report.moduleName) === "stockregister") {
+      params.set("balanceMin", String(filters.balanceMin ?? ""));
+      params.set("balanceMax", String(filters.balanceMax ?? ""));
+
+      params.set("restockLevelMin", String(filters.restockLevelMin ?? ""));
+      params.set("restockLevelMax", String(filters.restockLevelMax ?? ""));
     }
     const response = await apiFetch(
       `${moduleConfig.endpoint}?${params.toString()}`,
@@ -1313,7 +1471,84 @@ const ReportsList = () => {
   // ===================================================
   // TABLE COLUMNS
   // ===================================================
+  // Shared menu items: used by both the "..." button menu and the right-click menu
+  const renderRowActionItems = useCallback(
+    (item) => (
+      <>
+        <DropdownMenuItem
+          onClick={() => void handleOpenPreview(item)}
+        >
+          <Eye className="size-4" />
+          <span>Preview Data</span>
+        </DropdownMenuItem>
 
+        <DropdownMenuItem
+          onClick={() => void handleExportExcel(item)}
+        >
+          <FileSpreadsheet className="size-4" />
+          <span>Download Excel (.xlsx)</span>
+        </DropdownMenuItem>
+
+        <DropdownMenuItem onClick={() => void handleExportPdf(item)}>
+          <FileText className="size-4" />
+          <span>Get PDF</span>
+        </DropdownMenuItem>
+
+        {item.isOwner && (
+          <>
+            {/* <DropdownMenuSeparator />
+
+                      <DropdownMenuItem
+                        onClick={() =>
+                          void handleToggleTemplateFlag(item, "isDefault")
+                        }
+                      >
+                        <Star className="size-4" />
+                        <span>
+                          {item.isDefault
+                            ? "Remove Default"
+                            : "Set as Default"}
+                        </span>
+                      </DropdownMenuItem>
+
+                      <DropdownMenuItem
+                        onClick={() =>
+                          void handleToggleTemplateFlag(item, "isPublic")
+                        }
+                      >
+                        {item.isPublic ? (
+                          <Lock className="size-4" />
+                        ) : (
+                          <Globe className="size-4" />
+                        )}
+                        <span>
+                          {item.isPublic ? "Make Personal" : "Make Public"}
+                        </span>
+                      </DropdownMenuItem> */}
+
+            <DropdownMenuSeparator />
+
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => {
+                setReportToDelete(item);
+                setDeleteDialogOpen(true);
+              }}
+            >
+              <Trash2 className="size-4" />
+              <span>Delete</span>
+            </DropdownMenuItem>
+          </>
+        )}
+      </>
+    ),
+    [
+      handleExportExcel,
+      handleExportPdf,
+      handleOpenPreview,
+      handleToggleTemplateFlag,
+    ],
+  );
   const columns = useMemo(
     () => [
       {
@@ -1577,71 +1812,7 @@ const ReportsList = () => {
                 </DropdownMenuTrigger>
 
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    onClick={() => void handleOpenPreview(item)}
-                  >
-                    <Eye className="size-4" />
-                    <span>Preview Data</span>
-                  </DropdownMenuItem>
-
-                  <DropdownMenuItem
-                    onClick={() => void handleExportExcel(item)}
-                  >
-                    <FileSpreadsheet className="size-4" />
-                    <span>Download Excel (.xlsx)</span>
-                  </DropdownMenuItem>
-
-                  <DropdownMenuItem onClick={() => void handleExportPdf(item)}>
-                    <FileText className="size-4" />
-                    <span>Get PDF</span>
-                  </DropdownMenuItem>
-
-                  {item.isOwner && (
-                    <>
-                      {/* <DropdownMenuSeparator />
-
-                      <DropdownMenuItem
-                        onClick={() =>
-                          void handleToggleTemplateFlag(item, "isDefault")
-                        }
-                      >
-                        <Star className="size-4" />
-                        <span>
-                          {item.isDefault
-                            ? "Remove Default"
-                            : "Set as Default"}
-                        </span>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuItem
-                        onClick={() =>
-                          void handleToggleTemplateFlag(item, "isPublic")
-                        }
-                      >
-                        {item.isPublic ? (
-                          <Lock className="size-4" />
-                        ) : (
-                          <Globe className="size-4" />
-                        )}
-                        <span>
-                          {item.isPublic ? "Make Personal" : "Make Public"}
-                        </span>
-                      </DropdownMenuItem> */}
-
-                      <DropdownMenuSeparator />
-
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={() => {
-                          setReportToDelete(item);
-                          setDeleteDialogOpen(true);
-                        }}
-                      >
-                        <Trash2 className="size-4" />
-                        <span>Delete</span>
-                      </DropdownMenuItem>
-                    </>
-                  )}
+                  {renderRowActionItems(item)}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
@@ -1651,10 +1822,7 @@ const ReportsList = () => {
     ],
     [
       exportingState,
-      handleExportExcel,
-      handleExportPdf,
-      handleOpenPreview,
-      handleToggleTemplateFlag,
+      renderRowActionItems,
       userLabels,
     ],
   );
@@ -1687,7 +1855,26 @@ const ReportsList = () => {
   // ===================================================
   // TOOLBAR
   // ===================================================
+  // Right-click on a body row -> open the same actions menu at the cursor
+  const hasRowActions = handleExportExcel || handleExportPdf || handleOpenPreview || handleToggleTemplateFlag;
 
+  const handleRowContextMenu = useCallback(
+    (event) => {
+      if (!hasRowActions) return;
+
+      // Only react to body rows. Header right-click keeps the browser default.
+      const tr = event.target.closest("tbody tr");
+      if (!tr) return;
+
+      const rowIndex = Array.from(tr.parentElement.children).indexOf(tr);
+      const item = paginatedReports[rowIndex];
+      if (!item) return;
+
+      event.preventDefault();
+      setContextMenu({ x: event.clientX, y: event.clientY, item });
+    },
+    [hasRowActions, paginatedReports],
+  );
   const renderToolbar = () => (
     <CardHeader className="flex-col flex-wrap items-stretch gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
@@ -1823,7 +2010,7 @@ const ReportsList = () => {
           {renderToolbar()}
 
           <CardTable>
-            <ScrollArea className="w-full whitespace-nowrap rounded-md">
+            <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
               <DataGridTable />
               <ScrollBar
                 orientation="horizontal"
@@ -1841,7 +2028,34 @@ const ReportsList = () => {
           </CardFooter>
         </Card>
       </DataGrid>
+      {/* Right-click row menu */}
+      {contextMenu && (
+        <DropdownMenu
+          open
+          modal={false}
+          onOpenChange={(open) => {
+            if (!open) setContextMenu(null);
+          }}
+        >
+          <DropdownMenuTrigger asChild>
+            <span
+              aria-hidden
+              className="pointer-events-none fixed size-0"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+            />
+          </DropdownMenuTrigger>
 
+          <DropdownMenuContent
+            align="start"
+            side="bottom"
+            sideOffset={0}
+            className="min-w-44"
+            onCloseAutoFocus={(event) => event.preventDefault()}
+          >
+            {renderRowActionItems(contextMenu.item)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {/* PREVIEW REPORT DATA DIALOG */}
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="w-[95vw] max-w-[1000px] max-h-[90vh] flex flex-col gap-0 overflow-hidden p-0">

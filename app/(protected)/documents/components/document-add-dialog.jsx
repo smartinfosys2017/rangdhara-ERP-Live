@@ -246,13 +246,13 @@ export function DateField({
             type="button"
             variant="outline"
             disabled={disabled}
-            className="w-full justify-between font-normal"
+            className="w-full justify-start text-left font-normal"
           >
+            <CalendarIcon className="size-4 text-muted-foreground" />
             {selectedDate
               ? format(selectedDate, "dd MMM yyyy")
               : "Pick a Date"}
 
-            <CalendarIcon className="size-4 text-muted-foreground" />
           </Button>
         </PopoverTrigger>
 

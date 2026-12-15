@@ -548,7 +548,38 @@ export async function GET(request) {
     )
       .trim()
       .toLowerCase();
+    const balanceMin = searchParams.get("balanceMin");
+    const balanceMax = searchParams.get("balanceMax");
 
+    const restockLevelMin = searchParams.get("restockLevelMin");
+    const restockLevelMax = searchParams.get("restockLevelMax");
+
+    const hasBalanceMin = balanceMin !== null && balanceMin !== "";
+    const hasBalanceMax = balanceMax !== null && balanceMax !== "";
+
+    const hasRestockMin = restockLevelMin !== null && restockLevelMin !== "";
+    const hasRestockMax = restockLevelMax !== null && restockLevelMax !== "";
+
+    const numericFilters = [
+      ["balanceMin", balanceMin],
+      ["balanceMax", balanceMax],
+      ["restockLevelMin", restockLevelMin],
+      ["restockLevelMax", restockLevelMax],
+    ];
+
+    for (const [key, value] of numericFilters) {
+      if (value !== null && value !== "") {
+        if (!Number.isFinite(Number(value))) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: `${key} must be a valid number.`,
+            },
+            { status: 400 },
+          );
+        }
+      }
+    }
     const restockLevel =
       searchParams.get("restockLevel") || "";
 
@@ -937,7 +968,45 @@ export async function GET(request) {
           : balance > level;
       });
     }
+    // =================================================
+    // BALANCE RANGE FILTER
+    // =================================================
 
+    if (hasBalanceMin || hasBalanceMax) {
+      register = register.filter((row) => {
+        const balance = toRegisterNumber(row.Balance) ?? 0;
+
+        if (hasBalanceMin && balance < Number(balanceMin)) {
+          return false;
+        }
+
+        if (hasBalanceMax && balance > Number(balanceMax)) {
+          return false;
+        }
+
+        return true;
+      });
+    }
+
+    // =================================================
+    // RESTOCK LEVEL RANGE FILTER
+    // =================================================
+
+    if (hasRestockMin || hasRestockMax) {
+      register = register.filter((row) => {
+        const level = toRegisterNumber(row.RestockLevel) ?? 0;
+
+        if (hasRestockMin && level < Number(restockLevelMin)) {
+          return false;
+        }
+
+        if (hasRestockMax && level > Number(restockLevelMax)) {
+          return false;
+        }
+
+        return true;
+      });
+    }
     // =================================================
     // UPDATED DATE FILTER
     // =================================================

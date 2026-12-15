@@ -65,7 +65,7 @@ export function SelectSearch({
       <PopoverContent
         align="start"
         className={cn(
-          "w-[var(--radix-popover-trigger-width)] p-0",
+          "w-max min-w-[var(--radix-popover-trigger-width)] max-w-[90vw] p-0",
           contentClassName,
         )}
       >
@@ -100,14 +100,14 @@ export function SelectSearch({
                   <CommandItem
                     key={String(option.value)}
                     value={`${option.label} ${option.value}`}
+                    title={option.title || option.label}
                     disabled={option.disabled}
                     onSelect={() => {
                       onValueChange?.(
-                        isSelected
-                          ? ""
-                          : String(option.value),
+                        isSelected ? "" : String(option.value),
                       );
                     }}
+                    className="whitespace-normal"
                   >
                     <Check
                       className={cn(
@@ -118,7 +118,10 @@ export function SelectSearch({
                       )}
                     />
 
-                    <span className="truncate">
+                    <span
+                      className="whitespace-normal break-words"
+                      title={option.title || option.label}
+                    >
                       {option.label}
                     </span>
                   </CommandItem>

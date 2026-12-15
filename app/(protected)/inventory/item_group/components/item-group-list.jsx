@@ -78,6 +78,11 @@ import ItemGroupsDeleteDialog from "./items-groups-delete-dialog";
 import ReportTemplateDialog from "./report-template-dialog";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
+import {
+    isSystemGroup,
+    getSystemModuleLabels,
+} from "@/lib/item-group-modules";
+
 const createItemGroupNotification = async ({
     action,
     title,
@@ -216,7 +221,8 @@ const ItemGroupList = () => {
     // Selection and bulk actions
     const [selectedIds, setSelectedIds] = useState([]);
     const [bulkLoading, setBulkLoading] = useState(false);
-
+    // Right-click row context menu
+    const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
     // Connection state
     const [isOnline, setIsOnline] = useState(
         typeof navigator === "undefined" ? true : navigator.onLine,
@@ -501,13 +507,8 @@ const ItemGroupList = () => {
 
     const deletableSelectedIds = useMemo(() => {
         const selectedSet = new Set(selectedIds.map(String));
-
         return itemGroups
-            .filter(
-                (item) =>
-                    selectedSet.has(String(item.id)) &&
-                    !item.isProduction
-            )
+            .filter((item) => selectedSet.has(String(item.id)) && !isSystemGroup(item))
             .map((item) => String(item.id));
     }, [itemGroups, selectedIds]);
 
@@ -562,6 +563,8 @@ const ItemGroupList = () => {
             ID: item.id,
             "Group Name": item.groupName || "",
             "Parent Category": item.parentName || "Root (No Parent)",
+            "Is Production Group": item.isProduction ? "True" : "False",
+            "Is Document Group": item.isDocument ? "True" : "False",
             Description: item.description || "",
             Status: item.status ? "Active" : "Inactive",
             Default: item.isDefault ? "Yes" : "No",
@@ -577,6 +580,8 @@ const ItemGroupList = () => {
             { wch: 15 },
             { wch: 30 },
             { wch: 25 },
+            { wch: 12 },
+            { wch: 12 },
             { wch: 45 },
             { wch: 14 },
             { wch: 12 },
@@ -685,6 +690,8 @@ const ItemGroupList = () => {
                         <td>${escapeHtml(item.id)}</td>
                         <td>${escapeHtml(item.groupName)}</td>
                         <td>${escapeHtml(item.parentName || "Root (No Parent)")}</td>
+                        <td>${item.isProduction ? "True" : "False"}</td>
+                        <td>${item.isDocument ? "True" : "False"}</td>
                         <td>${escapeHtml(item.description || "-")}</td>
                         <td>${item.status ? "Active" : "Inactive"}</td>
                         <td>${item.isDefault ? "Yes" : "No"}</td>
@@ -756,6 +763,8 @@ const ItemGroupList = () => {
                   <th>ID</th>
                   <th>Group Name</th>
                   <th>Parent Category</th>
+                  <th>Is Production Group</th>
+                  <th>Is Document Group</th>
                   <th>Description</th>
                   <th>Status</th>
                   <th>Default</th>
@@ -1153,6 +1162,8 @@ const ItemGroupList = () => {
 
     const handleBulkStatus = useCallback(
         async (status) => {
+            const idsToUpdate = status === false ? [...deletableSelectedIds] : [...selectedIds];
+
             if (!selectedIds.length) {
                 toast.error("Select at least one item group");
                 return;
@@ -1162,8 +1173,10 @@ const ItemGroupList = () => {
                 toast.error("You do not have permission to change item group status");
                 return;
             }
-
-            const idsToUpdate = [...selectedIds];
+            if (!idsToUpdate.length) {
+                toast.error("System item groups cannot be marked inactive.");
+                return;
+            }
 
             try {
                 setBulkLoading(true);
@@ -1230,6 +1243,7 @@ const ItemGroupList = () => {
             canEdit,
             refreshItemGroups,
             syncInventoryItemGroups,
+            deletableSelectedIds,
         ],
     );
 
@@ -1245,13 +1259,13 @@ const ItemGroupList = () => {
         }
 
         if (deletableSelectedIds.length === 0) {
-            toast.error("Production item groups cannot be deleted.");
+            toast.error("System item groups cannot be deleted.");
             return;
         }
 
         if (deletableSelectedIds.length < selectedIds.length) {
             toast.error(
-                "Production item groups will be excluded from bulk deletion."
+                "System item groups will be excluded from bulk deletion."
             );
         }
 
@@ -1337,7 +1351,7 @@ const ItemGroupList = () => {
                 "",
                 "Please find the Item Groups report for your review.",
                 "",
-                "The report includes the item group name, description, status, default setting, and creation and update dates.",
+                "The report includes group name, parent category, Is Production Group, Is Document Group, description, status, default setting, and creation and update details.",
                 "",
                 "Please review the information and let us know if any corrections are required.",
                 "",
@@ -1417,6 +1431,7 @@ const ItemGroupList = () => {
                     message: emailMessage.trim(),
                     attachExcel,
                     selectedIds,
+                    sorting,
                     filters: {
                         query: searchQuery,
                         status: statusFilter,
@@ -1484,6 +1499,7 @@ const ItemGroupList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        sorting,
     ]);
 
     // Load staff recipients only while the email dialog is open.
@@ -1593,7 +1609,83 @@ const ItemGroupList = () => {
 
         return () => clearInterval(interval);
     }, [checkDbStatus]);
+    // Shared menu items: used by both the "..." button menu and the right-click menu
+    const renderRowActionItems = useCallback(
+        (item) => (
+            <>
+                {canView && (
+                    <DropdownMenuItem
+                        onClick={() => {
+                            setSelectedItemGroup(item);
+                            setViewDialogOpen(true);
+                        }}
+                    >
+                        <Eye className="mr-2 size-4" />
+                        View
+                    </DropdownMenuItem>
+                )}
 
+                {canEdit && (
+                    <DropdownMenuItem
+                        disabled={isSystemGroup(item)}
+                        onClick={() => {
+                            setSelectedItemGroup(item);
+                            setEditDialogOpen(true);
+                        }}
+                    >
+                        <Pencil className="mr-2 size-4" />
+                        Edit
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem
+                        onClick={() => void handleCopyItemGroup(item)}
+                    >
+                        <Copy className="mr-2 size-4" />
+                        Copy
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem
+                        onClick={() => void handleToggleItemGroupStatus(item)}
+                        disabled={isSystemGroup(item)}
+                    >
+                        {item.status ? (
+                            <XCircle className="mr-2 size-4" />
+                        ) : (
+                            <CheckCircle className="mr-2 size-4" />
+                        )}
+                        Mark {item.status ? "Inactive" : "Active"}
+                    </DropdownMenuItem>
+                )}
+
+                {canDelete && (
+                    <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                            className="text-destructive"
+                            disabled={isSystemGroup(item)}
+                            onClick={() => handleDelete(item)}
+                        >
+                            <Trash2 className="mr-2 size-4" />
+                            Delete
+                        </DropdownMenuItem>
+                    </>
+                )}
+            </>
+        ),
+        [
+            canView,
+            canEdit,
+            canManage,
+            canDelete,
+            handleDelete,
+            handleCopyItemGroup,
+            handleToggleItemGroupStatus,
+        ],
+    );
     const columns = useMemo(
         () => [
             {
@@ -1623,7 +1715,7 @@ const ItemGroupList = () => {
                             checked={selectedIds.includes(id)}
                             onClick={(event) => event.stopPropagation()}
                             onCheckedChange={() => toggleRowSelection(id)}
-                            disabled={bulkLoading || deletableSelectedIds.length === 0}
+                            disabled={bulkLoading}
                         />
                     );
                 },
@@ -1653,20 +1745,23 @@ const ItemGroupList = () => {
                         visibility
                     />
                 ),
-                cell: ({ row }) => (
-                    <div className="flex items-center flex-wrap gap-2">
-                        <span className="font-medium">
-                            {row.original.groupName}
-                        </span>
+                cell: ({ row }) => {
+                    const item = row.original;
+                    return (
+                        <div className="flex items-center flex-wrap gap-2">
+                            <span className="font-medium">
+                                {item.groupName}
+                            </span>
 
-                        {row.original.isProduction && (
-                            <Badge variant="outline">
-                                <ShieldAlert className="text-destructive" />
-                                System
-                            </Badge>
-                        )}
-                    </div>
-                ),
+                            {isSystemGroup(item) && (
+                                <Badge variant="outline">
+                                    <ShieldAlert className="text-destructive" />
+                                    System
+                                </Badge>
+                            )}
+                        </div>
+                    );
+                },
                 size: 250,
             },
             {
@@ -1679,6 +1774,38 @@ const ItemGroupList = () => {
                     <span className="font-medium">{row.original.parentName}</span>
                 ),
                 size: 220,
+            },
+            {
+                accessorKey: "isProduction",
+                id: "isProduction",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Is Production Group"
+                        column={column}
+                        visibility
+                    />
+                ),
+                cell: ({ row }) => (
+                    <span>{row.original.isProduction ? "True" : "False"}</span>
+                ),
+                size: 200,
+                enableSorting: true,
+            },
+            {
+                accessorKey: "isDocument",
+                id: "isDocument",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Is Document Group"
+                        column={column}
+                        visibility
+                    />
+                ),
+                cell: ({ row }) => (
+                    <span>{row.original.isDocument ? "True" : "False"}</span>
+                ),
+                size: 200,
+                enableSorting: true,
             },
             {
                 accessorKey: "description",
@@ -1759,7 +1886,7 @@ const ItemGroupList = () => {
                     );
                 },
                 size: 180,
-                enableSorting: false,
+                enableSorting: true,
             })),
             {
                 accessorKey: "createdAt",
@@ -1785,7 +1912,7 @@ const ItemGroupList = () => {
                     <span>{row.original.createdByName || "-"}</span>
                 ),
                 size: 180,
-                enableSorting: false,
+                enableSorting: true,
                 meta: {
                     headerTitle: "Created By",
                     skeleton: <Skeleton className="h-7 w-24" />,
@@ -1815,7 +1942,7 @@ const ItemGroupList = () => {
                     <span>{row.original.updatedByName || "-"}</span>
                 ),
                 size: 180,
-                enableSorting: false,
+                enableSorting: true,
                 meta: {
                     headerTitle: "Updated By",
                     skeleton: <Skeleton className="h-7 w-24" />,
@@ -1841,65 +1968,7 @@ const ItemGroupList = () => {
                             </DropdownMenuTrigger>
 
                             <DropdownMenuContent align="end">
-                                {canView && (
-                                    <DropdownMenuItem
-                                        onClick={() => {
-                                            setSelectedItemGroup(item);
-                                            setViewDialogOpen(true);
-                                        }}
-                                    >
-                                        <Eye className="mr-2 size-4" />
-                                        View
-                                    </DropdownMenuItem>
-                                )}
-
-                                {canEdit && (
-                                    <DropdownMenuItem
-                                        onClick={() => {
-                                            setSelectedItemGroup(item);
-                                            setEditDialogOpen(true);
-                                        }}
-                                    >
-                                        <Pencil className="mr-2 size-4" />
-                                        Edit
-                                    </DropdownMenuItem>
-                                )}
-
-                                {(canManage || canEdit) && (
-                                    <DropdownMenuItem
-                                        onClick={() => void handleCopyItemGroup(item)}
-                                    >
-                                        <Copy className="mr-2 size-4" />
-                                        Copy
-                                    </DropdownMenuItem>
-                                )}
-
-                                {(canManage || canEdit) && (
-                                    <DropdownMenuItem
-                                        onClick={() => void handleToggleItemGroupStatus(item)}
-                                    >
-                                        {item.status ? (
-                                            <XCircle className="mr-2 size-4" />
-                                        ) : (
-                                            <CheckCircle className="mr-2 size-4" />
-                                        )}
-                                        Mark {item.status ? "Inactive" : "Active"}
-                                    </DropdownMenuItem>
-                                )}
-
-                                {canDelete && (
-                                    <>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem
-                                            className="text-destructive"
-                                            disabled={Boolean(item.isProduction)}
-                                            onClick={() => handleDelete(item)}
-                                        >
-                                            <Trash2 className="mr-2 size-4" />
-                                            Delete
-                                        </DropdownMenuItem>
-                                    </>
-                                )}
+                                {renderRowActionItems(item)}
                             </DropdownMenuContent>
                         </DropdownMenu>
                     );
@@ -1914,13 +1983,7 @@ const ItemGroupList = () => {
             toggleCurrentPageSelection,
             toggleRowSelection,
             customFieldKeys,
-            canView,
-            canEdit,
-            canManage,
-            canDelete,
-            handleDelete,
-            handleCopyItemGroup,
-            handleToggleItemGroupStatus,
+            renderRowActionItems,
         ],
     );
     const columnLabels = useMemo(() => {
@@ -2249,6 +2312,26 @@ const ItemGroupList = () => {
         manualSorting: true,
         manualFiltering: true,
     });
+    // Right-click on a body row -> open the same actions menu at the cursor
+    const hasRowActions = canView || canEdit || canManage || canDelete;
+
+    const handleRowContextMenu = useCallback(
+        (event) => {
+            if (!hasRowActions) return;
+
+            // Only react to body rows. Header right-click keeps the browser default.
+            const tr = event.target.closest("tbody tr");
+            if (!tr) return;
+
+            const rowIndex = Array.from(tr.parentElement.children).indexOf(tr);
+            const item = itemGroups[rowIndex];
+            if (!item) return;
+
+            event.preventDefault();
+            setContextMenu({ x: event.clientX, y: event.clientY, item });
+        },
+        [hasRowActions, itemGroups],
+    );
 
     const renderToolbar = () => {
         const hasActiveFilters =
@@ -2530,7 +2613,7 @@ const ItemGroupList = () => {
                     {renderToolbar()}
 
                     <CardTable>
-                        <ScrollArea className="w-full whitespace-nowrap rounded-md">
+                        <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
                             <DataGridTable />
                             <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
                             <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
@@ -2542,7 +2625,34 @@ const ItemGroupList = () => {
                     </CardFooter>
                 </Card>
             </DataGrid>
+            {/* Right-click row menu */}
+            {contextMenu && (
+                <DropdownMenu
+                    open
+                    modal={false}
+                    onOpenChange={(open) => {
+                        if (!open) setContextMenu(null);
+                    }}
+                >
+                    <DropdownMenuTrigger asChild>
+                        <span
+                            aria-hidden
+                            className="pointer-events-none fixed size-0"
+                            style={{ left: contextMenu.x, top: contextMenu.y }}
+                        />
+                    </DropdownMenuTrigger>
 
+                    <DropdownMenuContent
+                        align="start"
+                        side="bottom"
+                        sideOffset={0}
+                        className="min-w-44"
+                        onCloseAutoFocus={(event) => event.preventDefault()}
+                    >
+                        {renderRowActionItems(contextMenu.item)}
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            )}
             <ItemGroupAddDialog
                 open={addDialogOpen}
                 closeDialog={() => setAddDialogOpen(false)}
@@ -2974,7 +3084,7 @@ const ItemGroupList = () => {
             <ItemGroupsInactiveDialog
                 open={inactiveDialogOpen}
                 onOpenChange={setInactiveDialogOpen}
-                selectedCount={selectedIds.length}
+                selectedCount={deletableSelectedIds.length}
                 loading={bulkLoading}
                 onConfirm={() => handleBulkStatus(false)}
             />
@@ -2982,7 +3092,7 @@ const ItemGroupList = () => {
             <ItemGroupsDeleteDialog
                 open={bulkDeleteDialogOpen}
                 onOpenChange={setBulkDeleteDialogOpen}
-                selectedCount={selectedIds.length}
+                selectedCount={deletableSelectedIds.length}
                 loading={bulkLoading}
                 onConfirm={handleConfirmBulkDelete}
             />
