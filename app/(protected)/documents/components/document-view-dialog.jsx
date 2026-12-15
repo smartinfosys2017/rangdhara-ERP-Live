@@ -256,19 +256,14 @@ const VersionEditDialog = ({ open, version, closeDialog, onSuccess }) => {
         const urlError = getUrlError(form.versionDocumentUrl);
         if (urlError) next.versionDocumentUrl = urlError;
 
-        if (!form.issueDate) next.issueDate = "Issue date is required.";
-
-        if (!form.isLifetime) {
-            if (!form.validUntil) {
-                next.validUntil =
-                    "Valid until is required unless the version is lifetime.";
-            } else if (
-                form.issueDate &&
-                new Date(form.validUntil) < new Date(form.issueDate)
-            ) {
-                next.validUntil =
-                    "Valid until cannot be earlier than the issue date.";
-            }
+        if (
+            !form.isLifetime &&
+            form.issueDate &&
+            form.validUntil &&
+            new Date(form.validUntil) < new Date(form.issueDate)
+        ) {
+            next.validUntil =
+                "Valid until cannot be earlier than the issue date.";
         }
 
         setErrors(next);
@@ -295,7 +290,8 @@ const VersionEditDialog = ({ open, version, closeDialog, onSuccess }) => {
             "data",
             JSON.stringify({
                 action: "editVersion",
-                versionId: version.id,
+                id: version.documentId, // Parent Document ID required by PUT API
+                versionId: version.id,  // Specific DocumentVersion ID
                 documentNumber: form.documentNumber.trim(),
                 versionDocumentUrl: form.versionDocumentUrl.trim(),
                 documentDescription: form.documentDescription.trim() || null,
@@ -321,7 +317,7 @@ const VersionEditDialog = ({ open, version, closeDialog, onSuccess }) => {
                 throw new Error(result.message || "Failed to update version.");
             }
 
-            toast.success(`Version v${version.versionNumber} updated.`);
+            toast.success(`Version ${version.documentNumber} updated.`);
             closeDialog();
             await onSuccess?.(result.data);
         } catch (error) {
@@ -340,8 +336,8 @@ const VersionEditDialog = ({ open, version, closeDialog, onSuccess }) => {
             <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
                 <DialogHeader>
                     <DialogTitle>
-                        Edit Version v{version?.versionNumber}
-                        {version?.isCurrent ? " (Current)" : ""}
+                        Edit Version
+                        {/* {version?.isCurrent ? " (Current)" : ""} */}
                     </DialogTitle>
                     <DialogDescription>
                         Correct the details and attachments of this version.
@@ -381,7 +377,6 @@ const VersionEditDialog = ({ open, version, closeDialog, onSuccess }) => {
 
                         <DateField
                             label="Issue Date"
-                            required
                             value={form.issueDate}
                             onChange={(value) => updateField("issueDate", value)}
                             error={errors.issueDate}

@@ -97,7 +97,9 @@ const getDateRange = (from, to) => {
 };
 
 const validateQuantity = (value) =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0;
+  typeof value === "number" &&
+  Number.isFinite(value) &&
+  value > 0;
 
 // Same rule as the location route: customFields must be a plain object.
 const isValidCustomFields = (value) =>
@@ -321,36 +323,14 @@ const buildStaffDepartmentWhere = async (departmentIds) => {
   return { [link.field]: link.isList ? { hasSome: ids } : { in: ids } };
 };
 
-// Returns an error message, or null when every staff member
-// belongs to one of the selected departments.
-// const validateStaff = async (staffIds, departmentIds) => {
-//   const staffWhere = await buildStaffDepartmentWhere(departmentIds);
-
-//   if (!staffWhere) return "Could not verify staff departments.";
-
-//   const staffIdType = getModelIdType("StaffUser");
-
-//   const count = await prisma.staffUser.count({
-//     where: {
-//       AND: [
-//         staffWhere,
-//         { id: { in: staffIds.map((id) => castId(id, staffIdType)) } },
-//       ],
-//       isTrashed: false,
-//     },
-//   });
-
-//   return count === staffIds.length
-//     ? null
-//     : "One or more selected staff members are not in the selected departments.";
-// };
-
 // ======================================================
 // PRODUCTION DATE RANGE AND DUPLICATE CHECK
+// Duplicate = same date + shift + item + machine.
+// Same date + shift + item with a different machine is allowed.
 // ======================================================
 
 const DUPLICATE_PRODUCTION_MESSAGE =
-  "The same item cannot be selected more than once for the same production date. Kindly correct the entries.";
+  "Production already exists for the same date, shift, item and machine.";
 
 const getProductionDayRange = (value) => {
   const date = parseDate(value);
@@ -369,10 +349,12 @@ const getProductionDayRange = (value) => {
 
 const findDuplicateProduction = async ({
   productionDate,
+  shiftId,
   itemId,
+  machineId,
   excludeId = null,
 }) => {
-  if (!productionDate || !itemId) return null;
+  if (!productionDate || !shiftId || !itemId || !machineId) return null;
 
   const range = getProductionDayRange(productionDate);
 
@@ -380,7 +362,9 @@ const findDuplicateProduction = async ({
 
   return prisma.production.findFirst({
     where: {
+      shiftId: String(shiftId),
       itemId: String(itemId),
+      machineId: String(machineId),
       deletedAt: null,
       productionDate: {
         gte: range.start,
@@ -754,6 +738,24 @@ const logProductionBatch = (request, user, productions, event, describe) =>
 // ======================================================
 // REFERENCE VALIDATION
 // ======================================================
+const validateProductionRequiredFields = ({
+  itemId,
+  shiftId,
+  productionDate,
+  machineId,
+  productionQuantity,
+}) => {
+  if (!itemId) return "Please select an item.";
+  if (!shiftId) return "Please select a shift.";
+  if (!productionDate) return "Please select a production date.";
+  if (!machineId) return "Please select a machine.";
+
+  if (!validateQuantity(productionQuantity)) {
+    return "Production quantity must be greater than 0.";
+  }
+
+  return null;
+};
 
 const findActive = async (model, id) => {
   try {
@@ -815,7 +817,7 @@ const getShiftOptions = async () => {
 };
 
 // ======================================================
-// GET PRODUCTION LIST / DROPDOWNS / STAFF / SINGLE / DUPLICATE CHECK
+// GET PRODUCTION LIST / DROPDOWNS / STAFF / SINGLE
 // ======================================================
 
 export async function GET(request) {
@@ -826,37 +828,6 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const type = searchParams.get("type");
-
-    // ---------------- CHECK DUPLICATE ----------------
-
-    if (type === "check-duplicate") {
-      const productionDate = searchParams.get("productionDate");
-      const itemId = searchParams.get("itemId");
-      const excludeId = searchParams.get("excludeId");
-
-      if (!productionDate || !itemId) {
-        return fail("Production date and item are required.");
-      }
-
-      if (!parseDate(productionDate)) {
-        return fail("A valid production date is required.");
-      }
-
-      const duplicate = await findDuplicateProduction({
-        productionDate,
-        itemId,
-        excludeId,
-      });
-
-      return NextResponse.json({
-        success: true,
-        isDuplicate: Boolean(duplicate),
-        message: duplicate
-          ? DUPLICATE_PRODUCTION_MESSAGE
-          : "No duplicate production found.",
-      });
-    }
-
     // ---------------- DROPDOWNS ----------------
 
     if (type === "dropdowns") {
@@ -1235,9 +1206,8 @@ const createBulkProductions = async ({ request, entries, user }) => {
   const results = [];
   const createdRecords = [];
 
-  // Track item/date combinations within this request too.
-  const submittedCombinations = new Set();
-
+  // Rows are created one by one, so a repeated row inside the same
+  // request is also caught by the database duplicate check below.
   for (let index = 0; index < bulkEntries.length; index++) {
     const body = bulkEntries[index];
     const rowId = body?.rowId ?? null;
@@ -1247,11 +1217,7 @@ const createBulkProductions = async ({ request, entries, user }) => {
         throw new Error("Invalid production entry.");
       }
 
-      const productionQuantity = body.productionQuantity ?? 0;
-
-      if (!validateQuantity(productionQuantity)) {
-        throw new Error("A valid production quantity is required.");
-      }
+      const productionQuantity = body.productionQuantity;
 
       if (body.status !== undefined && typeof body.status !== "boolean") {
         throw new Error("A valid status (true or false) is required.");
@@ -1261,17 +1227,18 @@ const createBulkProductions = async ({ request, entries, user }) => {
       const machineId = body.machineId ? String(body.machineId).trim() : null;
       const itemId = body.itemId ? String(body.itemId).trim() : null;
 
-      if (!itemId) {
-        throw new Error("Please select an item.");
-      }
+      const productionDate = parseProductionDate(body.productionDate);
 
-      const productionDate =
-        body.productionDate === undefined
-          ? new Date()
-          : parseProductionDate(body.productionDate);
+      const validationError = validateProductionRequiredFields({
+        itemId,
+        shiftId,
+        productionDate,
+        machineId,
+        productionQuantity,
+      });
 
-      if (!productionDate) {
-        throw new Error("A valid production date is required.");
+      if (validationError) {
+        throw new Error(validationError);
       }
 
       for (const [label, value] of [
@@ -1299,7 +1266,12 @@ const createBulkProductions = async ({ request, entries, user }) => {
 
       const [referenceError, duplicate] = await Promise.all([
         validateReferences({ shiftId, machineId, itemId }),
-        findDuplicateProduction({ productionDate, itemId }),
+        findDuplicateProduction({
+          productionDate,
+          shiftId,
+          itemId,
+          machineId,
+        }),
       ]);
 
       if (referenceError) {
@@ -1307,14 +1279,6 @@ const createBulkProductions = async ({ request, entries, user }) => {
       }
 
       if (duplicate) {
-        throw new Error(DUPLICATE_PRODUCTION_MESSAGE);
-      }
-
-      const dayRange = getProductionDayRange(productionDate);
-
-      const combinationKey = `${itemId}_${dayRange.start.toISOString()}`;
-
-      if (submittedCombinations.has(combinationKey)) {
         throw new Error(DUPLICATE_PRODUCTION_MESSAGE);
       }
 
@@ -1337,9 +1301,6 @@ const createBulkProductions = async ({ request, entries, user }) => {
         },
         select: productionSelect,
       });
-
-      // Track only successfully created entries.
-      submittedCombinations.add(combinationKey);
 
       createdRecords.push(created);
 
@@ -1427,25 +1388,30 @@ export async function POST(request) {
         user,
       });
     }
-
     // ---------------- VALIDATE INPUT (no database) ----------------
-
-    const productionQuantity = body.productionQuantity ?? 0;
-
-    if (!validateQuantity(productionQuantity)) {
-      return fail("A valid production quantity is required.");
-    }
-
-    if (body.status !== undefined && typeof body.status !== "boolean") {
-      return fail("A valid status (true or false) is required.");
-    }
 
     const shiftId = body.shiftId ? String(body.shiftId).trim() : null;
     const machineId = body.machineId ? String(body.machineId).trim() : null;
     const itemId = body.itemId ? String(body.itemId).trim() : null;
 
-    if (!itemId) {
-      return fail("Please select an item.");
+    const productionDate = parseProductionDate(body.productionDate);
+
+    const productionQuantity = body.productionQuantity;
+
+    const validationError = validateProductionRequiredFields({
+      itemId,
+      shiftId,
+      productionDate,
+      machineId,
+      productionQuantity,
+    });
+
+    if (validationError) {
+      return fail(validationError);
+    }
+
+    if (body.status !== undefined && typeof body.status !== "boolean") {
+      return fail("A valid status (true or false) is required.");
     }
 
     for (const [label, value] of [
@@ -1453,12 +1419,12 @@ export async function POST(request) {
       ["Machine", machineId],
       ["Item", itemId],
     ]) {
-      if (value && !isValidId(value)) {
+      if (!isValidId(value)) {
         return fail(`Invalid ${label} ID.`);
       }
     }
 
-    // Validate customFields (same as location).
+    // Validate customFields
     let submittedCustomFields = {};
 
     if (body.customFields !== undefined) {
@@ -1472,31 +1438,25 @@ export async function POST(request) {
     // Department and staff are optional.
     const departmentIds = normalizeIdList(body.departmentIds) ?? [];
     const staffIds = normalizeIdList(body.staffIds) ?? [];
-
-    let productionDate = new Date();
-
-    if (body.productionDate !== undefined) {
-      productionDate = parseProductionDate(body.productionDate);
-
-      if (!productionDate) {
-        return fail("A valid production date is required.");
-      }
-    }
-
-    // const user = await getAuthenticatedUser();
-
-    // if (!user?.id) return unauthorized();
-
     // ---------------- DATABASE CHECKS (run together) ----------------
 
     const [referenceError, duplicate] = await Promise.all([
       validateReferences({ shiftId, machineId, itemId }),
-      findDuplicateProduction({ productionDate, itemId }),
+      findDuplicateProduction({ productionDate, shiftId, itemId, machineId }),
     ]);
 
     if (referenceError) return fail(referenceError);
 
-    if (duplicate) return fail(DUPLICATE_PRODUCTION_MESSAGE, 409);
+    if (duplicate) {
+      return NextResponse.json(
+        {
+          success: false,
+          duplicate: true,
+          message: DUPLICATE_PRODUCTION_MESSAGE,
+        },
+        { status: 409 },
+      );
+    }
 
     // ---------------- CREATE ----------------
 
@@ -1573,6 +1533,7 @@ export async function PUT(request) {
         shiftId: true,
         machineId: true,
         itemId: true,
+        productionQuantity: true,
         departmentIds: true,
         staffIds: true,
       },
@@ -1602,7 +1563,7 @@ export async function PUT(request) {
     // Quantity
     if (body.productionQuantity !== undefined) {
       if (!validateQuantity(body.productionQuantity)) {
-        return fail("A valid production quantity is required.");
+        return fail("Production quantity must be greater than 0.");
       }
 
       updateData.productionQuantity = body.productionQuantity;
@@ -1665,16 +1626,23 @@ export async function PUT(request) {
       itemId: updateData.itemId !== undefined ? updateData.itemId : existing.itemId,
     };
 
-    if (!finalReferences.itemId) {
-      return fail("Please select an item.");
+    const finalProductionDate =
+      updateData.productionDate ?? existing.productionDate;
+
+    const finalProductionQuantity =
+      updateData.productionQuantity ?? existing.productionQuantity;
+
+    const validationError = validateProductionRequiredFields({
+      itemId: finalReferences.itemId,
+      shiftId: finalReferences.shiftId,
+      productionDate: finalProductionDate,
+      machineId: finalReferences.machineId,
+      productionQuantity: Number(finalProductionQuantity),
+    });
+
+    if (validationError) {
+      return fail(validationError);
     }
-
-    // Department and staff (validated together against final values).
-    // const departmentOrStaffChanged =
-    //   body.departmentIds !== undefined || body.staffIds !== undefined;
-
-    // let departmentIds = existing.departmentIds;
-    // let staffIds = existing.staffIds;
 
     // Department and staff are optional.
     if (body.departmentIds !== undefined) {
@@ -1697,19 +1665,22 @@ export async function PUT(request) {
       updateData.staffIds = staffIds;
     }
 
-    // The duplicate check is only needed when the date or item changed.
-    const needsDuplicateCheck =
-      body.productionDate !== undefined || changedReferences.includes("itemId");
-
     // ---------------- DATABASE CHECKS (run together) ----------------
+
+    // The duplicate check is only needed when the date, shift, item
+    // or machine changed.
+    const needsDuplicateCheck =
+      body.productionDate !== undefined || changedReferences.length > 0;
 
     const [referenceError, duplicate] = await Promise.all([
       validateReferences(finalReferences, changedReferences),
 
       needsDuplicateCheck
         ? findDuplicateProduction({
-          productionDate: updateData.productionDate ?? existing.productionDate,
+          productionDate: finalProductionDate,
+          shiftId: finalReferences.shiftId,
           itemId: finalReferences.itemId,
+          machineId: finalReferences.machineId,
           excludeId: productionId,
         })
         : null,
@@ -1717,7 +1688,16 @@ export async function PUT(request) {
 
     if (referenceError) return fail(referenceError);
 
-    if (duplicate) return fail(DUPLICATE_PRODUCTION_MESSAGE, 409);
+    if (duplicate) {
+      return NextResponse.json(
+        {
+          success: false,
+          duplicate: true,
+          message: DUPLICATE_PRODUCTION_MESSAGE,
+        },
+        { status: 409 },
+      );
+    }
 
     // ---------------- UPDATE ----------------
 

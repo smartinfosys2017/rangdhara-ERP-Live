@@ -471,11 +471,6 @@ function SearchableDropdown({
         </div>
     );
 }
-const DUPLICATE_SHIFT_MESSAGE =
-    "The data for the date-shift combination given below is incorrect. Kindly correct it.";
-
-const DUPLICATE_ITEM_MESSAGE =
-    "The same item cannot be selected more than once for the same production date. Kindly correct the entries.";
 
 const PRODUCTION_ROW_MIN_HEIGHT = 70;
 // ======================================================
@@ -843,82 +838,6 @@ export default function ProductionBulkAddDialog({
             })),
         [departments],
     );
-    const getDuplicateDateShiftRows = (entryList) => {
-        const combinations = new Map();
-        const duplicateRows = new Set();
-
-        entryList.forEach((entry) => {
-            const date = entry.productionDate?.slice(0, 10);
-            const shiftId = entry.shiftId ? String(entry.shiftId) : "";
-
-            if (!date || !shiftId) return;
-
-            const key = `${date}_${shiftId}`;
-
-            if (combinations.has(key)) {
-                duplicateRows.add(entry.rowId);
-                duplicateRows.add(combinations.get(key));
-            } else {
-                combinations.set(key, entry.rowId);
-            }
-        });
-
-        return duplicateRows;
-    };
-    const getDuplicateDateItemRows = (entryList) => {
-        const combinations = new Map();
-        const duplicateRows = new Set();
-
-        entryList.forEach((entry) => {
-            const date = entry.productionDate?.slice(0, 10);
-            const itemId = entry.itemId ? String(entry.itemId) : "";
-
-            if (!date || !itemId) return;
-
-            const key = `${itemId}_${date}`;
-
-            if (combinations.has(key)) {
-                duplicateRows.add(entry.rowId);
-                duplicateRows.add(combinations.get(key));
-            } else {
-                combinations.set(key, entry.rowId);
-            }
-        });
-
-        return duplicateRows;
-    };
-
-    const updateDuplicateErrors = (updatedEntries) => {
-        const duplicateShiftRows =
-            getDuplicateDateShiftRows(updatedEntries);
-
-        const duplicateItemRows =
-            getDuplicateDateItemRows(updatedEntries);
-
-        setErrors((prev) => {
-            const next = { ...prev };
-
-            updatedEntries.forEach((entry) => {
-                const rowErrors = { ...(next[entry.rowId] || {}) };
-
-                if (duplicateShiftRows.has(entry.rowId)) {
-                    rowErrors.duplicateDateShift = true;
-                } else {
-                    delete rowErrors.duplicateDateShift;
-                }
-
-                if (duplicateItemRows.has(entry.rowId)) {
-                    rowErrors.duplicateDateItem = true;
-                } else {
-                    delete rowErrors.duplicateDateItem;
-                }
-
-                next[entry.rowId] = rowErrors;
-            });
-
-            return next;
-        });
-    };
 
     const updateEntry = (rowId, field, value) => {
         const updatedEntries = entries.map((entry) =>
@@ -929,41 +848,13 @@ export default function ProductionBulkAddDialog({
 
         setEntries(updatedEntries);
 
-        setErrors((prev) => {
-            const next = { ...prev };
-
-            next[rowId] = {
-                ...(next[rowId] || {}),
+        setErrors((prev) => ({
+            ...prev,
+            [rowId]: {
+                ...(prev[rowId] || {}),
                 [field]: "",
-            };
-
-            if (field === "customFields") {
-                delete next[rowId].customFields;
-            }
-
-            return next;
-        });
-
-        // Check duplicate combinations immediately.
-        if (field === "productionDate" || field === "shiftId") {
-            const duplicateShiftRows =
-                getDuplicateDateShiftRows(updatedEntries);
-
-            if (duplicateShiftRows.has(rowId)) {
-                showErrorToast(DUPLICATE_SHIFT_MESSAGE);
-            }
-        }
-
-        if (field === "productionDate" || field === "itemId") {
-            const duplicateItemRows =
-                getDuplicateDateItemRows(updatedEntries);
-
-            if (duplicateItemRows.has(rowId)) {
-                showErrorToast(DUPLICATE_ITEM_MESSAGE);
-            }
-        }
-
-        updateDuplicateErrors(updatedEntries);
+            },
+        }));
 
         setSaveErrors((prev) => {
             const next = { ...prev };
@@ -1166,16 +1057,6 @@ export default function ProductionBulkAddDialog({
             },
         }));
 
-        // Immediately validate duplicate Item + Date.
-        const duplicateItemRows =
-            getDuplicateDateItemRows(updatedEntries);
-
-        if (duplicateItemRows.has(rowId)) {
-            showErrorToast(DUPLICATE_ITEM_MESSAGE);
-        }
-
-        updateDuplicateErrors(updatedEntries);
-
         setSaveErrors((prev) => {
             const next = { ...prev };
             delete next[rowId];
@@ -1185,6 +1066,10 @@ export default function ProductionBulkAddDialog({
 
     // ======================================================
     // VALIDATION
+    // Required fields + duplicate rows inside this batch
+    // (same date + shift + item + machine).
+    // Rows that duplicate an already saved record are rejected
+    // by the server and shown against that row after saving.
     // ======================================================
 
 
@@ -1201,11 +1086,7 @@ export default function ProductionBulkAddDialog({
         const submittedCombinations = new Map();
 
         let valid = true;
-        let duplicateShiftFound = false;
-        let duplicateItemFound = false;
-
-        const duplicateShiftRows =
-            getDuplicateDateShiftRows(entriesToValidate);
+        let duplicateEntryFound = false;
 
         entriesToValidate.forEach((entry) => {
             const rowErrors = {};
@@ -1222,17 +1103,13 @@ export default function ProductionBulkAddDialog({
                 (item) => String(getItemId(item)) === String(entry.itemId)
             );
 
+            // Required field validation
             if (!entry.productionDate) {
                 rowErrors.productionDate = true;
             }
 
             if (!entry.shiftId || !selectedShift) {
                 rowErrors.shiftId = true;
-            }
-
-            if (duplicateShiftRows.has(entry.rowId)) {
-                rowErrors.duplicateDateShift = true;
-                duplicateShiftFound = true;
             }
 
             if (!entry.machineId || !selectedMachine) {
@@ -1243,35 +1120,46 @@ export default function ProductionBulkAddDialog({
                 rowErrors.itemId = true;
             }
 
-            // Duplicate item + date validation
-            if (entry.itemId && entry.productionDate) {
-                const key = `${entry.itemId}_${entry.productionDate.slice(0, 10)}`;
-
-                if (submittedCombinations.has(key)) {
-                    duplicateItemFound = true;
-
-                    const previousRowId = submittedCombinations.get(key);
-
-                    newErrors[previousRowId] = {
-                        ...(newErrors[previousRowId] || {}),
-                        duplicateDateItem: true,
-                    };
-
-                    rowErrors.duplicateDateItem = true;
-                } else {
-                    submittedCombinations.set(key, entry.rowId);
-                }
-            }
-
-            if (entry.productionQuantity === "") {
-                rowErrors.productionQuantity = true;
-            } else if (
+            if (
+                entry.productionQuantity === "" ||
                 !Number.isFinite(Number(entry.productionQuantity)) ||
                 Number(entry.productionQuantity) <= 0
             ) {
                 rowErrors.productionQuantity = true;
             }
 
+            // Duplicate validation inside this batch
+            if (
+                entry.productionDate &&
+                entry.shiftId &&
+                entry.itemId &&
+                entry.machineId
+            ) {
+                const key = [
+                    entry.productionDate.slice(0, 10),
+                    entry.shiftId,
+                    entry.itemId,
+                    entry.machineId,
+                ].join("_");
+
+                if (submittedCombinations.has(key)) {
+                    duplicateEntryFound = true;
+                    valid = false;
+
+                    rowErrors.duplicateEntry = true;
+
+                    const previousRowId = submittedCombinations.get(key);
+
+                    newErrors[previousRowId] = {
+                        ...(newErrors[previousRowId] || {}),
+                        duplicateEntry: true,
+                    };
+                } else {
+                    submittedCombinations.set(key, entry.rowId);
+                }
+            }
+
+            // Required custom fields
             const missingCustomFields = validateRequiredCustomFields(
                 customFieldDefinitions,
                 entry.customFields || {}
@@ -1293,11 +1181,10 @@ export default function ProductionBulkAddDialog({
 
         setErrors(newErrors);
 
-        // Display only one alert for duplicate validation.
-        if (duplicateShiftFound) {
-            showErrorToast(DUPLICATE_SHIFT_MESSAGE);
-        } else if (duplicateItemFound) {
-            showErrorToast(DUPLICATE_ITEM_MESSAGE);
+        if (duplicateEntryFound) {
+            showErrorToast(
+                "Duplicate entry: the same date, shift, item and machine appears more than once. Kindly correct it."
+            );
         } else if (!valid) {
             showErrorToast(
                 "Please complete the required production details in every entry."
@@ -1680,7 +1567,7 @@ export default function ProductionBulkAddDialog({
                                                             emptyMessage="No shifts found."
                                                             disabled={loadingDropdowns}
                                                             triggerClassName={
-                                                                rowErrors.shiftId || rowErrors.duplicateDateShift
+                                                                rowErrors.shiftId || rowErrors.duplicateEntry
                                                                     ? "!border-destructive"
                                                                     : ""
                                                             }
@@ -1700,7 +1587,7 @@ export default function ProductionBulkAddDialog({
                                                             emptyMessage="No items found."
                                                             disabled={loadingDropdowns || items.length === 0}
                                                             triggerClassName={
-                                                                rowErrors.itemId || rowErrors.duplicateDateItem
+                                                                rowErrors.itemId || rowErrors.duplicateEntry
                                                                     ? "!border-destructive"
                                                                     : ""
                                                             }
@@ -1720,7 +1607,9 @@ export default function ProductionBulkAddDialog({
                                                             emptyMessage="No machines found."
                                                             disabled={loadingDropdowns}
                                                             triggerClassName={
-                                                                rowErrors.machineId ? "!border-destructive" : ""
+                                                                rowErrors.machineId || rowErrors.duplicateEntry
+                                                                    ? "!border-destructive"
+                                                                    : ""
                                                             }
                                                         />
                                                     </div>

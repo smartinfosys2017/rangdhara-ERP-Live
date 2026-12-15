@@ -393,21 +393,15 @@ const parseRequestBody = async (request) => {
 /* -------------------------------------------------------------------------- */
 
 
-const deleteFiles = async (attachments) => {
-    const filename = getDocumentUploadFileName(file?.url);
-
-    if (!filename) return;
-
-    await unlink(path.join(UPLOAD_DIR, filename));
-
+const deleteFiles = async (attachments = []) => {
     await Promise.all(
-        files.map(async (file) => {
+        attachments.map(async (file) => {
             const filename = getDocumentUploadFileName(file?.url);
 
             if (!filename) return;
 
             try {
-                await unlink(getDocumentUploadFilePath(filename));
+                await unlink(path.join(UPLOAD_DIR, filename));
             } catch (error) {
                 if (error.code !== "ENOENT") {
                     console.error(
@@ -1117,7 +1111,7 @@ const handleAddVersion = async (request, body, files) => {
         return jsonResponse(
             {
                 success: true,
-                message: `Version ${getCurrentVersion(document)?.versionNumber} added successfully.`,
+                message: `Version ${getCurrentVersion(document)?.documentNumber} added successfully.`,
                 data: formatDocument(document, lookups),
             },
             201
@@ -1275,7 +1269,126 @@ export async function POST(request) {
         return getErrorResponse(error, "Failed to create document.");
     }
 }
+const handleEditVersion = async (body, files) => {
+    let uploaded = [];
 
+    try {
+        const userId = await getRequiredUserId();
+        const { id, versionId } = body;
+
+        if (!id) throw httpError("Record ID is required.");
+        if (!versionId) throw httpError("Version ID is required.");
+
+        const version = await prisma.documentVersion.findFirst({
+            where: {
+                id: versionId,
+                documentId: id,
+                deletedAt: null,
+            },
+        });
+
+        if (!version) {
+            throw httpError("Document version not found.", 404);
+        }
+
+        const documentNumber = normalizeString(body.documentNumber);
+        validateDocumentNumber(documentNumber);
+
+        const versionDocumentUrl = normalizeUrl(
+            body.versionDocumentUrl,
+            "Version document URL"
+        );
+
+        const issueDate = parseDate(body.issueDate, "Issue Date");
+        const isLifetime = normalizeBoolean(body.isLifetime, false);
+
+        const validUntil = isLifetime
+            ? null
+            : parseDate(body.validUntil, "Valid Until");
+
+        validateDocumentDates(issueDate, validUntil);
+
+        const versionDescription =
+            normalizeString(body.documentDescription) || null;
+
+        const currentFiles = normalizeArray(version.attachments);
+
+        const attachmentListProvided = Array.isArray(
+            body.existingAttachments
+        );
+
+        const keepUrls = attachmentListProvided
+            ? new Set(
+                body.existingAttachments
+                    .map((file) => file?.url)
+                    .filter((url) => typeof url === "string")
+            )
+            : null;
+
+        const kept = attachmentListProvided
+            ? currentFiles.filter((file) => keepUrls.has(file.url))
+            : currentFiles;
+
+        const removed = attachmentListProvided
+            ? currentFiles.filter((file) => !keepUrls.has(file.url))
+            : [];
+
+        uploaded = await saveFiles(files);
+
+        const nextAttachments = [...kept, ...uploaded];
+
+        if (nextAttachments.length > MAX_FILES) {
+            throw httpError(`You can attach up to ${MAX_FILES} files.`);
+        }
+
+        const updatedVersion = await runTransaction(async (tx) => {
+            const updated = await tx.documentVersion.update({
+                where: { id: versionId },
+                data: {
+                    documentNumber,
+                    documentUrl: versionDocumentUrl,
+                    documentDescription: versionDescription,
+                    issueDate,
+                    validUntil,
+                    isLifetime,
+                    attachments: nextAttachments,
+                    updateby: userId,
+                    updatedAt: new Date(),
+                },
+            });
+
+            await tx.document.update({
+                where: { id },
+                data: {
+                    updateby: userId,
+                    updatedAt: new Date(),
+                },
+            });
+
+            return updated;
+        });
+
+        uploaded = [];
+
+        if (removed.length) {
+            await deleteFiles(removed);
+        }
+
+        return jsonResponse({
+            success: true,
+            message: `Version v${updatedVersion.documentNumber} updated successfully.`,
+            data: {
+                ...updatedVersion,
+                versionDocumentUrl: updatedVersion.documentUrl || "",
+                attachments: normalizeArray(updatedVersion.attachments),
+            },
+        });
+    } catch (error) {
+        if (uploaded.length) await deleteFiles(uploaded);
+
+        throw error;
+    }
+};
 /* -------------------------------------------------------------------------- */
 /* PUT: EDIT DOCUMENT (CORRECTS THE CURRENT VERSION IN PLACE)                 */
 /* Renewals must use POST { action: "addVersion" }.                           */
@@ -1286,6 +1399,10 @@ export async function PUT(request) {
 
     try {
         const { body, files } = await parseRequestBody(request);
+
+        if (body.action === "editVersion") {
+            return await handleEditVersion(body, files);
+        }
 
         const id = body.id;
 
@@ -1603,8 +1720,104 @@ export async function PATCH(request) {
 export async function DELETE(request) {
     try {
         const { body } = await parseRequestBody(request);
-
         const userId = await getRequiredUserId();
+
+        // --------------------------------------------------
+        // DELETE SINGLE VERSION
+        // --------------------------------------------------
+        if (body.versionId) {
+            const versionId = body.versionId;
+            const now = new Date();
+
+            const deletedVersion = await runTransaction(async (tx) => {
+                const version = await tx.documentVersion.findFirst({
+                    where: {
+                        id: versionId,
+                        deletedAt: null,
+                    },
+                });
+
+                if (!version) {
+                    throw httpError("Version not found.", 404);
+                }
+
+                const activeVersionCount =
+                    await tx.documentVersion.count({
+                        where: {
+                            documentId: version.documentId,
+                            deletedAt: null,
+                        },
+                    });
+
+                if (activeVersionCount <= 1) {
+                    throw httpError(
+                        "The only version of a document cannot be deleted."
+                    );
+                }
+
+                await tx.documentVersion.update({
+                    where: { id: versionId },
+                    data: {
+                        deletedAt: now,
+                        isCurrent: false,
+                        updateby: userId,
+                        updatedAt: now,
+                    },
+                });
+
+                // If the deleted version was current, promote
+                // the latest remaining version.
+                if (version.isCurrent) {
+                    const latestVersion =
+                        await tx.documentVersion.findFirst({
+                            where: {
+                                documentId: version.documentId,
+                                deletedAt: null,
+                            },
+                            orderBy: {
+                                versionNumber: "desc",
+                            },
+                        });
+
+                    if (latestVersion) {
+                        await tx.documentVersion.update({
+                            where: { id: latestVersion.id },
+                            data: {
+                                isCurrent: true,
+                                updateby: userId,
+                                updatedAt: now,
+                            },
+                        });
+                    }
+                }
+
+                await tx.document.update({
+                    where: { id: version.documentId },
+                    data: {
+                        updateby: userId,
+                        updatedAt: now,
+                    },
+                });
+
+                return version;
+            });
+
+            // Delete physical attachment files after transaction succeeds.
+            if (deletedVersion.attachments) {
+                await deleteFiles(
+                    normalizeArray(deletedVersion.attachments)
+                );
+            }
+
+            return jsonResponse({
+                success: true,
+                message: "Document version deleted successfully.",
+            });
+        }
+
+        // --------------------------------------------------
+        // EXISTING DOCUMENT DELETE (SINGLE / BULK)
+        // --------------------------------------------------
         const ids = extractIds(body);
 
         if (!ids.length) {
@@ -1629,7 +1842,6 @@ export async function DELETE(request) {
 
             const documentIds = records.map((record) => record.id);
 
-            // Soft-delete all active versions.
             await tx.documentVersion.updateMany({
                 where: {
                     documentId: { in: documentIds },
@@ -1643,8 +1855,7 @@ export async function DELETE(request) {
                 },
             });
 
-            // Soft-delete documents.
-            const deletedDocuments = await tx.document.updateMany({
+            return tx.document.updateMany({
                 where: {
                     id: { in: documentIds },
                     isCategory: false,
@@ -1657,8 +1868,6 @@ export async function DELETE(request) {
                     updatedAt: now,
                 },
             });
-
-            return deletedDocuments;
         });
 
         return jsonResponse({

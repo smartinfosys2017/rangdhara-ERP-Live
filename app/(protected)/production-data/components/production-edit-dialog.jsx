@@ -291,11 +291,11 @@ const getStaffName = (staff, positions = []) => {
   return designation ? `${name} (${designation})` : name;
 };
 
-const getDateOnly = (value) => {
-  if (!value) return "";
+// Same date + shift + item + machine is a duplicate.
+// The server performs the check against saved records.
+const DUPLICATE_PRODUCTION_MESSAGE =
+  "Production already exists for the same date, shift, item and machine.";
 
-  return String(value).slice(0, 10);
-};
 // ======================================================
 // COMPONENT
 // ======================================================
@@ -305,7 +305,6 @@ export default function ProductionEditDialog({
   closeDialog,
   onSuccess,
   item,
-  productions = [],
 }) {
   const [form, setForm] = useState(getDefaultForm);
   const [errors, setErrors] = useState({});
@@ -323,9 +322,6 @@ export default function ProductionEditDialog({
   const [customFields, setCustomFields] = useState({});
   const [positions, setPositions] = useState([]);
   const [refreshing, setRefreshing] = useState({});
-
-  const DUPLICATE_PRODUCTION_MESSAGE =
-    "The same item cannot be selected more than once for the same production date. Kindly correct the entries.";
 
   const refreshDropdown = useCallback(async (key, loadFunction) => {
     try {
@@ -657,7 +653,6 @@ export default function ProductionEditDialog({
     setErrors((prev) => ({
       ...prev,
       [field]: "",
-      ...(field === "productionDate" ? { itemId: "" } : {}),
     }));
   };
 
@@ -779,7 +774,9 @@ export default function ProductionEditDialog({
   };
 
   // ======================================================
-  // VALIDATION
+  // VALIDATION (required fields only)
+  // Duplicate check (date + shift + item + machine) is done
+  // by the server when updating.
   // ======================================================
 
   const validate = () => {
@@ -793,30 +790,7 @@ export default function ProductionEditDialog({
       newErrors.shiftId = "Please select a shift.";
     } else if (!selectedShift && form.shiftId !== originalShiftId) {
       newErrors.shiftId = "Please select a valid shift.";
-    } else if (form.productionDate) {
-      const duplicateProduction = productions.find(
-        (record) =>
-          String(record.id) !== String(item?.id) &&
-          getDateOnly(record.productionDate) ===
-          getDateOnly(form.productionDate) &&
-          String(record.shiftId || record.shift?.id) ===
-          String(form.shiftId)
-      );
-
-      if (duplicateProduction) {
-        newErrors.shiftId =
-          "The data for the date-shift combination given below is incorrect. Kindly correct it.";
-      }
     }
-
-
-    // if (!form.departmentIds.length) {
-    //   newErrors.departmentIds = "Please select at least one department.";
-    // }
-
-    // if (!form.staffIds.length) {
-    //   newErrors.staffIds = "Please select at least one staff member.";
-    // }
 
     if (!form.machineId) {
       newErrors.machineId = "Please select a machine.";
@@ -914,15 +888,16 @@ export default function ProductionEditDialog({
 
       const result = await response.json();
 
-      // Duplicate production validation
-      if (response.status === 409) {
+      // Same date + shift + item + machine already saved.
+      if (response.status === 409 || result.duplicate) {
         const message =
           result.message || DUPLICATE_PRODUCTION_MESSAGE;
 
         setErrors((prev) => ({
           ...prev,
-          productionDate: message,
+          shiftId: message,
           itemId: message,
+          machineId: message,
         }));
 
         showErrorToast(message);

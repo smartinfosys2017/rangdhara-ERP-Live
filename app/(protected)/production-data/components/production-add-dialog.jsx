@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { RiRefreshLine } from "@remixicon/react";
 import { toast } from "sonner";
 import { format } from "date-fns";
-import { CalendarDays, Check, ChevronsUpDown, Search } from "lucide-react";
+import { CalendarDays } from "lucide-react";
 
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -24,7 +24,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { SelectSearch } from "@/components/ui/select-search";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { Label } from "@/components/ui/label";
@@ -49,10 +48,7 @@ const API = {
 // ======================================================
 // HELPERS
 // ======================================================
-const getDateOnly = (value) => {
-    if (!value) return "";
-    return String(value).slice(0, 10);
-};
+
 const getToday = () => {
     const date = new Date();
     date.setDate(date.getDate() - 1);
@@ -268,6 +264,11 @@ const getStaffName = (staff, positions = []) => {
     return designation ? `${name} (${designation})` : name;
 };
 
+// Same date + shift + item + machine is a duplicate.
+// The server performs the check against saved records.
+const DUPLICATE_PRODUCTION_MESSAGE =
+    "Production already exists for the same date, shift, item and machine.";
+
 // ======================================================
 // COMPONENT
 // ======================================================
@@ -276,7 +277,6 @@ export default function ProductionAddDialog({
     open,
     closeDialog,
     onSuccess,
-    productions = [],
 }) {
     const [form, setForm] = useState(getDefaultForm);
     const [errors, setErrors] = useState({});
@@ -294,9 +294,6 @@ export default function ProductionAddDialog({
     const [customFields, setCustomFields] = useState({});
     const [positions, setPositions] = useState([]);
     const [refreshing, setRefreshing] = useState({});
-
-    const DUPLICATE_PRODUCTION_MESSAGE =
-        "The same item cannot be selected more than once for the same production date. Kindly correct the entries.";
 
     const refreshDropdown = useCallback(async (key, loadFunction) => {
         try {
@@ -687,7 +684,9 @@ export default function ProductionAddDialog({
     };
 
     // ======================================================
-    // VALIDATION
+    // VALIDATION (required fields only)
+    // Duplicate check (date + shift + item + machine) is done
+    // by the server when saving.
     // ======================================================
 
     const validate = () => {
@@ -701,28 +700,7 @@ export default function ProductionAddDialog({
             newErrors.shiftId = "Please select a shift.";
         } else if (!selectedShift) {
             newErrors.shiftId = "Please select a valid shift.";
-        } else if (form.productionDate) {
-            const duplicateProduction = productions.find(
-                (record) =>
-                    getDateOnly(record.productionDate) ===
-                    getDateOnly(form.productionDate) &&
-                    String(record.shiftId || record.shift?.id) ===
-                    String(form.shiftId)
-            );
-
-            if (duplicateProduction) {
-                newErrors.shiftId =
-                    "The data for the date-shift combination given below is incorrect. Kindly correct it.";
-            }
         }
-
-        // if (!form.departmentIds.length) {
-        //     newErrors.departmentIds = "Please select at least one department.";
-        // }
-
-        // if (!form.staffIds.length) {
-        //     newErrors.staffIds = "Please select at least one staff member.";
-        // }
 
         if (!form.machineId) {
             newErrors.machineId = "Please select a machine.";
@@ -807,35 +785,7 @@ export default function ProductionAddDialog({
 
         try {
             setSaving(true);
-            const duplicateParams = new URLSearchParams({
-                type: "check-duplicate",
-                productionDate: form.productionDate.slice(0, 10),
-                itemId: String(getItemId(selectedItem)),
-            });
 
-            const duplicateResponse = await fetch(
-                `${API.production}?${duplicateParams.toString()}`,
-                {
-                    method: "GET",
-                    cache: "no-store",
-                },
-            );
-
-            const duplicateResult = await duplicateResponse.json();
-
-            if (!duplicateResponse.ok || duplicateResult.isDuplicate) {
-                const message =
-                    duplicateResult.message || DUPLICATE_PRODUCTION_MESSAGE;
-
-                setErrors((prev) => ({
-                    ...prev,
-                    productionDate: message,
-                    itemId: message,
-                }));
-
-                showErrorToast(message);
-                return;
-            }
             const response = await fetch(API.production, {
                 method: "POST",
                 headers: {
@@ -847,6 +797,22 @@ export default function ProductionAddDialog({
             const result = await response.json();
 
             if (!response.ok || !result.success) {
+                // Same date + shift + item + machine already saved.
+                if (result.duplicate || response.status === 409) {
+                    const message =
+                        result.message || DUPLICATE_PRODUCTION_MESSAGE;
+
+                    setErrors((prev) => ({
+                        ...prev,
+                        shiftId: message,
+                        itemId: message,
+                        machineId: message,
+                    }));
+
+                    showErrorToast(message);
+                    return;
+                }
+
                 throw new Error(result.message || "Failed to add production.");
             }
 
