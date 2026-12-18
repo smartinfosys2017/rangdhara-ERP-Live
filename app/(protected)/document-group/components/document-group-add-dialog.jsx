@@ -187,7 +187,12 @@ export default function DocumentGroupAddDialog({
   const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
   const [customFields, setCustomFields] = useState({});
   const [customFieldsReady, setCustomFieldsReady] = useState(false);
-
+  const handleCustomFieldsLoaded = useCallback((_moduleKey, loadedFields) => {
+    setCustomFieldDefinitions(
+      Array.isArray(loadedFields) ? loadedFields : []
+    );
+    setCustomFieldsReady(true);
+  }, []);
   const [errors, setErrors] = useState({});
 
   // Refs prevent duplicate requests and stale pagination values.
@@ -223,7 +228,7 @@ export default function DocumentGroupAddDialog({
         if (requestId !== requestIdRef.current) return;
 
         if (!response.ok || !result.success) {
-          throw new Error(result.message || "Failed to load item groups.");
+          throw new Error(result.message || "Failed to load document groups.");
         }
 
         const allCategories = Array.isArray(result.data) ? result.data : [];
@@ -256,7 +261,7 @@ export default function DocumentGroupAddDialog({
         setHasMoreCategories(moreAvailable);
       } catch (error) {
         if (requestId === requestIdRef.current) {
-          console.error("ITEM GROUP FETCH ERROR:", error);
+          console.error("DOCUMENT GROUP FETCH ERROR:", error);
           showErrorToast(error.message || "Failed to load parent categories.");
         }
       } finally {
@@ -460,14 +465,19 @@ export default function DocumentGroupAddDialog({
   const handleSave = async () => {
     if (!validate()) return;
 
+    if (!customFieldsReady) {
+      showErrorToast("Custom fields are still loading. Please try again.");
+      return;
+    }
+
     const missingCustomFields = validateRequiredCustomFields(
       customFieldDefinitions,
-      customFields,
+      customFields
     );
 
     if (missingCustomFields.length > 0) {
       showErrorToast(
-        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
+        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`
       );
       return;
     }
@@ -496,13 +506,13 @@ export default function DocumentGroupAddDialog({
       const result = await response.json();
 
       if (!response.ok || !result.success) {
-        throw new Error(result.message || "Failed to save item group.");
+        throw new Error(result.message || "Failed to save document group.");
       }
 
       showSuccessToast(
         item
-          ? "Item group updated successfully."
-          : "Item group added successfully.",
+          ? "Document group updated successfully."
+          : "Document group added successfully.",
       );
 
       onSuccess?.(result.data);
@@ -512,8 +522,8 @@ export default function DocumentGroupAddDialog({
         resetForm();
       }
     } catch (error) {
-      console.error("ITEM GROUP SAVE ERROR:", error);
-      showErrorToast(error.message || "Failed to save item group.");
+      console.error("DOCUMENT GROUP SAVE ERROR:", error);
+      showErrorToast(error.message || "Failed to save document group.");
     }
   };
 
@@ -549,13 +559,13 @@ export default function DocumentGroupAddDialog({
 
         <DialogHeader>
           <DialogTitle>
-            {item ? "Edit Item Group" : "Add Item Group"}
+            {item ? "Edit Document Group" : "Add Document Group"}
           </DialogTitle>
 
           <DialogDescription>
             {item
-              ? "Update item group information."
-              : "Create a new item group."}
+              ? "Update document group information."
+              : "Create a new document group."}
           </DialogDescription>
         </DialogHeader>
 
@@ -698,18 +708,15 @@ export default function DocumentGroupAddDialog({
               <h3 className="text-base font-semibold">Custom Fields</h3>
 
               <p className="text-sm text-muted-foreground">
-                Additional item group information.
+                Additional document group information.
               </p>
             </div>
 
             <ItemGroupCustomFields
-              moduleKey="item_group"
+              moduleKeys={["item_group", "documents"]}
               values={customFields}
               onChange={setCustomFields}
-              onFieldsLoaded={(loadedFields) => {
-                setCustomFieldDefinitions(loadedFields);
-                setCustomFieldsReady(true);
-              }}
+              onFieldsLoaded={handleCustomFieldsLoaded}
             />
           </div>
         </DialogBody>

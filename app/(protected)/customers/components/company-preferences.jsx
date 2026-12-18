@@ -1,13 +1,17 @@
 'use client';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { SelectSearch } from '@/components/ui/select-search';
 import { CURRENCY_OPTIONS, LANGUAGE_OPTIONS } from '../constants';
 import { useCustomerForm } from '../use-customer-form';
+import { useFormOptions } from '../use-form-options';
 import { FormRow } from './form-row';
-import { SelectField } from './select-field';
 
 const CompanyPreferences = () => {
   const { values, setField } = useCustomerForm();
+  const { currencyOptions, loading } = useFormOptions();
+
+  const resolvedCurrencies = currencyOptions.length > 0 ? currencyOptions : CURRENCY_OPTIONS;
 
   return (
     <Card>
@@ -16,17 +20,24 @@ const CompanyPreferences = () => {
       </CardHeader>
       <CardContent className="grid gap-5 lg:py-7.5">
         <FormRow label="Currency">
-          <SelectField
+          <SelectSearch
             value={values.defaultCurrency}
-            onChange={(v) => setField('defaultCurrency', v)}
-            options={CURRENCY_OPTIONS}
+            onValueChange={(v) => setField('defaultCurrency', v)}
+            options={resolvedCurrencies}
+            disabled={loading && currencyOptions.length === 0}
+            placeholder={
+              loading && currencyOptions.length === 0 ? 'Loading currencies...' : 'Select currency'
+            }
+            searchPlaceholder="Search currency..."
           />
         </FormRow>
         <FormRow label="Default Language">
-          <SelectField
+          <SelectSearch
             value={values.defaultLanguage}
-            onChange={(v) => setField('defaultLanguage', v)}
+            onValueChange={(v) => setField('defaultLanguage', v)}
             options={LANGUAGE_OPTIONS}
+            placeholder="Select language"
+            searchPlaceholder="Search language..."
           />
         </FormRow>
       </CardContent>

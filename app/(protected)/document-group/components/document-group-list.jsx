@@ -78,10 +78,6 @@ import DocumentGroupsDeleteDialog from "./documents-group-delete-dialog";
 // import ReportTemplateDialog from "./report-template-dialog";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
-import {
-    isSystemGroup,
-    getSystemModuleLabels,
-} from "@/lib/item-group-modules";
 
 const createItemGroupNotification = async ({
     action,
@@ -274,6 +270,30 @@ const ItemGroupList = () => {
     const [activeReportTemplate, setActiveReportTemplate] = useState(null);
     const [deletingReportId, setDeletingReportId] = useState(null);
     const defaultTemplateAppliedRef = useRef(false);
+    const SYSTEM_FLAGS = ["isProduction", "isDocument"];
+
+    const isSystemGroup = (group) =>
+        Boolean(
+            group &&
+            SYSTEM_FLAGS.some(
+                (flag) => group[flag] === true || group[flag] === 1
+            )
+        );
+
+    const getSystemModuleLabels = (group) => {
+        const modules = [];
+
+        if (group?.isProduction === true || group?.isProduction === 1) {
+            modules.push("Production");
+        }
+
+        if (group?.isDocument === true || group?.isDocument === 1) {
+            modules.push("Documents");
+        }
+
+        return modules;
+    };
+
     const refreshItemGroups = useCallback(async () => {
         await queryClient.invalidateQueries({
             queryKey: ["item-groups"],

@@ -78,10 +78,6 @@ import ItemGroupsDeleteDialog from "./items-groups-delete-dialog";
 import ReportTemplateDialog from "./report-template-dialog";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
-import {
-    isSystemGroup,
-    getSystemModuleLabels,
-} from "@/lib/item-group-modules";
 
 const createItemGroupNotification = async ({
     action,
@@ -274,6 +270,31 @@ const ItemGroupList = () => {
     const [activeReportTemplate, setActiveReportTemplate] = useState(null);
     const [deletingReportId, setDeletingReportId] = useState(null);
     const defaultTemplateAppliedRef = useRef(false);
+
+    const SYSTEM_FLAGS = ["isProduction", "isDocument"];
+
+    const isSystemGroup = (group) =>
+        Boolean(
+            group &&
+            SYSTEM_FLAGS.some(
+                (flag) => group[flag] === true || group[flag] === 1
+            )
+        );
+
+    const getSystemModuleLabels = (group) => {
+        const modules = [];
+
+        if (group?.isProduction === true || group?.isProduction === 1) {
+            modules.push("Production");
+        }
+
+        if (group?.isDocument === true || group?.isDocument === 1) {
+            modules.push("Documents");
+        }
+
+        return modules;
+    };
+
     const refreshItemGroups = useCallback(async () => {
         await queryClient.invalidateQueries({
             queryKey: ["item-groups"],
@@ -512,6 +533,13 @@ const ItemGroupList = () => {
             .map((item) => String(item.id));
     }, [itemGroups, selectedIds]);
 
+    const deactivatableSelectedIds = useMemo(() => {
+        const selectedSet = new Set(selectedIds.map(String));
+        return itemGroups
+            .filter((item) => selectedSet.has(String(item.id)) && !isSystemGroup(item))
+            .map((item) => String(item.id));
+    }, [itemGroups, selectedIds]);
+    
     const allCurrentPageSelected =
         currentPageIds.length > 0 &&
         currentPageIds.every((id) => selectedIds.includes(id));
@@ -1161,91 +1189,89 @@ const ItemGroupList = () => {
     }, [allCurrentPageSelected, currentPageIds]);
 
     const handleBulkStatus = useCallback(
-        async (status) => {
-            const idsToUpdate = status === false ? [...deletableSelectedIds] : [...selectedIds];
-
-            if (!selectedIds.length) {
-                toast.error("Select at least one item group");
-                return;
-            }
-
-            if (!(canManage || canEdit)) {
-                toast.error("You do not have permission to change item group status");
-                return;
-            }
-            if (!idsToUpdate.length) {
-                toast.error("System item groups cannot be marked inactive.");
-                return;
-            }
-
-            try {
-                setBulkLoading(true);
-
-                const response = await apiFetch("/api/inventory/item-groups", {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ ids: idsToUpdate, status }),
-                });
-                const result = await response.json();
-
-                if (!response.ok || !result.success) {
-                    throw new Error(
-                        result.message ||
-                        "Bulk status update failed. Check your API route.",
-                    );
+            async (status) => {
+                const idsToUpdate =
+                    status === false ? [...deactivatableSelectedIds] : [...selectedIds];
+    
+                if (!selectedIds.length || bulkLoading) {
+                    toast.error("Select at least one item group");
+                    return;
                 }
-
-                toast.custom(
-                    () => (
-                        <Alert variant="mono" icon="success" close={false}>
-                            <AlertIcon>
-                                <RiCheckboxCircleFill />
-                            </AlertIcon>
-                            <AlertTitle>
-                                {`${result.count ?? idsToUpdate.length} item group(s) marked ${status ? "active" : "inactive"}`}
-                            </AlertTitle>
-                        </Alert>
-                    ),
-                    {
-                        id: "item-group-status-update",
-                        position: "top-center",
-                    },
-                );
-
-                setActiveDialogOpen(false);
-                setInactiveDialogOpen(false);
-                setSelectedIds([]);
-
-                await refreshItemGroups();
-                await syncInventoryItemGroups();
-            } catch (error) {
-                console.error("BULK STATUS ERROR", error);
-                toast.custom(
-                    () => (
-                        <Alert variant="mono" icon="error" close={false}>
-                            <AlertIcon>
-                                <RiCheckboxCircleFill />
-                            </AlertIcon>
-                            <AlertTitle>
-                                {error.message}
-                            </AlertTitle>
-                        </Alert>
-                    ),
-                    { position: "top-center" },
-                );
-            } finally {
-                setBulkLoading(false);
-            }
-        },
-        [
-            selectedIds,
-            canManage,
-            canEdit,
-            refreshItemGroups,
-            syncInventoryItemGroups,
-            deletableSelectedIds,
-        ],
-    );
+    
+                if (!(canManage || canEdit)) {
+                    toast.error("You do not have permission to change item group status");
+                    return;
+                }
+    
+                if (!idsToUpdate.length) {
+                    toast.error("System item groups cannot be marked inactive.");
+                    return;
+                }
+    
+                try {
+                    setBulkLoading(true);
+    
+                    const response = await apiFetch("/api/inventory/item-groups", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ ids: idsToUpdate, status }),
+                    });
+                    const result = await response.json();
+    
+                    if (!response.ok || !result.success) {
+                        throw new Error(
+                            result.message ||
+                            "Bulk status update failed. Check your API route.",
+                        );
+                    }
+    
+                    toast.custom(
+                        () => (
+                            <Alert variant="mono" icon="success" close={false}>
+                                <AlertIcon>
+                                    <RiCheckboxCircleFill />
+                                </AlertIcon>
+                                <AlertTitle>
+                                    {`${result.count ?? idsToUpdate.length} item group(s) marked ${status ? "active" : "inactive"}`}
+                                </AlertTitle>
+                            </Alert>
+                        ),
+                        { id: "item-group-status-update", position: "top-center" },
+                    );
+    
+                    setActiveDialogOpen(false);
+                    setInactiveDialogOpen(false);
+                    setSelectedIds([]);
+    
+                    await refreshItemGroups();
+                    await syncInventoryItemGroups();
+                } catch (error) {
+                    console.error("BULK STATUS ERROR", error);
+                    toast.custom(
+                        () => (
+                            <Alert variant="mono" icon="error" close={false}>
+                                <AlertIcon>
+                                    <RiCheckboxCircleFill />
+                                </AlertIcon>
+                                <AlertTitle>{error.message}</AlertTitle>
+                            </Alert>
+                        ),
+                        { position: "top-center" },
+                    );
+                } finally {
+                    setBulkLoading(false);
+                }
+            },
+            [
+                selectedIds,
+                bulkLoading,
+                canManage,
+                canEdit,
+                refreshItemGroups,
+                syncInventoryItemGroups,
+                deactivatableSelectedIds,
+            ],
+        );
 
     const handleBulkDelete = useCallback(() => {
         if (!selectedIds.length) {
@@ -2556,7 +2582,7 @@ const ItemGroupList = () => {
                                             onClick={() => setInactiveDialogOpen(true)}
                                         >
                                             <XCircle className="mr-2 size-4" />
-                                            {selectedIds.length} Mark Inactive
+                                            {deactivatableSelectedIds.length} Mark Inactive
                                         </Button>
                                     </>
                                 )}
@@ -3084,7 +3110,7 @@ const ItemGroupList = () => {
             <ItemGroupsInactiveDialog
                 open={inactiveDialogOpen}
                 onOpenChange={setInactiveDialogOpen}
-                selectedCount={deletableSelectedIds.length}
+                selectedCount={deactivatableSelectedIds.length}
                 loading={bulkLoading}
                 onConfirm={() => handleBulkStatus(false)}
             />

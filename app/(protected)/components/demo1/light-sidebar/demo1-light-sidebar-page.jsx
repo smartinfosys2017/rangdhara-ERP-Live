@@ -61,7 +61,7 @@ export function Demo1LightSidebarPage() {
                   format(date.from, 'LLL dd, y') :
 
 
-                  <span>Pick a date range</span>
+                  <span>Select date range</span>
                   }
                 </Button>
               </PopoverTrigger>

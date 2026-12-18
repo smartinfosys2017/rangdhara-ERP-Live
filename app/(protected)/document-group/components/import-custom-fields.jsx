@@ -14,7 +14,7 @@ import { MultiSelect } from "@/components/ui/multi-select";
 import CustomFieldInput from "./custom-field-input";
 
 const EMPTY_FIELDS = [];
-const ALLOWED_MODULES = ["brand_manufacturer", "item_group", "location", "issue_receipt", "unit", "item_master", "item_rate", "machine-master", "transaction_type", "product_type"];
+const ALLOWED_MODULES = ["brand_manufacturer", "item_group", "location", "issue_receipt", "unit", "item_master", "item_rate", "machine-master", "transaction_type", "product_type", "documents",];
 
 const normalizeFieldType = (type) =>
   String(type || "").toLowerCase().trim().replace(/-/g, "_");
@@ -121,13 +121,21 @@ const isEmptyCustomFieldValue = (value, type) => {
 export const validateRequiredCustomFields = (fields = [], values = {}) => {
   const savedValues = parseSavedValues(values);
 
-  return fields
+  const fieldList = Array.isArray(fields)
+    ? fields
+    : Array.isArray(fields?.fields)
+      ? fields.fields
+      : [];
+
+  return fieldList
     .filter(
-      (field) =>
-        field?.slug && isRequiredField(field)
+      (field) => field?.slug && isRequiredField(field)
     )
     .filter((field) =>
-      isEmptyCustomFieldValue(savedValues[field.slug], field.type)
+      isEmptyCustomFieldValue(
+        savedValues[field.slug],
+        field.type
+      )
     )
     .map((field) => field.label || field.name || field.slug);
 };
@@ -142,193 +150,215 @@ const getColumnClass = (bsColumn) => {
 
 export default function LocationCustomFields({
   moduleKey,
+  moduleKeys = [],
   fields: providedFields = EMPTY_FIELDS,
   values = {},
   onChange,
   onFieldsLoaded,
   disabled = false,
 }) {
+
+  // const normalizedModuleKey = String(moduleKey || "").trim().toLowerCase();
+  const MODULE_FIELD_MAP = {
+    item_group: "inventory",
+    documents: "documents",
+  };
+
+  const normalizedModuleKeys = (
+    moduleKeys.length ? moduleKeys : [moduleKey]
+  )
+    .map((key) => String(key || "").trim().toLowerCase())
+    .filter((key) => MODULE_FIELD_MAP[key]);
+
   const [fields, setFields] = useState([]);
-  const [globalSelectedFields, setGlobalSelectedFields] = useState([]);
-  const [globalRequiredFields, setGlobalRequiredFields] = useState([]);
+  const [moduleSelections, setModuleSelections] = useState({});
   const [loading, setLoading] = useState(true);
   const [savingSelection, setSavingSelection] = useState(false);
-
-  const normalizedModuleKey = String(moduleKey || "").trim().toLowerCase();
 
   const normalizedValues = useMemo(
     () => parseSavedValues(values),
     [values]
   );
 
+  // const moduleField = MODULE_FIELD_MAP[normalizedModuleKey];
   // --------------------------------------------------
   // SEND FIELD CONFIGURATION TO PARENT
   // --------------------------------------------------
 
-  const configuredFields = useMemo(() => {
-    return fields.map((field) => ({
-      ...field,
-      required: globalRequiredFields.includes(field.slug),
-    }));
-  }, [fields, globalRequiredFields]);
-
-  useEffect(() => {
-    if (!loading) {
-      onFieldsLoaded?.(configuredFields);
-    }
-  }, [loading, configuredFields, onFieldsLoaded]);
-
+  const configuredFields = useMemo(
+    () =>
+      fields.map((field) => ({
+        ...field,
+        required: (
+          moduleSelections[field.moduleKey]?.requiredFields || []
+        ).includes(field.slug),
+      })),
+    [fields, moduleSelections]
+  );
   // --------------------------------------------------
-  // LOAD CUSTOM FIELDS AND MODULE SELECTION
+  // SELECTED FIELDS AND MULTISELECT OPTIONS
   // --------------------------------------------------
 
-  useEffect(() => {
-    let mounted = true;
-
-    const loadData = async () => {
-      if (!ALLOWED_MODULES.includes(normalizedModuleKey)) {
-        console.error(
-          "Invalid custom field moduleKey:",
-          normalizedModuleKey
-        );
-
-        setFields([]);
-        setGlobalSelectedFields([]);
-        setGlobalRequiredFields([]);
-        setLoading(false);
-        onFieldsLoaded?.([]);
-
-        return;
-      }
-
-      try {
-        setLoading(true);
-
-        let customFieldList = [];
-
-        if (Array.isArray(providedFields) && providedFields.length > 0) {
-          customFieldList = providedFields;
-        } else {
-          const response = await apiFetch(
-            "/api/custom_fields?fieldto=inventory&disabled=false&limit=100",
-            { method: "GET" }
-          );
-
-          const result = await response.json();
-
-          if (!response.ok || !result?.success) {
-            throw new Error(result?.message || "Failed to load custom fields.");
-          }
-
-          customFieldList = Array.isArray(result.data) ? result.data : [];
-        }
-
-        const selectionResponse = await apiFetch(
-          `/api/custom_fields/module-selection?moduleKey=${encodeURIComponent(normalizedModuleKey)}`,
-          { method: "GET" },
-        );
-
-        const selectionResult = await selectionResponse.json();
-
-        if (!selectionResponse.ok || !selectionResult?.success) {
-          throw new Error(
-            selectionResult?.message || "Failed to load selected custom fields.",
-          );
-        }
-
-        if (!mounted) return;
-
-        const selectionData = selectionResult.data || {};
-
-        const selectedFields = Array.isArray(selectionData)
-          ? selectionData
-          : selectionData.selectedFields || [];
-
-        const requiredFields = Array.isArray(selectionData)
-          ? []
-          : selectionData.requiredFields || [];
-
-        const validSelectedFields = selectedFields.filter((slug) =>
-          customFieldList.some((field) => field.slug === slug)
-        );
-
-        const validRequiredFields = requiredFields.filter((slug) =>
-          validSelectedFields.includes(slug)
-        );
-
-        setFields(customFieldList);
-        setGlobalSelectedFields(validSelectedFields);
-        setGlobalRequiredFields(validRequiredFields);
-
-      } catch (error) {
-        console.error("CUSTOM FIELD LOAD ERROR:", error);
-
-        if (mounted) {
-          setFields([]);
-          setGlobalSelectedFields([]);
-          setGlobalRequiredFields([]);
-          onFieldsLoaded?.([]);
-        }
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    loadData();
-
-    return () => {
-      mounted = false;
-    };
-  }, [normalizedModuleKey, providedFields]);
-
-  // --------------------------------------------------
-  // SELECTED FIELD SLUGS
-  // --------------------------------------------------
-
-  const selectedFieldSlugs = useMemo(() => {
-    return [...new Set(globalSelectedFields)].filter((slug) =>
-      fields.some((field) => field.slug === slug)
-    );
-  }, [globalSelectedFields, fields]);
-
-  // --------------------------------------------------
-  // MULTISELECT OPTIONS
-  // --------------------------------------------------
+  const selectedFieldKeys = useMemo(() => {
+    return fields
+      .filter((field) =>
+        (moduleSelections[field.moduleKey]?.selectedFields || []).includes(
+          field.slug
+        )
+      )
+      .map((field) => field.selectionKey);
+  }, [fields, moduleSelections]);
 
   const fieldOptions = useMemo(
     () =>
       fields
         .filter((field) => field?.slug)
         .map((field) => ({
-          label: `${field.name || field.label || field.slug} (${field.type})`,
-          value: field.slug,
+          label: `${field.name || field.label || field.slug} (${field.moduleKey === "item_group" ? "Item Group" : "Document Group"
+            })`,
+          value: field.selectionKey,
           disabled: Boolean(field.disabled),
         })),
     [fields]
   );
+
+  const selectedFields = useMemo(
+    () =>
+      fields.filter((field) =>
+        selectedFieldKeys.includes(field.selectionKey)
+      ),
+    [fields, selectedFieldKeys]
+  );
+  useEffect(() => {
+    if (!loading) {
+      onFieldsLoaded?.("__combined__", configuredFields);
+    }
+  }, [loading, configuredFields, onFieldsLoaded]);
+
+  useEffect(() => {
+    let mounted = true;
+
+    const loadData = async () => {
+      try {
+        setLoading(true);
+
+        const moduleResults = await Promise.all(
+          normalizedModuleKeys.map(async (key) => {
+            const [fieldsResponse, selectionResponse] = await Promise.all([
+              apiFetch(
+                `/api/custom_fields?fieldto=${encodeURIComponent(
+                  MODULE_FIELD_MAP[key]
+                )}&disabled=false&limit=100`
+              ),
+              apiFetch(
+                `/api/custom_fields/module-selection?moduleKey=${encodeURIComponent(key)}`
+              ),
+            ]);
+
+            const fieldsResult = await fieldsResponse.json();
+            const selectionResult = await selectionResponse.json();
+
+            if (!fieldsResponse.ok || !fieldsResult?.success) {
+              throw new Error(
+                fieldsResult?.message || `Failed to load ${key} fields.`
+              );
+            }
+
+            if (!selectionResponse.ok || !selectionResult?.success) {
+              throw new Error(
+                selectionResult?.message ||
+                `Failed to load ${key} configuration.`
+              );
+            }
+
+            const selection = selectionResult.data || {};
+            const moduleFields = Array.isArray(fieldsResult.data)
+              ? fieldsResult.data
+              : [];
+
+            const selectedFields = selection.selectedFields || [];
+            const requiredFields = selection.requiredFields || [];
+
+            const validSelected = selectedFields.filter((slug) =>
+              moduleFields.some((field) => field.slug === slug)
+            );
+
+            return {
+              key,
+              fields: moduleFields.map((field) => ({
+                ...field,
+                moduleKey: key,
+                selectionKey: `${key}::${field.slug}`,
+              })),
+              selection: {
+                selectedFields: validSelected,
+                requiredFields: requiredFields.filter((slug) =>
+                  validSelected.includes(slug)
+                ),
+              },
+            };
+          })
+        );
+
+        if (!mounted) return;
+
+        setFields(moduleResults.flatMap((item) => item.fields));
+
+        setModuleSelections(
+          Object.fromEntries(
+            moduleResults.map((item) => [item.key, item.selection])
+          )
+        );
+      } catch (error) {
+        console.error("CUSTOM FIELD LOAD ERROR:", error);
+
+        if (mounted) {
+          setFields([]);
+          setModuleSelections({});
+        }
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    };
+
+    if (!normalizedModuleKeys.length) {
+      setFields([]);
+      setModuleSelections({});
+      setLoading(false);
+      return;
+    }
+
+    loadData();
+
+    return () => {
+      mounted = false;
+    };
+  }, [normalizedModuleKeys.join("|")]);
 
   // --------------------------------------------------
   // ADD DEFAULT VALUES
   // --------------------------------------------------
 
   useEffect(() => {
-    if (loading || !fields.length || !globalSelectedFields.length) return;
+    if (loading || !selectedFields.length) return;
 
     const updatedValues = { ...normalizedValues };
     let changed = false;
 
-    globalSelectedFields.forEach((slug) => {
-      if (Object.prototype.hasOwnProperty.call(updatedValues, slug)) return;
-
-      const field = fields.find((item) => item.slug === slug);
-      if (!field) return;
-
-      updatedValues[slug] = getDefaultValue(field);
-      changed = true;
+    selectedFields.forEach((field) => {
+      if (
+        !Object.prototype.hasOwnProperty.call(
+          updatedValues,
+          field.slug
+        )
+      ) {
+        updatedValues[field.slug] = getDefaultValue(field);
+        changed = true;
+      }
     });
 
     if (changed) onChange?.(updatedValues);
-  }, [loading, fields, globalSelectedFields, normalizedValues, onChange]);
+  }, [loading, selectedFields, normalizedValues, onChange]);
 
   const handleValueChange = (slug, newValue) => {
     onChange?.({
@@ -341,110 +371,139 @@ export default function LocationCustomFields({
   // SAVE SELECTION AND REQUIRED FIELDS
   // --------------------------------------------------
 
-  const saveFieldConfiguration = async (
-    nextSelectedFields,
-    nextRequiredFields
+  const saveModuleConfiguration = async (
+    key,
+    selectedFields,
+    requiredFields
   ) => {
-    if (disabled || savingSelection) return false;
+    const response = await apiFetch(
+      "/api/custom_fields/module-selection",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          moduleKey: key,
+          selectedFields,
+          requiredFields,
+        }),
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result?.success) {
+      console.error("CUSTOM FIELD SAVE ERROR:", result);
+
+      throw new Error(
+        result?.message || `Failed to save ${key} configuration.`
+      );
+    }
+
+    return result.data;
+  };
+
+  const handleSelectionChange = async (selectedKeys) => {
+    if (disabled || savingSelection) return;
+
+    const nextKeys = [...new Set(selectedKeys || [])];
+
+    const nextSelections = {};
+
+    normalizedModuleKeys.forEach((key) => {
+      const selectedFields = fields
+        .filter(
+          (field) =>
+            field.moduleKey === key &&
+            nextKeys.includes(field.selectionKey)
+        )
+        .map((field) => field.slug);
+
+      const previousRequired =
+        moduleSelections[key]?.requiredFields || [];
+
+      nextSelections[key] = {
+        selectedFields,
+        requiredFields: previousRequired.filter((slug) =>
+          selectedFields.includes(slug)
+        ),
+      };
+    });
 
     try {
       setSavingSelection(true);
 
-      const response = await apiFetch(
-        "/api/custom_fields/module-selection",
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            moduleKey: normalizedModuleKey,
-            selectedFields: nextSelectedFields,
-            requiredFields: nextRequiredFields,
-          }),
-        }
-      );
-
-      const result = await response.json();
-
-      if (!response.ok || !result?.success) {
-        throw new Error(
-          result?.message || "Failed to save custom field configuration."
+      for (const key of normalizedModuleKeys) {
+        await saveModuleConfiguration(
+          key,
+          nextSelections[key].selectedFields,
+          nextSelections[key].requiredFields
         );
       }
 
-      const savedData = result.data || {};
+      setModuleSelections(nextSelections);
 
-      const savedSelectedFields = Array.isArray(savedData)
-        ? savedData
-        : savedData.selectedFields || nextSelectedFields;
+      const updatedValues = { ...normalizedValues };
 
-      const savedRequiredFields = Array.isArray(savedData)
-        ? nextRequiredFields
-        : savedData.requiredFields || nextRequiredFields;
+      nextKeys.forEach((selectionKey) => {
+        const field = fields.find(
+          (item) => item.selectionKey === selectionKey
+        );
 
-      setGlobalSelectedFields(savedSelectedFields);
-      setGlobalRequiredFields(savedRequiredFields);
+        if (
+          field &&
+          !Object.prototype.hasOwnProperty.call(
+            updatedValues,
+            field.slug
+          )
+        ) {
+          updatedValues[field.slug] = getDefaultValue(field);
+        }
+      });
 
-      return true;
+      onChange?.(updatedValues);
     } catch (error) {
       console.error("CUSTOM FIELD CONFIGURATION SAVE ERROR:", error);
-      return false;
     } finally {
       setSavingSelection(false);
     }
   };
 
-  // --------------------------------------------------
-  // CHANGE SELECTED FIELDS
-  // --------------------------------------------------
-
-  const handleSelectionChange = async (selectedSlugs) => {
+  const handleRequiredChange = async (field, checked) => {
     if (disabled || savingSelection) return;
 
-    const nextSelectedFields = [...new Set(selectedSlugs || [])];
-
-    // Keep only required fields that remain selected.
-    const nextRequiredFields = globalRequiredFields.filter((slug) =>
-      nextSelectedFields.includes(slug)
-    );
-
-    const saved = await saveFieldConfiguration(
-      nextSelectedFields,
-      nextRequiredFields
-    );
-
-    if (!saved) return;
-
-    // Add defaults for newly selected fields.
-    const updatedValues = { ...normalizedValues };
-
-    nextSelectedFields.forEach((slug) => {
-      if (Object.prototype.hasOwnProperty.call(updatedValues, slug)) return;
-
-      const field = fields.find((item) => item.slug === slug);
-
-      if (field) {
-        updatedValues[slug] = getDefaultValue(field);
-      }
-    });
-
-    onChange?.(updatedValues);
-  };
-
-  // --------------------------------------------------
-  // REQUIRED / OPTIONAL CHANGE
-  // --------------------------------------------------
-
-  const handleRequiredChange = async (slug, checked) => {
-    if (disabled || savingSelection) return;
+    const key = field.moduleKey;
+    const current = moduleSelections[key] || {
+      selectedFields: [],
+      requiredFields: [],
+    };
 
     const nextRequiredFields = checked
-      ? [...new Set([...globalRequiredFields, slug])]
-      : globalRequiredFields.filter((item) => item !== slug);
+      ? [...new Set([...current.requiredFields, field.slug])]
+      : current.requiredFields.filter(
+        (slug) => slug !== field.slug
+      );
 
-    await saveFieldConfiguration(
-      globalSelectedFields,
-      nextRequiredFields
-    );
+    try {
+      setSavingSelection(true);
+
+      await saveModuleConfiguration(
+        key,
+        current.selectedFields,
+        nextRequiredFields
+      );
+
+      setModuleSelections((previous) => ({
+        ...previous,
+        [key]: {
+          ...current,
+          requiredFields: nextRequiredFields,
+        },
+      }));
+    } catch (error) {
+      console.error("CUSTOM FIELD REQUIRED UPDATE ERROR:", error);
+    } finally {
+      setSavingSelection(false);
+    }
   };
 
   // --------------------------------------------------
@@ -476,7 +535,7 @@ export default function LocationCustomFields({
         <div className="space-y-2">
           <MultiSelect
             options={fieldOptions}
-            value={selectedFieldSlugs}
+            value={selectedFieldKeys}
             onValueChange={handleSelectionChange}
             placeholder="Select Custom Fields"
             searchPlaceholder="Search Custom Fields..."
@@ -484,77 +543,60 @@ export default function LocationCustomFields({
           />
 
           <p className="text-xs text-muted-foreground">
-            {selectedFieldSlugs.length} custom field(s) selected
+            {selectedFieldKeys.length} custom field(s) selected
             {savingSelection ? " — Saving..." : ""}
           </p>
         </div>
 
         <div className="row g-3">
-          {fields
-            .filter(
-              (field) =>
-                field?.slug && selectedFieldSlugs.includes(field.slug)
-            )
-            .map((field) => {
-              const isRequired = globalRequiredFields.includes(field.slug);
+          {selectedFields.map((field) => {
+            const isRequired = (
+              moduleSelections[field.moduleKey]?.requiredFields || []
+            ).includes(field.slug);
 
-              const configuredField = {
-                ...field,
-                required: isRequired,
-              };
+            return (
+              <div
+                key={field.selectionKey}
+                className={getColumnClass(field.bsColumn)}
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-sm font-medium">
+                    {field.name || field.label || field.slug}
+                  </span>
 
-              return (
-                <div
-                  key={field.id}
-                  className={getColumnClass(field.bsColumn)}
-                >
-                  {/* REQUIRED / OPTIONAL CONTROL */}
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-medium">
-                      {field.name || field.label || field.slug}
-                    </span>
+                  <label className="flex items-center gap-2 text-sm cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isRequired}
+                      onChange={(event) =>
+                        handleRequiredChange(field, event.target.checked)
+                      }
+                      disabled={disabled || savingSelection}
+                      className="h-4 w-4 cursor-pointer"
+                    />
 
-                    <label className="flex items-center gap-2 text-sm cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={isRequired}
-                        onChange={(event) =>
-                          handleRequiredChange(
-                            field.slug,
-                            event.target.checked
-                          )
-                        }
-                        disabled={disabled || savingSelection}
-                        className="h-4 w-4 cursor-pointer"
-                      />
-
-                      <span>
-                        {isRequired ? "Required" : "Optional"}
-                      </span>
-                    </label>
-                  </div>
-
-                  <CustomFieldInput
-                    field={configuredField}
-                    value={
-                      Object.prototype.hasOwnProperty.call(
-                        normalizedValues,
-                        field.slug
-                      )
-                        ? normalizeSavedValue(
-                            field,
-                            normalizedValues[field.slug]
-                          )
-                        : getDefaultValue(field)
-                    }
-                    onChange={(newValue) =>
-                      handleValueChange(field.slug, newValue)
-                    }
-                    disabled={disabled || field.disabled}
-                  />
+                    <span>{isRequired ? "Required" : "Optional"}</span>
+                  </label>
                 </div>
-              );
-            })}
+
+                <CustomFieldInput
+                  field={{ ...field, required: isRequired }}
+                  value={
+                    Object.prototype.hasOwnProperty.call(
+                      normalizedValues,
+                      field.slug
+                    )
+                      ? normalizeSavedValue(field, normalizedValues[field.slug])
+                      : getDefaultValue(field)
+                  }
+                  onChange={(newValue) =>
+                    handleValueChange(field.slug, newValue)
+                  }
+                  disabled={disabled || field.disabled}
+                />
+              </div>
+            );
+          })}
         </div>
       </CardContent>
     </Card>

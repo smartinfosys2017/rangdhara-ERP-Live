@@ -24,9 +24,9 @@ export async function GET(request) {
     // -------------------------------------------------------
 
     if (id) {
-      const taxId = Number(id);
+      const taxId = id.trim();
 
-      if (!Number.isInteger(taxId) || taxId <= 0) {
+      if (!taxId) {
         return NextResponse.json(
           {
             success: false,
@@ -313,7 +313,7 @@ export async function PUT(request) {
     }
     const body = await request.json();
 
-    const taxId = Number(body?.id);
+    const taxId = typeof body?.id === "string" ? body.id.trim() : "";
 
     const name = typeof body?.name === "string" ? body.name.trim() : "";
     const type = body?.type || "Percent";
@@ -342,7 +342,7 @@ export async function PUT(request) {
     // VALIDATE TAX ID
     // -------------------------------------------------------
 
-    if (!Number.isInteger(taxId) || taxId <= 0) {
+    if (!taxId) {
       return NextResponse.json(
         {
           success: false,
@@ -513,9 +513,9 @@ export async function DELETE(request) {
       );
     }
 
-    const taxId = Number(id);
+    const taxId = id.trim();
 
-    if (!Number.isInteger(taxId) || taxId <= 0) {
+    if (!taxId) {
       return NextResponse.json(
         {
           success: false,

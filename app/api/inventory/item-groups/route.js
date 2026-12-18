@@ -1,3 +1,4 @@
+
 import { NextResponse } from "next/server";
 
 import prisma from "@/lib/prisma";
@@ -5,15 +6,113 @@ import { checkMenuAccess } from "@/lib/module-access";
 import { systemLog } from "@/services/system-log";
 import { getAuthenticatedUser } from "@/lib/auth-user";
 import { checkMasterUsage } from "@/lib/check-master-usage";
-import { getModuleGroupIds } from "@/lib/item-api-handlers";
-import {
-  ITEM_GROUP_MODULES,
-  isSystemGroup,
-  getSystemModuleLabels,
-  systemFlagsSelect,
-  systemFlagsFalse,
-  pickSystemFlags,
-} from "@/lib/item-group-modules";
+
+// ======================================================
+// ITEM GROUP MODULE CONFIGURATION & UTILITIES
+// ======================================================
+
+const ITEM_GROUP_MODULES = {
+  production: {
+    flag: "isProduction",
+    label: "Production",
+  },
+  documents: {
+    flag: "isDocument",
+    label: "Documents",
+  },
+};
+
+// System flags are generated from module configuration.
+// Add future modules here without changing the helper logic.
+const SYSTEM_FLAGS = Object.values(ITEM_GROUP_MODULES).map(
+  (module) => module.flag
+);
+
+const isSystemGroup = (group) =>
+  Boolean(
+    group &&
+    SYSTEM_FLAGS.some((flag) => group[flag] === true)
+  );
+
+const getSystemModuleLabels = (group) =>
+  Object.values(ITEM_GROUP_MODULES)
+    .filter((module) => group?.[module.flag] === true)
+    .map((module) => module.label);
+
+const systemFlagsSelect = Object.fromEntries(
+  SYSTEM_FLAGS.map((flag) => [flag, true])
+);
+
+const systemFlagsFalse = Object.fromEntries(
+  SYSTEM_FLAGS.map((flag) => [flag, false])
+);
+
+const pickSystemFlags = (body = {}) =>
+  Object.fromEntries(
+    SYSTEM_FLAGS
+      .filter((flag) => body[flag] !== undefined)
+      .map((flag) => [flag, Boolean(body[flag])])
+  );
+
+// ======================================================
+// GET MODULE ITEM GROUP IDS
+// Returns module root groups and all their descendants.
+// ======================================================
+
+const getModuleGroupIds = async (db = prisma, moduleKey) => {
+  const module = ITEM_GROUP_MODULES[moduleKey];
+
+  if (!module) {
+    throw new Error("Unknown module.");
+  }
+
+  const groups = await db.itemGroup.findMany({
+    where: {
+      deletedAt: null,
+    },
+    select: {
+      id: true,
+      parentId: true,
+      [module.flag]: true,
+    },
+  });
+
+  // Only flagged root groups are module roots.
+  const rootGroups = groups.filter(
+    (group) =>
+      !group.parentId &&
+      group[module.flag] === true
+  );
+
+  const includedIds = new Set(
+    rootGroups.map((group) => String(group.id))
+  );
+
+  const queue = [...includedIds];
+
+  // Include every descendant, regardless of its own module flag.
+  while (queue.length > 0) {
+    const parentId = queue.shift();
+
+    const children = groups.filter(
+      (group) =>
+        group.parentId &&
+        String(group.parentId) === parentId
+    );
+
+    for (const child of children) {
+      const childId = String(child.id);
+
+      if (!includedIds.has(childId)) {
+        includedIds.add(childId);
+        queue.push(childId);
+      }
+    }
+  }
+
+  return [...includedIds];
+};
+
 // ======================================================
 // HELPERS
 // ======================================================
@@ -64,12 +163,12 @@ const getItemGroupWhere = (searchParams) => {
 
   const createdRange = getDateRange(
     searchParams.get("createdFrom"),
-    searchParams.get("createdTo"),
+    searchParams.get("createdTo")
   );
 
   const updatedRange = getDateRange(
     searchParams.get("updatedFrom"),
-    searchParams.get("updatedTo"),
+    searchParams.get("updatedTo")
   );
 
   if (createdRange.error || updatedRange.error) {
@@ -108,7 +207,6 @@ const getItemGroupWhere = (searchParams) => {
           : {}),
 
       ...(createdRange.range ? { createdAt: createdRange.range } : {}),
-
       ...(updatedRange.range ? { updatedAt: updatedRange.range } : {}),
 
       ...(createdBy ? { createby: createdBy } : {}),
@@ -140,7 +238,6 @@ const logItemGroup = async ({ request, event, itemGroup, user }) => {
 // ======================================================
 
 const validateParentCategory = async (tx, parentId, currentId = null) => {
-  // Root category: no parent.
   if (!parentId) {
     return { valid: true };
   }
@@ -163,7 +260,6 @@ const validateParentCategory = async (tx, parentId, currentId = null) => {
     };
   }
 
-  // No circular validation required for a new category.
   if (!currentId) {
     return { valid: true };
   }
@@ -175,7 +271,6 @@ const validateParentCategory = async (tx, parentId, currentId = null) => {
     };
   }
 
-  // Fetch all active categories to check descendants.
   const categories = await tx.itemGroup.findMany({
     where: {
       deletedAt: null,
@@ -193,7 +288,7 @@ const validateParentCategory = async (tx, parentId, currentId = null) => {
     const currentParentId = queue.shift();
 
     const children = categories.filter(
-      (category) => category.parentId === currentParentId,
+      (category) => category.parentId === currentParentId
     );
 
     for (const child of children) {
@@ -221,24 +316,23 @@ const validateParentCategory = async (tx, parentId, currentId = null) => {
 export async function GET(request) {
   try {
     const accessError = await checkMenuAccess("item-group");
-
     if (accessError) return accessError;
 
     const { searchParams } = new URL(request.url);
 
     const page = Math.max(
       1,
-      Number.parseInt(searchParams.get("page") || "1", 10) || 1,
+      Number.parseInt(searchParams.get("page") || "1", 10) || 1
     );
 
     const requestedLimit = Number.parseInt(
       searchParams.get("limit") || "10",
-      10,
+      10
     );
 
     const limit = Math.min(
       10000,
-      Math.max(1, Number.isFinite(requestedLimit) ? requestedLimit : 10),
+      Math.max(1, Number.isFinite(requestedLimit) ? requestedLimit : 10)
     );
 
     const sort = searchParams.get("sort") || "createdAt";
@@ -251,8 +345,7 @@ export async function GET(request) {
       "status",
       "isDefault",
       "parentId",
-      "isProduction",
-      "isDocument",
+      ...SYSTEM_FLAGS,
       "createdAt",
       "updatedAt",
     ];
@@ -269,22 +362,28 @@ export async function GET(request) {
           success: false,
           message: filterResult.error,
         },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
     const where = filterResult.where;
 
+    // Module filtering. Without a module parameter, show all groups.
     const moduleKey = searchParams.get("module");
+
     if (moduleKey) {
       if (!ITEM_GROUP_MODULES[moduleKey]) {
         return NextResponse.json(
           { success: false, message: "Unknown module." },
-          { status: 400 },
+          { status: 400 }
         );
       }
-      where.id = { in: await getModuleGroupIds(prisma, moduleKey) };
+
+      where.id = {
+        in: await getModuleGroupIds(prisma, moduleKey),
+      };
     }
+
     // ======================================================
     // DYNAMIC CUSTOM FIELDS SEARCH
     // ======================================================
@@ -312,11 +411,8 @@ export async function GET(request) {
               ILIKE ${`%${query}%`}
       `;
 
-      const customFieldIds = customFieldMatches.map(
-        (item) => item.id,
-      );
+      const customFieldIds = customFieldMatches.map((item) => item.id);
 
-      // Replace existing OR with combined search conditions.
       where.OR = [
         {
           groupName: {
@@ -337,6 +433,7 @@ export async function GET(request) {
         },
       ];
     }
+
     const [total, itemGroups] = await Promise.all([
       prisma.itemGroup.count({ where }),
 
@@ -348,17 +445,15 @@ export async function GET(request) {
       }),
     ]);
 
-    // Collect parent IDs.
     const parentIds = [
       ...new Set(
         itemGroups
           .map((item) => item.parentId)
           .filter(Boolean)
-          .map(String),
+          .map(String)
       ),
     ];
 
-    // Fetch parent item groups. 
     const parentGroups = parentIds.length
       ? await prisma.itemGroup.findMany({
         where: {
@@ -375,20 +470,18 @@ export async function GET(request) {
       parentGroups.map((parent) => [
         String(parent.id),
         parent.groupName || "-",
-      ]),
+      ])
     );
 
-    // Collect creator and updater IDs.
     const userIds = [
       ...new Set(
         itemGroups
           .flatMap((item) => [item.createby, item.updateby])
           .filter(Boolean)
-          .map(String),
+          .map(String)
       ),
     ];
 
-    // Fetch corresponding user names.
     const users = userIds.length
       ? await prisma.user.findMany({
         where: {
@@ -405,10 +498,9 @@ export async function GET(request) {
       users.map((user) => [
         String(user.id),
         user.name || "-",
-      ]),
+      ])
     );
 
-    // Attach parent, creator, and updater names.
     const data = itemGroups.map((item) => ({
       ...item,
       isSystem: isSystemGroup(item),
@@ -439,7 +531,7 @@ export async function GET(request) {
         success: false,
         message: error.message || "Failed to fetch item groups.",
       },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }
@@ -451,7 +543,6 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const accessError = await checkMenuAccess("item-group");
-
     if (accessError) return accessError;
 
     const body = await request.json();
@@ -459,24 +550,18 @@ export async function POST(request) {
 
     if (!groupName) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Group name is required.",
-        },
-        { status: 400 },
+        { success: false, message: "Group name is required." },
+        { status: 400 }
       );
     }
-    // Group name length validation
+
     if (groupName.length > 255) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Group name cannot exceed 255 characters.",
-        },
-        { status: 400 },
+        { success: false, message: "Group name cannot exceed 255 characters." },
+        { status: 400 }
       );
     }
-    // Validate customFields.
+
     let submittedCustomFields = {};
 
     if (body.customFields !== undefined) {
@@ -486,32 +571,28 @@ export async function POST(request) {
         Array.isArray(body.customFields)
       ) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "customFields must be a valid object.",
-          },
-          { status: 400 },
+          { success: false, message: "customFields must be a valid object." },
+          { status: 400 }
         );
       }
 
       submittedCustomFields = body.customFields;
     }
+
     const user = await getAuthenticatedUser();
 
     if (!user) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Unauthorized. Please log in again.",
-        },
-        { status: 401 },
+        { success: false, message: "Unauthorized. Please log in again." },
+        { status: 401 }
       );
     }
+
     const parentId =
       typeof body.parentId === "string" && body.parentId.trim()
         ? body.parentId.trim()
         : null;
-    // Check duplicate itemGroup name (case-insensitive)
+
     const existingGroup = await prisma.itemGroup.findFirst({
       where: {
         groupName: {
@@ -528,9 +609,10 @@ export async function POST(request) {
           message:
             "This Group name already exists. Please enter a unique Group name.",
         },
-        { status: 409 },
+        { status: 409 }
       );
     }
+
     const itemGroup = await prisma.$transaction(async (tx) => {
       if (body.isDefault === true) {
         await tx.itemGroup.updateMany({
@@ -547,6 +629,7 @@ export async function POST(request) {
       if (!parentValidation.valid) {
         throw new Error(parentValidation.message);
       }
+
       return tx.itemGroup.create({
         data: {
           groupName,
@@ -584,7 +667,7 @@ export async function POST(request) {
         success: false,
         message: error.message || "Failed to create item group.",
       },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }
@@ -596,18 +679,14 @@ export async function POST(request) {
 export async function PUT(request) {
   try {
     const accessError = await checkMenuAccess("item-group");
-
     if (accessError) return accessError;
 
     const body = await request.json();
 
     if (!body.id) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Item group ID required.",
-        },
-        { status: 400 },
+        { success: false, message: "Item group ID required." },
+        { status: 400 }
       );
     }
 
@@ -615,11 +694,8 @@ export async function PUT(request) {
 
     if (!user) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Unauthorized. Please log in again.",
-        },
-        { status: 401 },
+        { success: false, message: "Unauthorized. Please log in again." },
+        { status: 401 }
       );
     }
 
@@ -632,14 +708,11 @@ export async function PUT(request) {
 
     if (!existing) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Item group not found.",
-        },
-        { status: 404 },
+        { success: false, message: "Item group not found." },
+        { status: 404 }
       );
     }
-    // Check duplicate name, excluding the current itemGroup
+
     const duplicateitemGroup = await prisma.itemGroup.findFirst({
       where: {
         groupName: {
@@ -659,14 +732,15 @@ export async function PUT(request) {
           message:
             "This item Group name already exists. Please enter a unique item Group name.",
         },
-        { status: 409 },
+        { status: 409 }
       );
     }
+
     const parentId =
       typeof body.parentId === "string" && body.parentId.trim()
         ? body.parentId.trim()
         : null;
-    // Validate customFields.
+
     if (
       body.customFields !== undefined &&
       (body.customFields === null ||
@@ -674,19 +748,31 @@ export async function PUT(request) {
         Array.isArray(body.customFields))
     ) {
       return NextResponse.json(
+        { success: false, message: "customFields must be a valid object." },
+        { status: 400 }
+      );
+    }
+
+    const updatedSystemFlags = {
+      ...Object.fromEntries(
+        SYSTEM_FLAGS.map((flag) => [flag, existing[flag] === true])
+      ),
+      ...pickSystemFlags(body),
+    };
+
+    if (
+      body.status === false &&
+      Object.values(updatedSystemFlags).some(Boolean)
+    ) {
+      return NextResponse.json(
         {
           success: false,
-          message: "customFields must be a valid object.",
+          message: "System item groups cannot be marked inactive.",
         },
-        { status: 400 },
+        { status: 409 }
       );
     }
-    if (body.status === false && isSystemGroup(existing)) {
-      return NextResponse.json(
-        { success: false, message: "System item groups cannot be marked inactive." },
-        { status: 409 },
-      );
-    }
+
     const updated = await prisma.$transaction(async (tx) => {
       if (body.isDefault === true) {
         await tx.itemGroup.updateMany({
@@ -727,21 +813,17 @@ export async function PUT(request) {
 
       Object.assign(updateData, pickSystemFlags(body));
 
-      const updatedCustomFields =
-        body.customFields !== undefined
-          ? body.customFields
-          : (existing.customFields ?? {});
       if (body.customFields !== undefined) {
-        updateData.customFields = updatedCustomFields;
+        updateData.customFields = body.customFields;
       }
 
       updateData.updateby = String(user.id);
-      // Update parent category only when parentId is supplied.
+
       if (Object.prototype.hasOwnProperty.call(body, "parentId")) {
         const parentValidation = await validateParentCategory(
           tx,
           parentId,
-          body.id,
+          body.id
         );
 
         if (!parentValidation.valid) {
@@ -750,6 +832,7 @@ export async function PUT(request) {
 
         updateData.parentId = parentId;
       }
+
       return tx.itemGroup.update({
         where: { id: body.id },
         data: updateData,
@@ -777,7 +860,7 @@ export async function PUT(request) {
         success: false,
         message: error.message || "Failed to update item group.",
       },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }
@@ -790,7 +873,6 @@ export async function PUT(request) {
 export async function PATCH(request) {
   try {
     const accessError = await checkMenuAccess("item-group");
-
     if (accessError) return accessError;
 
     const body = await request.json();
@@ -801,7 +883,7 @@ export async function PATCH(request) {
           success: false,
           message: "A valid status (true or false) is required.",
         },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
@@ -809,17 +891,14 @@ export async function PATCH(request) {
       ...new Set(
         (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : [])
           .filter((id) => id !== null && id !== undefined && String(id))
-          .map(String),
+          .map(String)
       ),
     ];
 
     if (!ids.length) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "At least one item group ID is required.",
-        },
-        { status: 400 },
+        { success: false, message: "At least one item group ID is required." },
+        { status: 400 }
       );
     }
 
@@ -827,11 +906,8 @@ export async function PATCH(request) {
 
     if (!user) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Unauthorized. Please log in again.",
-        },
-        { status: 401 },
+        { success: false, message: "Unauthorized. Please log in again." },
+        { status: 401 }
       );
     }
 
@@ -843,14 +919,17 @@ export async function PATCH(request) {
     if (!existingGroups.length) {
       return NextResponse.json(
         { success: false, message: "No active item groups were found." },
-        { status: 404 },
+        { status: 404 }
       );
     }
 
     const deactivating = body.status === false;
-    const skipped = deactivating ? existingGroups.filter(isSystemGroup) : [];
+    const skipped = deactivating
+      ? existingGroups.filter(isSystemGroup)
+      : [];
+
     const targets = deactivating
-      ? existingGroups.filter((g) => !isSystemGroup(g))
+      ? existingGroups.filter((group) => !isSystemGroup(group))
       : existingGroups;
 
     if (!targets.length) {
@@ -858,14 +937,17 @@ export async function PATCH(request) {
         {
           success: false,
           message: "System item groups cannot be marked inactive.",
-          skippedIds: skipped.map((g) => g.id),
+          skippedIds: skipped.map((group) => group.id),
         },
-        { status: 409 },
+        { status: 409 }
       );
     }
 
     const updateResult = await prisma.itemGroup.updateMany({
-      where: { id: { in: targets.map((g) => g.id) }, deletedAt: null },
+      where: {
+        id: { in: targets.map((group) => group.id) },
+        deletedAt: null,
+      },
       data: {
         status: body.status,
         updateby: String(user.id),
@@ -879,7 +961,8 @@ export async function PATCH(request) {
         userId: String(user.id),
         entityId: String(item.id),
         entityType: "inventory.item-group",
-        description: `Item Group marked ${body.status ? "active" : "inactive"}: ${item.groupName}`,
+        description: `Item Group marked ${body.status ? "active" : "inactive"
+          }: ${item.groupName}`,
         ipAddress: getClientIp(request),
       });
     }
@@ -892,7 +975,7 @@ export async function PATCH(request) {
           : `Item group(s) marked ${body.status ? "active" : "inactive"}.`,
       count: updateResult.count,
       skippedCount: skipped.length,
-      skippedIds: skipped.map((g) => g.id),
+      skippedIds: skipped.map((group) => group.id),
       sync: true,
     });
   } catch (error) {
@@ -903,26 +986,54 @@ export async function PATCH(request) {
         success: false,
         message: error.message || "Failed to update item group status.",
       },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }
 
+// Single source of truth for "is this item group in use?"
+const buildGroupUsageChecks = (db, activeIds, groupNames) => [
+  {
+    model: db.itemMaster,
+    where: { ItemGroupid: { in: activeIds }, deletedAt: null },
+    message:
+      "Cannot delete Item Group because it is already used in Item Master. Please remove or update the associated Item Master records first.",
+  },
+  {
+    model: db.issueReceipt,
+    where: { ItemGroupid: { in: activeIds }, deletedAt: null },
+    message:
+      "Cannot delete Item Group because it is already used in Stock Movement. Please remove or update the associated Stock Movement records first.",
+  },
+  {
+    model: db.machineItemDetails,
+    where: { SelectedGroupName: { in: groupNames }, deletedAt: null },
+    message:
+      "Cannot delete Item Group because it is already assigned to a Machine. Please remove the associated Machine Item Details first.",
+  },
+  {
+    // NEW: document group used by documents
+    model: db.document,
+    where: {
+      categoryId: { in: activeIds },
+      deletedAt: null,
+    },
+    message:
+      "Cannot delete Item Group because it is already used in Documents. Please remove or update the associated Documents first.",
+  },
+];
 // ======================================================
 // DELETE ITEM GROUP(S) - SOFT DELETE
 // Supports { id } and { ids: [] }.
 // ======================================================
 
-
 export async function DELETE(request) {
   try {
     const accessError = await checkMenuAccess("item-group");
-
     if (accessError) return accessError;
 
     const body = await request.json();
 
-    // Support single and bulk delete.
     const ids = [
       ...new Set(
         (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : [])
@@ -938,10 +1049,7 @@ export async function DELETE(request) {
 
     if (!ids.length) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "At least one item group ID is required.",
-        },
+        { success: false, message: "At least one item group ID is required." },
         { status: 400 }
       );
     }
@@ -950,21 +1058,21 @@ export async function DELETE(request) {
 
     if (!user?.id) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Unauthorized. Please log in again.",
-        },
+        { success: false, message: "Unauthorized. Please log in again." },
         { status: 401 }
       );
     }
 
-    // Find active Item Groups.
     const existingGroups = await prisma.itemGroup.findMany({
       where: {
         id: { in: ids },
         deletedAt: null,
       },
-      select: { id: true, groupName: true, ...systemFlagsSelect },
+      select: {
+        id: true,
+        groupName: true,
+        ...systemFlagsSelect,
+      },
     });
 
     if (existingGroups.length !== ids.length) {
@@ -978,11 +1086,33 @@ export async function DELETE(request) {
       );
     }
 
-    // Separate production and normal item groups.
-    const systemGroups = existingGroups.filter(isSystemGroup);
-    const deletableGroups = existingGroups.filter((g) => !isSystemGroup(g));
+    const deactivating = body.status === false;
 
-    // Nothing can be deleted if all selected groups are production groups.
+    const skipped = deactivating
+      ? existingGroups.filter(isSystemGroup)
+      : [];
+
+    const targets = deactivating
+      ? existingGroups.filter((group) => !isSystemGroup(group))
+      : existingGroups;
+
+    if (!targets.length) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "System item groups cannot be marked inactive.",
+          skippedCount: skipped.length,
+          skippedIds: skipped.map((group) => group.id),
+        },
+        { status: 409 }
+      );
+    }
+
+    const systemGroups = existingGroups.filter(isSystemGroup);
+    const deletableGroups = existingGroups.filter(
+      (group) => !isSystemGroup(group)
+    );
+
     if (!deletableGroups.length) {
       return NextResponse.json(
         {
@@ -990,9 +1120,7 @@ export async function DELETE(request) {
           message:
             "Production and Document item groups cannot be deleted.",
           skippedIds: systemGroups.map((item) => item.id),
-          skippedGroups: systemGroups.map(
-            (item) => item.groupName
-          ),
+          skippedGroups: systemGroups.map((item) => item.groupName),
         },
         { status: 409 }
       );
@@ -1001,52 +1129,20 @@ export async function DELETE(request) {
     const activeIds = deletableGroups.map((item) => item.id);
     const groupNames = deletableGroups.map((item) => item.groupName);
 
-    // Check ItemMaster, IssueReceipt and MachineItemDetails usage.
-    const usage = await checkMasterUsage([
-      {
-        model: prisma.itemMaster,
-        where: {
-          ItemGroupid: { in: activeIds },
-          deletedAt: null,
-        },
-        message:
-          "Cannot delete Item Group because it is already used in Item Master. Please remove or update the associated Item Master records first.",
-      },
-      {
-        model: prisma.issueReceipt,
-        where: {
-          ItemGroupid: { in: activeIds },
-          deletedAt: null,
-        },
-        message:
-          "Cannot delete Item Group because it is already used in Stock Movement. Please remove or update the associated Stock Movement records first.",
-      },
-      {
-        model: prisma.machineItemDetails,
-        where: {
-          SelectedGroupName: { in: groupNames },
-          deletedAt: null,
-        },
-        message:
-          "Cannot delete Item Group because it is already assigned to a Machine. Please remove the associated Machine Item Details first.",
-      },
-    ]);
+    const usage = await checkMasterUsage(
+      buildGroupUsageChecks(prisma, activeIds, groupNames),
+    );
 
     if (!usage.canDelete) {
       return NextResponse.json(
-        {
-          success: false,
-          message: usage.message,
-        },
+        { success: false, message: usage.message },
         { status: 409 }
       );
     }
 
     const now = new Date();
 
-    // Recheck usage and soft-delete inside transaction.
     const deleteResult = await prisma.$transaction(async (tx) => {
-      // Recheck production status inside the transaction.
       const currentGroups = await tx.itemGroup.findMany({
         where: { id: { in: activeIds }, deletedAt: null },
         select: { id: true, ...systemFlagsSelect },
@@ -1061,35 +1157,9 @@ export async function DELETE(request) {
         );
       }
 
-      const transactionUsage = await checkMasterUsage([
-        {
-          model: tx.itemMaster,
-          where: {
-            ItemGroupid: { in: activeIds },
-            deletedAt: null,
-          },
-          message:
-            "Cannot delete Item Group because it is already used in Item Master. Please remove or update the associated Item Master records first.",
-        },
-        {
-          model: tx.issueReceipt,
-          where: {
-            ItemGroupid: { in: activeIds },
-            deletedAt: null,
-          },
-          message:
-            "Cannot delete Item Group because it is already used in Stock Movement. Please remove or update the associated Stock Movement records first.",
-        },
-        {
-          model: tx.machineItemDetails,
-          where: {
-            SelectedGroupName: { in: groupNames },
-            deletedAt: null,
-          },
-          message:
-            "Cannot delete Item Group because it is already assigned to a Machine. Please remove the associated Machine Item Details first.",
-        },
-      ]);
+      const transactionUsage = await checkMasterUsage(
+        buildGroupUsageChecks(tx, activeIds, groupNames),
+      );
 
       if (!transactionUsage.canDelete) {
         throw new Error(transactionUsage.message);
@@ -1117,7 +1187,6 @@ export async function DELETE(request) {
       return result;
     });
 
-    // Create system logs only for successfully deleted groups.
     for (const item of deletableGroups) {
       await systemLog({
         event: "delete",
@@ -1143,9 +1212,7 @@ export async function DELETE(request) {
       deletedIds: activeIds,
       skippedCount,
       skippedIds: systemGroups.map((item) => item.id),
-      skippedGroups: systemGroups.map(
-        (item) => item.groupName
-      ),
+      skippedGroups: systemGroups.map((item) => item.groupName),
       sync: true,
     });
   } catch (error) {

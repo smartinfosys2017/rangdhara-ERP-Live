@@ -30,12 +30,9 @@ export async function GET(request) {
     // -------------------------------------------------------
 
     if (id) {
-      const contract_typeId = Number(id);
+      const contract_typeId = typeof id === "string" ? id.trim() : "";
 
-      if (
-        !Number.isInteger(contract_typeId) ||
-        contract_typeId <= 0
-      ) {
+      if (!contract_typeId) {
         return NextResponse.json(
           {
             success: false,
@@ -299,7 +296,7 @@ export async function PUT(request) {
     }
     const body = await request.json();
 
-    const contract_typeId = Number(body?.id);
+    const contract_typeId = typeof body?.id === "string" ? body.id.trim() : "";
 
     const name =
       typeof body?.name === "string"
@@ -310,10 +307,9 @@ export async function PUT(request) {
     // VALIDATION
     // -------------------------------------------------------
 
-    if (
-      !Number.isInteger(contract_typeId) ||
-      contract_typeId <= 0
-    ) {
+
+
+    if (!contract_typeId) {
       return NextResponse.json(
         {
           success: false,
@@ -465,20 +461,7 @@ export async function DELETE(request) {
       );
     }
 
-    const contract_typeId = Number(id);
-
-    if (
-      !Number.isInteger(contract_typeId) ||
-      contract_typeId <= 0
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: 'Invalid Contract Type ID.',
-        },
-        { status: 400 }
-      );
-    }
+    const contract_typeId = typeof id === "string" ? id.trim() : "";
 
     // -------------------------------------------------------
     // CHECK Contract Type

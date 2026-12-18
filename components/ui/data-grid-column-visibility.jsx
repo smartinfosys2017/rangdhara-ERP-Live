@@ -1,38 +1,48 @@
-
 import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuTrigger } from
-'@/components/ui/dropdown-menu';
-
+    DropdownMenu,
+    DropdownMenuCheckboxItem,
+    DropdownMenuContent,
+    DropdownMenuLabel,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 function DataGridColumnVisibility({ table, trigger }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[150px]">
-        <DropdownMenuLabel className="font-medium">Toggle Columns</DropdownMenuLabel>
-        {table.
-        getAllColumns().
-        filter((column) => typeof column.accessorFn !== 'undefined' && column.getCanHide()).
-        map((column) => {
-          return (
-            <DropdownMenuCheckboxItem
-              key={column.id}
-              className="capitalize"
-              checked={column.getIsVisible()}
-              onSelect={(event) => event.preventDefault()}
-              onCheckedChange={(value) => column.toggleVisibility(!!value)}>
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                {trigger}
+            </DropdownMenuTrigger>
 
-                {column.columnDef.meta?.headerTitle || column.id}
-              </DropdownMenuCheckboxItem>);
+            <DropdownMenuContent
+                align="end"
+                className="min-w-[180px] max-h-[350px] overflow-y-auto overflow-x-hidden"
+            >
+                <DropdownMenuLabel className="font-medium">
+                    Toggle Columns
+                </DropdownMenuLabel>
 
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>);
-
+                {table
+                    .getAllColumns()
+                    .filter(
+                        (column) =>
+                            typeof column.accessorFn !== "undefined" &&
+                            column.getCanHide()
+                    )
+                    .map((column) => (
+                        <DropdownMenuCheckboxItem
+                            key={column.id}
+                            className="capitalize"
+                            checked={column.getIsVisible()}
+                            onSelect={(event) => event.preventDefault()}
+                            onCheckedChange={(value) =>
+                                column.toggleVisibility(!!value)
+                            }
+                        >
+                            {column.columnDef.meta?.headerTitle || column.id}
+                        </DropdownMenuCheckboxItem>
+                    ))}
+            </DropdownMenuContent>
+        </DropdownMenu>);
 }
 
 export { DataGridColumnVisibility };

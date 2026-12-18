@@ -402,7 +402,7 @@ function DateTimePicker({
   value,
   onChange,
   disabled = false,
-  placeholder = "Pick a date and time",
+  placeholder = "Select date and time",
   disableFuture = false,
 }) {
   const today = new Date();
@@ -456,7 +456,7 @@ function DateTimePicker({
               <ScrollArea className="h-full sm:border-s">
                 <div className="space-y-3">
                   <div className="px-5 text-sm font-medium">
-                    {selectedDate ? format(selectedDate, "EEEE, d") : "Pick a date"}
+                    {selectedDate ? format(selectedDate, "EEEE, d") : "Select date"}
                   </div>
 
                   <div className="grid gap-1.5 px-5 max-sm:grid-cols-2">
@@ -1938,7 +1938,7 @@ export default function IssueReceiptEditDialog({ open, closeDialog, IssueReceipt
           value={form.IssueDate}
           onChange={(value) => updateField("IssueDate", value)}
           disabled={loading}
-          placeholder="Select Date & Time"
+          placeholder="Select date time"
           disableFuture
         />
 

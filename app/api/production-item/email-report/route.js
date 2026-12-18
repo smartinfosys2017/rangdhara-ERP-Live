@@ -119,8 +119,8 @@ const getBrandNames = (item) =>
 const getBrandRestockLevels = (item) =>
   item.brands?.length
     ? item.brands
-        .map((entry) => `${getBrandName(entry) || "Unknown brand"}: ${entry?.RestockLevel ?? "-"}`)
-        .join(" | ")
+      .map((entry) => `${getBrandName(entry) || "Unknown brand"}: ${entry?.RestockLevel ?? "-"}`)
+      .join(" | ")
     : "-";
 
 // Restock levels of an item (per brand, or the single item level)
@@ -217,7 +217,8 @@ const BASE_COLUMNS = [
   ["Item Name", (i) => i.ItemName ?? "-", 30],
   ["SKU", (i) => i.SKU ?? "-", 18],
   ["Barcode", (i) => i.Barcode ?? "-", 18],
-  ["Unit (Abbreviation)", (i) => i.UnitName, 22],
+  ["Unit", (i) => i.UnitName, 22],
+  ["Display Units", (i) => i.DisplayUnitName ?? "-", 30],
   ["Item Group", (i) => i.GroupName, 24],
   ["Opening Balance", (i) => i.openingBalance ?? 0, 16],
   ["Warehouse", (i) => i.WarehouseName, 25],
@@ -382,23 +383,23 @@ export async function POST(request) {
 
       attachExcel
         ? prisma.location.findMany({
-            where: { deletedAt: null },
-            select: { id: true, locationName: true },
-          })
+          where: { deletedAt: null },
+          select: { id: true, locationName: true },
+        })
         : [],
 
       attachExcel
         ? prisma.machineMaster.findMany({
-            where: { deletedAt: null },
-            select: { id: true, machineName: true },
-          })
+          where: { deletedAt: null },
+          select: { id: true, machineName: true },
+        })
         : [],
 
       attachExcel
         ? prisma.PtoductType.findMany({
-            where: { deletedAt: null },
-            select: { id: true, ProductType: true },
-          })
+          where: { deletedAt: null },
+          select: { id: true, ProductType: true },
+        })
         : [],
     ]);
 
@@ -434,13 +435,13 @@ export async function POST(request) {
       ...(ids.length
         ? { id: { in: ids } }
         : {
-            ...(f.status !== "all" && { status: f.status === "active" }),
-            ...(f.restock !== "all" && { ApplicableForRelocateLevel: f.restock === "true" }),
-            ...(f.createdBy && { createby: f.createdBy }),
-            ...(f.updatedBy && { updateby: f.updatedBy }),
-            ...(f.created && { createdAt: f.created }),
-            ...(f.updated && { updatedAt: f.updated }),
-          }),
+          ...(f.status !== "all" && { status: f.status === "active" }),
+          ...(f.restock !== "all" && { ApplicableForRelocateLevel: f.restock === "true" }),
+          ...(f.createdBy && { createby: f.createdBy }),
+          ...(f.updatedBy && { updateby: f.updatedBy }),
+          ...(f.created && { createdAt: f.created }),
+          ...(f.updated && { updatedAt: f.updated }),
+        }),
     };
 
     // 6. Load items (count only when the email needs no item data)
@@ -465,18 +466,18 @@ export async function POST(request) {
         const matchedUnitIds = new Set(
           search
             ? units
-                .filter((unit) =>
-                  text(unit.unitName || unit.name || unit.abbreviation).toLowerCase().includes(search),
-                )
-                .map((unit) => String(unit.id))
+              .filter((unit) =>
+                text(unit.unitName || unit.name || unit.abbreviation).toLowerCase().includes(search),
+              )
+              .map((unit) => String(unit.id))
             : [],
         );
 
         const matchedGroupIds = new Set(
           search
             ? productionGroups
-                .filter((group) => text(group.groupName).toLowerCase().includes(search))
-                .map((group) => String(group.id))
+              .filter((group) => text(group.groupName).toLowerCase().includes(search))
+              .map((group) => String(group.id))
             : [],
         );
 
@@ -523,9 +524,9 @@ export async function POST(request) {
 
       const users = userIds.length
         ? await prisma.user.findMany({
-            where: { id: { in: userIds } },
-            select: { id: true, name: true },
-          })
+          where: { id: { in: userIds } },
+          select: { id: true, name: true },
+        })
         : [];
 
       const userMap = new Map(users.map((u) => [String(u.id).trim(), u.name || "-"]));
@@ -536,6 +537,14 @@ export async function POST(request) {
           `${unit.unitName || unit.name || "-"}${unit.abbreviation ? ` (${unit.abbreviation})` : ""}`,
         ]),
       );
+      const getDisplayUnitNames = (ids) => {
+        if (!Array.isArray(ids) || !ids.length) return "-";
+
+        return ids
+          .map((id) => unitMap.get(String(id)))
+          .filter(Boolean)
+          .join(", ") || "-";
+      };
       const groupMap = new Map(groups.map((group) => [String(group.id), group.groupName || "-"]));
       const locationMap = new Map(locations.map((l) => [String(l.id), l.locationName || "-"]));
       const machineMap = new Map(machines.map((m) => [String(m.id), m.machineName || "-"]));
@@ -544,6 +553,7 @@ export async function POST(request) {
       // Display values are added in place (no second copy of the rows)
       rows.forEach((item) => {
         item.UnitName = unitMap.get(String(item.Unitid)) || "-";
+        item.DisplayUnitName = getDisplayUnitNames(item.DisplayUnitids);
         item.GroupName = groupMap.get(String(item.ItemGroupid)) || "-";
         item.WarehouseName = locationMap.get(String(item.Locationid)) || "-";
         item.MachineName = machineMap.get(String(item.Machineid)) || "-";

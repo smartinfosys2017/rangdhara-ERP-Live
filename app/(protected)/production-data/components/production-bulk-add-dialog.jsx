@@ -88,6 +88,7 @@ const createEntry = (previous = null) => ({
     itemId: "",
     unitId: "",
     productionQuantity: "",
+    displayQuantities: {},
     remarks: "",
     customFields: {},
 });
@@ -150,12 +151,31 @@ const getItemUnitLabel = (item, units = []) => {
         "";
 
     if (unitName && abbreviation) {
-        return `${unitName} (${abbreviation})`;
+        return `(${abbreviation})`;
     }
 
     return unitName || abbreviation || "";
 };
 
+const getItemDisplayUnits = (item, units = []) => {
+    const displayUnitIds = Array.isArray(item?.DisplayUnitids)
+        ? item.DisplayUnitids
+        : [];
+
+    return displayUnitIds
+        .map((id) =>
+            units.find((unit) => String(unit.id) === String(id))
+        )
+        .filter(Boolean);
+};
+
+const getDisplayUnitLabel = (unit) => {
+    const name = unit?.unitName || "";
+    const abbreviation = unit?.abbreviation || "";
+
+    if (name && abbreviation) return `(${abbreviation})`;
+    return name || abbreviation;
+};
 
 const normalizeText = (value) =>
     String(value || "").trim().toLowerCase();
@@ -588,7 +608,21 @@ export default function ProductionBulkAddDialog({
             }),
         [items],
     );
+    const selectedDisplayUnits = useMemo(() => {
+        const selectedUnits = new Map();
 
+        entries.forEach((entry) => {
+            const selectedItem = items.find(
+                (item) => String(getItemId(item)) === String(entry.itemId)
+            );
+
+            getItemDisplayUnits(selectedItem, units).forEach((unit) => {
+                selectedUnits.set(String(unit.id), unit);
+            });
+        });
+
+        return [...selectedUnits.values()];
+    }, [entries, items, units]);
     const machineOptions = useMemo(
         () =>
             machines.map((machine) => {
@@ -863,6 +897,28 @@ export default function ProductionBulkAddDialog({
         });
     };
 
+    const updateDisplayQuantity = (rowId, unitId, value) => {
+        setEntries((prev) =>
+            prev.map((entry) =>
+                entry.rowId === rowId
+                    ? {
+                        ...entry,
+                        displayQuantities: {
+                            ...(entry.displayQuantities || {}),
+                            [String(unitId)]: value,
+                        },
+                    }
+                    : entry
+            )
+        );
+
+        setSaveErrors((prev) => {
+            const next = { ...prev };
+            delete next[rowId];
+            return next;
+        });
+    };
+
     // Add new row with previous date and shift
     const addEntryAfter = (rowId) => {
         setEntries((prev) => {
@@ -1012,6 +1068,7 @@ export default function ProductionBulkAddDialog({
                         departmentIds: [],
                         staffIds: [],
                         unitId: "",
+                        displayQuantities: {},
                     }
                     : entry
             );
@@ -1041,6 +1098,7 @@ export default function ProductionBulkAddDialog({
                             : "",
                         departmentIds,
                         staffIds,
+                        displayQuantities: {},
                     }
                     : entry
             );
@@ -1236,6 +1294,16 @@ export default function ProductionBulkAddDialog({
             machineId: String(entry.machineId),
             itemId: String(entry.itemId),
             productionQuantity: Number(entry.productionQuantity),
+            displayQuantities: Object.fromEntries(
+                Object.entries(entry.displayQuantities || {})
+                    .filter(
+                        ([, value]) =>
+                            value !== "" &&
+                            value !== null &&
+                            value !== undefined
+                    )
+                    .map(([unitId, value]) => [unitId, Number(value)])
+            ),
             remarks: entry.remarks?.trim() || "",
             departmentIds: entry.departmentIds || [],
             staffIds: entry.staffIds || [],
@@ -1441,6 +1509,16 @@ export default function ProductionBulkAddDialog({
                                         <div className="w-[180px] shrink-0 text-xs font-semibold">
                                             Quantity <span className="text-destructive">*</span>
                                         </div>
+
+                                        {selectedDisplayUnits.map((unit) => (
+                                            <div
+                                                key={unit.id}
+                                                className="w-[180px] shrink-0 text-xs font-semibold"
+                                            >
+                                                Display Quantity
+                                            </div>
+                                        ))}
+
                                         <div className="w-[220px] shrink-0 text-xs font-semibold">
                                             Remarks
                                         </div>
@@ -1471,7 +1549,7 @@ export default function ProductionBulkAddDialog({
                                         const unitLabel = selectedItem
                                             ? getItemUnitLabel(selectedItem, units)
                                             : "";
-
+                                        const displayUnits = getItemDisplayUnits(selectedItem, units);
                                         const staffList = staffByEntry[entry.rowId] || [];
 
                                         const staffOptions = staffList.map((staff) => ({
@@ -1519,7 +1597,7 @@ export default function ProductionBulkAddDialog({
                                                                                 new Date(`${entry.productionDate.slice(0, 10)}T00:00:00`),
                                                                                 "dd MMM yyyy",
                                                                             )
-                                                                            : "Pick a date"}
+                                                                            : "Select date"}
                                                                     </span>
 
                                                                 </Button>
@@ -1709,6 +1787,49 @@ export default function ProductionBulkAddDialog({
                                                             </p>
                                                         )}
                                                     </div>
+
+                                                    {/* DISPLAY QUANTITIES */}
+                                                    {selectedDisplayUnits.map((unit) => {
+                                                        const isAvailable = displayUnits.some(
+                                                            (displayUnit) =>
+                                                                String(displayUnit.id) === String(unit.id)
+                                                        );
+
+                                                        return (
+                                                            <div
+                                                                key={unit.id}
+                                                                className="w-[180px] shrink-0"
+                                                            >
+                                                                {isAvailable ? (
+                                                                    <div className="relative">
+                                                                        <Input
+                                                                            type="number"
+                                                                            min="0"
+                                                                            step="any"
+                                                                            value={
+                                                                                entry.displayQuantities?.[String(unit.id)] ?? ""
+                                                                            }
+                                                                            placeholder="Enter quantity"
+                                                                            onChange={(event) =>
+                                                                                updateDisplayQuantity(
+                                                                                    entry.rowId,
+                                                                                    unit.id,
+                                                                                    event.target.value
+                                                                                )
+                                                                            }
+                                                                            className="h-9 pr-24 text-xs"
+                                                                        />
+
+                                                                        <span className="pointer-events-none absolute right-2 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-xs text-muted-foreground">
+                                                                            {getDisplayUnitLabel(unit)}
+                                                                        </span>
+                                                                    </div>
+                                                                ) : (
+                                                                    <div className="h-9" />
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })}
 
                                                     {/* REMARKS */}
                                                     <div className="w-[220px] shrink-0">

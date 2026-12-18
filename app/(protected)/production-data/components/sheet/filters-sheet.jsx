@@ -2,8 +2,23 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { format, parseISO } from 'date-fns';
-import { Info, CalendarDays, Search, X } from 'lucide-react';
+import {
+  format,
+  parseISO,
+  startOfDay,
+  startOfMonth,
+  endOfMonth,
+  subDays,
+  subMonths,
+} from 'date-fns';
+
+import {
+  Info,
+  CalendarDays,
+  Search,
+  X,
+  BookmarkPlus,
+} from 'lucide-react';
 
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -25,6 +40,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet';
+import { SelectSearch } from '@/components/ui/select-search';
 
 import {
   Tooltip,
@@ -127,129 +143,206 @@ const FilterLabel = ({ children }) => (
    DATE RANGE FILTER
 ------------------------------------------------------- */
 
-const DateRangeFilter = ({ label, date, setDate }) => (
-  <div className="flex flex-col gap-2 px-5">
-    <FilterLabel>{label}</FilterLabel>
+const getPresetDateRange = (presetKey) => {
+  const today = startOfDay(new Date());
 
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full justify-start gap-2 font-normal"
-        >
-          <CalendarDays className="size-4 shrink-0" />
+  switch (presetKey) {
+    case 'today':
+      return { from: today, to: today };
 
-          {date?.from ? (
-            date.to ? (
-              <span>
-                {format(date.from, 'LLL dd, y')} -{' '}
-                {format(date.to, 'LLL dd, y')}
-              </span>
-            ) : (
-              format(date.from, 'LLL dd, y')
-            )
-          ) : (
-            <span>Select date range</span>
-          )}
-        </Button>
-      </PopoverTrigger>
+    case 'yesterday': {
+      const yesterday = subDays(today, 1);
+      return { from: yesterday, to: yesterday };
+    }
 
-      <PopoverContent className="w-auto p-0" align="start">
-        <Calendar
-          mode="range"
-          defaultMonth={date?.from}
-          selected={date}
-          onSelect={setDate}
-          numberOfMonths={2}
-        />
-      </PopoverContent>
-    </Popover>
-  </div>
-);
+    case '7d':
+      return { from: subDays(today, 7), to: today };
 
-/* -------------------------------------------------------
-   USER FILTER
-------------------------------------------------------- */
+    case '30d':
+      return { from: subDays(today, 29), to: today };
 
-const UserFilter = ({
-  label,
-  value,
-  onChange,
-  users = [],
-}) => (
-  <div className="flex flex-col gap-2 px-5">
-    <FilterLabel>{label}</FilterLabel>
+    case 'thisMonth':
+      return { from: startOfMonth(today), to: today };
 
-    <Select
-      value={value || 'all'}
-      onValueChange={onChange}
-    >
-      <SelectTrigger className="w-full">
-        <SelectValue placeholder={`Select ${label}`} />
-      </SelectTrigger>
+    case 'previousMonth': {
+      const previousMonth = subMonths(today, 1);
+      return {
+        from: startOfMonth(previousMonth),
+        to: endOfMonth(previousMonth),
+      };
+    }
 
-      <SelectContent>
-        <SelectItem value="all">All</SelectItem>
+    case '12m':
+      return { from: subMonths(today, 12), to: today };
 
-        {users.map((user) => (
-          <SelectItem
-            key={String(user.id)}
-            value={String(user.id)}
+    default:
+      return { from: undefined, to: undefined };
+  }
+};
+
+const detectDatePreset = (dateRange) => {
+  const fromStr = toDateString(dateRange?.from);
+  const toStr = toDateString(dateRange?.to);
+
+  if (!fromStr && !toStr) return 'any';
+
+  const presets = [
+    'today',
+    'yesterday',
+    '7d',
+    '30d',
+    'thisMonth',
+    'previousMonth',
+    '12m',
+  ];
+
+  for (const presetKey of presets) {
+    const range = getPresetDateRange(presetKey);
+
+    if (
+      fromStr === toDateString(range.from) &&
+      toStr === toDateString(range.to)
+    ) {
+      return presetKey;
+    }
+  }
+
+  return 'custom';
+};
+
+const DateRangeFilter = ({ label, date, setDate }) => {
+  const [preset, setPreset] = useState(() => detectDatePreset(date));
+  const [calendarOpen, setCalendarOpen] = useState(false);
+
+  const today = startOfDay(new Date());
+  const previousMonth = subMonths(today, 1);
+
+  useEffect(() => {
+    setPreset(detectDatePreset(date));
+  }, [date?.from, date?.to]);
+
+  const handlePresetChange = (nextPreset) => {
+    if (!nextPreset) return;
+
+    setPreset(nextPreset);
+
+    if (nextPreset === 'any') {
+      setDate({ from: undefined, to: undefined });
+      setCalendarOpen(false);
+      return;
+    }
+
+    if (nextPreset === 'custom') {
+      setCalendarOpen(true);
+      return;
+    }
+
+    setDate(getPresetDateRange(nextPreset));
+    setCalendarOpen(false);
+  };
+
+  return (
+    <div className="flex flex-col gap-2.5 px-5">
+      <div className="flex items-center justify-between">
+        <FilterLabel>{label}</FilterLabel>
+
+        {(date?.from || date?.to) && (
+          <button
+            type="button"
+            onClick={() => {
+              setPreset('any');
+              setDate({ from: undefined, to: undefined });
+              setCalendarOpen(false);
+            }}
+            className="text-xs text-muted-foreground hover:text-foreground"
           >
-            {user.name}
+            Clear
+          </button>
+        )}
+      </div>
+
+      <Select
+        value={preset || 'any'}
+        onValueChange={handlePresetChange}
+      >
+        <SelectTrigger className="w-full">
+          <SelectValue placeholder="Select date range" />
+        </SelectTrigger>
+
+        <SelectContent>
+          <SelectItem value="any">Any Time</SelectItem>
+          <SelectItem value="today">Today</SelectItem>
+          <SelectItem value="yesterday">Yesterday</SelectItem>
+          <SelectItem value="7d">Last 7 Days</SelectItem>
+          <SelectItem value="30d">Last 30 Days</SelectItem>
+          <SelectItem value="thisMonth">
+            This Month - {format(today, 'MMM')}
           </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  </div>
-);
+          <SelectItem value="previousMonth">
+            Previous Month - {format(previousMonth, 'MMM')}
+          </SelectItem>
+          <SelectItem value="12m">Last 12 Months</SelectItem>
+          <SelectItem value="custom">Custom</SelectItem>
+        </SelectContent>
+      </Select>
 
-/* -------------------------------------------------------
-   SINGLE SELECT FILTER
-------------------------------------------------------- */
+      <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full justify-start gap-2 font-normal"
+          >
+            <CalendarDays className="size-4 shrink-0" />
 
-const FilterSelect = ({
-  label,
-  value,
-  onChange,
-  options = [],
-}) => (
-  <div className="flex flex-col gap-2 px-5">
-    <FilterLabel>{label}</FilterLabel>
+            {date?.from ? (
+              date?.to ? (
+                <span className="truncate">
+                  {format(date.from, 'LLL dd, y')} -{' '}
+                  {format(date.to, 'LLL dd, y')}
+                </span>
+              ) : (
+                <span className="truncate">
+                  {format(date.from, 'LLL dd, y')}
+                </span>
+              )
+            ) : (
+              <span className="text-muted-foreground">
+                Select custom date range
+              </span>
+            )}
+          </Button>
+        </PopoverTrigger>
 
-    <Select
-      value={String(value || 'all')}
-      onValueChange={onChange}
-    >
-      <SelectTrigger className="w-full">
-        <SelectValue
-          placeholder={`Select ${label.replace(/^Select /, '').toLowerCase()}`}
-        />
-      </SelectTrigger>
+        <PopoverContent className="w-auto p-0" align="start">
+          <Calendar
+            mode="range"
+            defaultMonth={date?.from}
+            selected={date}
+            onSelect={(nextRange) => {
+              const range = nextRange || {
+                from: undefined,
+                to: undefined,
+              };
 
-      <SelectContent>
-        <SelectItem value="all">All</SelectItem>
+              setDate(range);
+              setPreset(
+                range.from && range.to
+                  ? detectDatePreset(range)
+                  : 'custom'
+              );
 
-        {options.map((option) => {
-          const optionValue = getOptionValue(option);
-          const optionLabel = getOptionLabel(option);
-
-          if (!optionValue || optionValue === 'all') return null;
-
-          return (
-            <SelectItem
-              key={optionValue}
-              value={optionValue}
-            >
-              {optionLabel}
-            </SelectItem>
-          );
-        })}
-      </SelectContent>
-    </Select>
-  </div>
-);
+              if (range.from && range.to) {
+                setCalendarOpen(false);
+              }
+            }}
+            numberOfMonths={2}
+          />
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+};
 
 /* -------------------------------------------------------
    MULTI SELECT FILTER
@@ -269,18 +362,18 @@ const MultiFilterSelect = ({
     <FilterLabel>{label}</FilterLabel>
 
     <MultiSelect
-      options={options}
-      value={(value || []).map(String)}
-      onValueChange={(values) =>
-        onChange?.(values.map(String))
-      }
+      options={options.map((option) => ({
+        ...option,
+        value: String(getOptionValue(option)),
+        label: getOptionLabel(option),
+      }))}
+      value={(Array.isArray(value) ? value : []).map(String)}
+      onValueChange={(values) => onChange?.(values.map(String))}
       placeholder={placeholder || `Select ${label.toLowerCase()}`}
       searchPlaceholder={
         searchPlaceholder || `Search ${label.toLowerCase()}...`
       }
-      emptyMessage={
-        emptyMessage || `No ${label.toLowerCase()} found.`
-      }
+      emptyMessage={emptyMessage || `No ${label.toLowerCase()} found.`}
       className="w-full"
       disabled={disabled}
     />
@@ -322,13 +415,24 @@ const QuantityRangeFilter = ({
   </div>
 );
 
+const normalizeFilterValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter(Boolean);
+  }
+
+  if (value === undefined || value === null || value === '' || value === 'all') {
+    return [];
+  }
+
+  return [String(value)];
+};
 /* -------------------------------------------------------
    PRODUCTION FILTER SHEET
 ------------------------------------------------------- */
 
 export function ProductionClientFiltersSheet({
   trigger,
-
+  onSaveReportTemplate,
   createdFrom,
   setCreatedFrom,
   createdTo,
@@ -398,23 +502,23 @@ export function ProductionClientFiltersSheet({
   );
 
   const [draftCreatedBy, setDraftCreatedBy] = useState(
-    createdByFilter || 'all'
+    () => normalizeFilterValues(createdByFilter)
   );
 
   const [draftUpdatedBy, setDraftUpdatedBy] = useState(
-    updatedByFilter || 'all'
+    () => normalizeFilterValues(updatedByFilter)
   );
 
   const [draftShift, setDraftShift] = useState(
-    shiftFilter || 'all'
+    () => normalizeFilterValues(shiftFilter)
   );
 
   const [draftItem, setDraftItem] = useState(
-    itemFilter || 'all'
+    () => normalizeFilterValues(itemFilter)
   );
 
   const [draftMachine, setDraftMachine] = useState(
-    machineFilter || 'all'
+    () => normalizeFilterValues(machineFilter)
   );
 
   const [draftDepartments, setDraftDepartments] = useState(
@@ -437,7 +541,6 @@ export function ProductionClientFiltersSheet({
   const [loadingStaff, setLoadingStaff] = useState(false);
 
   const departmentKey = draftDepartments.map(String).join(',');
-
   /* FETCH CREATED/UPDATED USERS */
 
   useEffect(() => {
@@ -622,12 +725,12 @@ export function ProductionClientFiltersSheet({
     setUpdatedDate(toDateRange(updatedFrom, updatedTo));
     setProductionDate(toDateRange(productionFrom, productionTo));
 
-    setDraftCreatedBy(createdByFilter || 'all');
-    setDraftUpdatedBy(updatedByFilter || 'all');
+    setDraftCreatedBy(normalizeFilterValues(createdByFilter));
+    setDraftUpdatedBy(normalizeFilterValues(updatedByFilter));
 
-    setDraftShift(shiftFilter || 'all');
-    setDraftItem(itemFilter || 'all');
-    setDraftMachine(machineFilter || 'all');
+    setDraftShift(normalizeFilterValues(shiftFilter));
+    setDraftItem(normalizeFilterValues(itemFilter));
+    setDraftMachine(normalizeFilterValues(machineFilter));
 
     setDraftDepartments(departmentFilters || []);
     setDraftStaff(staffFilters || []);
@@ -660,12 +763,12 @@ export function ProductionClientFiltersSheet({
     setUpdatedDate({ from: undefined, to: undefined });
     setProductionDate({ from: undefined, to: undefined });
 
-    setDraftCreatedBy('all');
-    setDraftUpdatedBy('all');
+    setDraftCreatedBy([]);
+    setDraftUpdatedBy([]);
 
-    setDraftShift('all');
-    setDraftItem('all');
-    setDraftMachine('all');
+    setDraftShift([]);
+    setDraftItem([]);
+    setDraftMachine([]);
 
     setDraftDepartments([]);
     setDraftStaff([]);
@@ -682,12 +785,12 @@ export function ProductionClientFiltersSheet({
     setProductionFrom?.('');
     setProductionTo?.('');
 
-    setCreatedByFilter?.('');
-    setUpdatedByFilter?.('');
+    setCreatedByFilter?.([]);
+    setUpdatedByFilter?.([]);
 
-    setShiftFilter?.('all');
-    setItemFilter?.('all');
-    setMachineFilter?.('all');
+    setShiftFilter?.([]);
+    setItemFilter?.([]);
+    setMachineFilter?.([]);
 
     setDepartmentFilters?.([]);
     setStaffFilters?.([]);
@@ -715,13 +818,8 @@ export function ProductionClientFiltersSheet({
     setProductionFrom?.(toDateString(productionDate?.from));
     setProductionTo?.(toDateString(productionDate?.to));
 
-    setCreatedByFilter?.(
-      draftCreatedBy === 'all' ? '' : draftCreatedBy
-    );
-
-    setUpdatedByFilter?.(
-      draftUpdatedBy === 'all' ? '' : draftUpdatedBy
-    );
+    setCreatedByFilter?.(draftCreatedBy);
+    setUpdatedByFilter?.(draftUpdatedBy);
 
     setShiftFilter?.(draftShift);
     setItemFilter?.(draftItem);
@@ -733,7 +831,39 @@ export function ProductionClientFiltersSheet({
     setQuantityMin?.(draftQuantityMin);
     setQuantityMax?.(draftQuantityMax);
 
+    handleSearch?.(searchInput);
+
     setOpen(false);
+  };
+
+  const handleReportTemplate = () => {
+    const draftFilters = {
+      search: searchInput?.trim() || '',
+
+      productionFrom: toDateString(productionDate?.from),
+      productionTo: toDateString(productionDate?.to),
+
+      shift: draftShift,
+      item: draftItem,
+      machine: draftMachine,
+
+      departments: draftDepartments,
+      staff: draftStaff,
+
+      quantityMin: draftQuantityMin,
+      quantityMax: draftQuantityMax,
+
+      createdFrom: toDateString(createdDate?.from),
+      createdTo: toDateString(createdDate?.to),
+      createdBy: draftCreatedBy,
+
+      updatedFrom: toDateString(updatedDate?.from),
+      updatedTo: toDateString(updatedDate?.to),
+      updatedBy: draftUpdatedBy,
+    };
+
+    setOpen(false);
+    onSaveReportTemplate?.(draftFilters);
   };
 
   /* -------------------------------------------------------
@@ -753,8 +883,8 @@ export function ProductionClientFiltersSheet({
           <SheetTitle>Filter Production</SheetTitle>
         </SheetHeader>
 
-        <SheetBody className="py-0">
-          <ScrollArea className="h-[calc(100dvh-11.5rem)]">
+        <SheetBody className="flex-1 min-h-0 overflow-hidden py-0">
+          <ScrollArea className="h-full">
             {/* SEARCH */}
 
             <div className="px-5 pt-5">
@@ -825,7 +955,7 @@ export function ProductionClientFiltersSheet({
                 setDate={setProductionDate}
               />
 
-              <FilterSelect
+              <MultiFilterSelect
                 label="Select Shift"
                 value={draftShift}
                 onChange={setDraftShift}
@@ -833,20 +963,45 @@ export function ProductionClientFiltersSheet({
                   value: String(shift.id),
                   label: getShiftLabel(shift),
                 }))}
+                placeholder="Select shifts"
+                searchPlaceholder="Search shifts..."
               />
 
-              <FilterSelect
+              <MultiFilterSelect
+                label="Machine"
+                value={draftMachine}
+                onChange={setDraftMachine}
+                options={machines.map((machine) => {
+                  const machineName =
+                    machine.name || machine.machineName || '';
+
+                  const machineNumber =
+                    machine.machineNumber || machine.machineNo || '';
+
+                  return {
+                    value: String(machine.id),
+                    label: machineNumber
+                      ? `${machineName} - ${machineNumber}`
+                      : machineName,
+                  };
+                })}
+                placeholder="Select machines"
+                searchPlaceholder="Search machines..."
+              />
+              <MultiFilterSelect
                 label="Item"
                 value={draftItem}
                 onChange={setDraftItem}
                 options={items}
+                placeholder="Select items"
+                searchPlaceholder="Search items..."
               />
 
-              <FilterSelect
-                label="Machine"
-                value={draftMachine}
-                onChange={setDraftMachine}
-                options={machines}
+              <QuantityRangeFilter
+                min={draftQuantityMin}
+                max={draftQuantityMax}
+                onMinChange={setDraftQuantityMin}
+                onMaxChange={setDraftQuantityMax}
               />
 
               <MultiFilterSelect
@@ -863,9 +1018,8 @@ export function ProductionClientFiltersSheet({
                     `Department #${department.id}`,
                   value: String(department.id),
                 }))}
-                placeholder="All"
+                placeholder="Select departments"
                 searchPlaceholder="Search departments..."
-                emptyMessage="No departments found."
               />
 
               <MultiFilterSelect
@@ -888,12 +1042,7 @@ export function ProductionClientFiltersSheet({
                 disabled={!draftDepartments.length || loadingStaff}
               />
 
-              <QuantityRangeFilter
-                min={draftQuantityMin}
-                max={draftQuantityMax}
-                onMinChange={setDraftQuantityMin}
-                onMaxChange={setDraftQuantityMax}
-              />
+
             </div>
 
             <div className="my-5 border-b border-border" />
@@ -907,11 +1056,16 @@ export function ProductionClientFiltersSheet({
                 setDate={setCreatedDate}
               />
 
-              <UserFilter
+              <MultiFilterSelect
                 label="Created By"
                 value={draftCreatedBy}
                 onChange={setDraftCreatedBy}
-                users={users}
+                options={users.map((user) => ({
+                  value: String(user.id),
+                  label: user.name,
+                }))}
+                placeholder="Select users"
+                searchPlaceholder="Search users..."
               />
             </div>
 
@@ -926,32 +1080,45 @@ export function ProductionClientFiltersSheet({
                 setDate={setUpdatedDate}
               />
 
-              <UserFilter
+              <MultiFilterSelect
                 label="Updated By"
                 value={draftUpdatedBy}
                 onChange={setDraftUpdatedBy}
-                users={users}
+                options={users.map((user) => ({
+                  value: String(user.id),
+                  label: user.name,
+                }))}
+                placeholder="Select users"
+                searchPlaceholder="Search users..."
               />
             </div>
           </ScrollArea>
         </SheetBody>
 
-        <SheetFooter className="flex flex-row gap-3 border-t border-border px-5 py-3.5">
-          <Button
-            type="button"
-            variant="outline"
-            className="basis-1/2"
-            onClick={handleReset}
-          >
-            Reset
-          </Button>
+        <SheetFooter className="shrink-0 !flex !flex-col !items-stretch !justify-start gap-2.5 border-t border-border bg-background px-5 py-4 !space-x-0">
+          <div className="grid w-full grid-cols-2 gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={handleReset}
+            >
+              Reset
+            </Button>
+
+            <Button type="button" className="w-full" onClick={handleApply}>
+              Apply
+            </Button>
+          </div>
 
           <Button
             type="button"
-            className="basis-1/2"
-            onClick={handleApply}
+            variant="outline"
+            className="w-full justify-center gap-2 border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary"
+            onClick={handleReportTemplate}
           >
-            Apply
+            <BookmarkPlus className="size-4" />
+            <span>Save as Report Template</span>
           </Button>
         </SheetFooter>
       </SheetContent>

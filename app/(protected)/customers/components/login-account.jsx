@@ -8,7 +8,8 @@ import { useCustomerForm } from '../use-customer-form';
 import { FormRow } from './form-row';
 
 const LoginAccount = () => {
-  const { values, errors, bind, setField } = useCustomerForm();
+  const { isEdit, values, errors, bind, setField } = useCustomerForm();
+  const isExistingUser = isEdit && values.hasUserAccount;
 
   return (
     <Card>
@@ -30,11 +31,26 @@ const LoginAccount = () => {
               <Input type="email" value={values.contactEmail} disabled />
               {errors.contactEmail && <p className="mt-1.5 text-xs text-destructive">{errors.contactEmail}</p>}
             </FormRow>
-            <FormRow label="Password" required error={errors.password}>
-              <Input type="password" autoComplete="new-password" placeholder="Min. 8 characters" {...bind('password')} />
+            <FormRow
+              label="Password"
+              required={!isExistingUser}
+              hint={isExistingUser ? 'Leave blank to keep existing password' : undefined}
+              error={errors.password}
+            >
+              <Input
+                type="password"
+                autoComplete="new-password"
+                placeholder={isExistingUser ? 'Leave blank to keep current password' : 'Min. 8 characters'}
+                {...bind('password')}
+              />
             </FormRow>
-            <FormRow label="Confirm Password" required error={errors.confirmPassword}>
-              <Input type="password" autoComplete="new-password" placeholder="Re-enter password" {...bind('confirmPassword')} />
+            <FormRow label="Confirm Password" required={!isExistingUser || Boolean(values.password)} error={errors.confirmPassword}>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                placeholder="Re-enter password"
+                {...bind('confirmPassword')}
+              />
             </FormRow>
           </>
         )}

@@ -2,7 +2,7 @@
 
 import { Label } from '@/components/ui/label';
 
-// Same row layout as the settings-sidebar cards: label left (max-w-56), control right.
+// Same row layout as the settings-sidebar cards: label left (max-w-56), control right. 
 export function FormRow({ label, required, hint, error, htmlFor, children }) {
   return (
     <div className="w-full">

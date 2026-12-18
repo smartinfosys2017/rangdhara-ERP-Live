@@ -1,26 +1,25 @@
 'use client';
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { SelectSearch } from '@/components/ui/select-search';
 
-export function SelectField({ value, onChange, options, placeholder = 'Select', disabled = false }) {
+export function SelectField({
+  value,
+  onChange,
+  options,
+  placeholder = 'Select',
+  searchPlaceholder = 'Search...',
+  disabled = false,
+  className,
+}) {
   return (
-    <Select value={value || undefined} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger>
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((o) => (
-          <SelectItem key={o.value} value={o.value}>
-            {o.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <SelectSearch
+      value={value || ''}
+      onValueChange={(v) => onChange?.(v)}
+      options={options}
+      placeholder={placeholder}
+      searchPlaceholder={searchPlaceholder}
+      disabled={disabled}
+      className={className}
+    />
   );
 }

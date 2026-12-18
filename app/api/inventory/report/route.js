@@ -124,6 +124,16 @@ const normalizeFilterOptions = (rawFilterOptions) => {
   }
 
   const normalizeUserFilter = (val) => {
+    if (Array.isArray(val)) {
+      return [
+        ...new Set(
+          val
+            .map((item) => String(item ?? "").trim())
+            .filter((item) => item && item.toLowerCase() !== "all"),
+        ),
+      ];
+    }
+
     const str = String(val ?? "").trim();
     return str.toLowerCase() === "all" ? "" : str;
   };
@@ -261,6 +271,13 @@ const normalizeReportPayload = (body) => {
     data.isDefault = body.isDefault;
   }
 
+  if (body.isProduction !== undefined) {
+    if (typeof body.isProduction !== "boolean") {
+      return { error: "isProduction must be a boolean." };
+    }
+    data.isProduction = body.isProduction;
+  }
+
   if (body.status !== undefined) {
     if (typeof body.status !== "boolean") {
       return { error: "status must be a boolean." };
@@ -285,13 +302,16 @@ export async function GET(request) {
     const id = searchParams.get("id")?.trim();
     const moduleName = searchParams.get("moduleName")?.trim();
     const includeInactive = searchParams.get("includeInactive") === "true";
-
+    const isProduction = searchParams.has("isProduction")
+      ? searchParams.get("isProduction") === "true"
+      : moduleName === "Production";
     const where = {
       deletedAt: null,
       OR: [{ createby: userId }, { isPublic: true }],
       ...(includeInactive ? {} : { status: true }),
       ...(moduleName ? { moduleName } : {}),
       ...(id ? { id } : {}),
+      isProduction,
     };
 
     const reports = await prisma.report.findMany({
@@ -310,9 +330,9 @@ export async function GET(request) {
 
     const users = userIds.length
       ? await prisma.user.findMany({
-          where: { id: { in: userIds } },
-          select: { id: true, name: true, email: true },
-        })
+        where: { id: { in: userIds } },
+        select: { id: true, name: true, email: true },
+      })
       : [];
 
     const userMap = new Map(
@@ -406,6 +426,7 @@ export async function POST(request) {
     data.isPublic = data.isPublic ?? false;
     data.isDefault = data.isDefault ?? false;
     data.status = data.status ?? true;
+    data.isProduction = data.isProduction ?? data.moduleName === "Production";
 
     const report = await prisma.$transaction(async (tx) => {
       // Only one default personal template per user and module.
@@ -523,6 +544,9 @@ export async function PUT(request) {
     }
 
     const nextModuleName = data.moduleName ?? existingReport.moduleName;
+    if (data.moduleName !== undefined && data.isProduction === undefined) {
+      data.isProduction = data.moduleName === "Production";
+    }
     const nextName = data.name ?? existingReport.name;
     const nextIsDefault = data.isDefault ?? existingReport.isDefault;
 

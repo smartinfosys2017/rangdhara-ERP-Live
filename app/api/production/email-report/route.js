@@ -73,6 +73,13 @@ const getMachineName = (item) => item?.machine?.machineName || "-";
 const getMachineNumber = (item) => item?.machine?.machineNumber || "-";
 const getItemName = (item) => item?.item?.ItemName || "-";
 
+function getMachineHeading(item) {
+    const name = item?.machine?.machineName || "Unknown Machine";
+    const number = item?.machine?.machineNumber || "";
+    const code = item?.machine?.machineCode || "";
+    return `${name}${number ? ` - ${number}` : ""}${code ? ` (${code})` : ""}`;
+}
+
 // ---------------------------------------------------
 // CUSTOM FIELDS (same helpers as the list page)
 // ---------------------------------------------------
@@ -191,15 +198,16 @@ async function buildUserNameMap(records) {
 // DEPARTMENT, STAFF AND UNIT NAMES
 // ---------------------------------------------------
 
-async function buildLookups(records) {
+async function buildLookups(records, extraUnitIds = []) {
     const collect = (getValues) => [
         ...new Set(records.flatMap(getValues).filter(Boolean).map(String)),
     ];
 
     const departmentIds = collect((r) => r.departmentIds || []);
     const staffIds = collect((r) => r.staffIds || []);
-    const unitIds = collect((r) => [r.item?.Unitid]);
-
+    const unitIds = [
+        ...new Set([...collect((r) => [r.item?.Unitid]), ...extraUnitIds.map(String)]),
+    ];
     const departmentType = getModelIdType("Department");
     const staffType = getModelIdType("StaffUser");
 
@@ -318,6 +326,70 @@ async function findDepartmentStaffMatchIds(keyword) {
 // ---------------------------------------------------
 // POST
 // ---------------------------------------------------
+const buildCell = (item, id, lookups, resolveUser, names) => {
+    switch (id) {
+        case "productionDate":
+            return formatDate(item.productionDate);
+        case "shiftName":
+            return getShiftName(item);
+        case "machineName":
+            return getMachineName(item);
+        case "machineNumber":
+            return getMachineNumber(item);
+        case "itemName":
+            return getItemName(item);
+        case "unitName": {
+            const unit = lookups.unitMap.get(String(item.item?.Unitid));
+            return unit?.unitName || unit?.abbreviation || "-";
+        }
+        case "productionQuantity":
+            return item.productionQuantity != null
+                ? Number(item.productionQuantity)
+                : 0;
+        case "primaryQuantity":
+            return item.productionQuantity != null
+                ? `${item.productionQuantity} ${lookups.unitMap.get(String(item.item?.Unitid))?.abbreviation || ""}`.trim()
+                : "-";
+        case "departmentNames":
+            return names.department(item);
+        case "staffNames":
+            return names.staff(item);
+        case "remarks":
+            return item.remarks || "-";
+        case "createdAt":
+            return formatDate(item.createdAt);
+        case "createdByName":
+            return resolveUser(item[CREATED_BY_FIELD]);
+        case "updatedAt":
+            return formatDate(item.updatedAt);
+        case "updatedByName":
+            return resolveUser(item[UPDATED_BY_FIELD]);
+        default: {
+            if (id.startsWith("displayQuantities.")) {
+                const unitId = id.replace("displayQuantities.", "");
+                const quantities = item.displayQuantities;
+                const value =
+                    quantities && typeof quantities === "object" && !Array.isArray(quantities)
+                        ? quantities[unitId]
+                        : undefined;
+
+                if (value === undefined || value === null || value === "") return "-";
+
+                const abbreviation = lookups.unitMap.get(unitId)?.abbreviation || "";
+
+                return `${value}${abbreviation ? ` ${abbreviation}` : ""}`;
+            }
+
+            if (id.startsWith("customFields.")) {
+                const key = id.replace("customFields.", "");
+
+                return formatCustomFieldValue(parseCustomFields(item.customFields)[key]);
+            }
+
+            return "-";
+        }
+    }
+};
 
 export async function POST(request) {
     try {
@@ -345,8 +417,23 @@ export async function POST(request) {
             attachExcel = true,
             selectedIds = [],
             filters = {},
+            groupedByMachine = false,
         } = body;
+        const columns = Array.isArray(body.columns)
+            ? [...new Set(body.columns.filter((id) => typeof id === "string" && id && id !== "id"))]
+            : [];
 
+        const columnLabels =
+            body.columnLabels && typeof body.columnLabels === "object" && !Array.isArray(body.columnLabels)
+                ? body.columnLabels
+                : {};
+
+        if (attachExcel && columns.length === 0) {
+            return NextResponse.json(
+                { success: false, message: "Please select at least one column." },
+                { status: 400 },
+            );
+        }
         const recipientEmails = normalizeRecipients(recipients ?? to);
 
         if (recipientEmails.length === 0) {
@@ -414,13 +501,80 @@ export async function POST(request) {
             .trim()
             .toLowerCase();
 
-        const createdBy = String(filters?.createdBy ?? "").trim();
-        const updatedBy = String(filters?.updatedBy ?? "").trim();
+        const parseFilterIdList = (val) => {
+            if (Array.isArray(val)) {
+                return [...new Set(val.map((id) => String(id).trim()).filter((id) => id && id !== "all"))];
+            }
+            return [
+                ...new Set(
+                    String(val ?? "")
+                        .split(",")
+                        .map((id) => id.trim())
+                        .filter((id) => id && id !== "all"),
+                ),
+            ];
+        };
+
+        const createdByIds = parseFilterIdList(filters?.createdBy);
+        const updatedByIds = parseFilterIdList(filters?.updatedBy);
 
         const createdFrom = parseDate(filters?.createdFrom, "createdFrom");
         const createdTo = endOfDateExclusive(filters?.createdTo, "createdTo");
         const updatedFrom = parseDate(filters?.updatedFrom, "updatedFrom");
         const updatedTo = endOfDateExclusive(filters?.updatedTo, "updatedTo");
+        const productionFrom = parseDate(filters?.productionFrom, "productionFrom");
+        const productionTo = endOfDateExclusive(filters?.productionTo, "productionTo");
+
+        const shiftIds = parseFilterIdList(filters?.shiftId);
+        const machineIds = parseFilterIdList(filters?.machineId);
+        const itemIds = parseFilterIdList(filters?.itemId);
+
+        const departmentIds = parseFilterIdList(filters?.departmentIds);
+        const staffIds = parseFilterIdList(filters?.staffIds);
+
+        const minQuantity =
+            filters?.quantityMin !== undefined &&
+            filters?.quantityMin !== null &&
+            String(filters.quantityMin).trim() !== ""
+                ? Number(filters.quantityMin)
+                : null;
+        const maxQuantity =
+            filters?.quantityMax !== undefined &&
+            filters?.quantityMax !== null &&
+            String(filters.quantityMax).trim() !== ""
+                ? Number(filters.quantityMax)
+                : null;
+
+        if (productionFrom && productionTo && productionFrom >= productionTo) {
+            return NextResponse.json(
+                { success: false, message: "The production date range is invalid." },
+                { status: 400 },
+            );
+        }
+
+        if (
+            (minQuantity !== null && (!Number.isFinite(minQuantity) || minQuantity < 0)) ||
+            (maxQuantity !== null && (!Number.isFinite(maxQuantity) || maxQuantity < 0))
+        ) {
+            return NextResponse.json(
+                { success: false, message: "Invalid quantity filter." },
+                { status: 400 },
+            );
+        }
+
+        if (
+            minQuantity !== null &&
+            maxQuantity !== null &&
+            minQuantity > maxQuantity
+        ) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "Minimum quantity cannot be greater than maximum quantity.",
+                },
+                { status: 400 },
+            );
+        }
 
         if (createdFrom && createdTo && createdFrom >= createdTo) {
             return NextResponse.json(
@@ -466,6 +620,7 @@ export async function POST(request) {
                 { item: { is: { ItemName: contains } } },
                 { item: { is: { SKU: contains } } },
                 { machine: { is: { machineName: contains } } },
+                { machine: { is: { machineNumber: contains } } },
                 { shift: { is: { name: contains } } },
                 ...(customFieldIds.length ? [{ id: { in: customFieldIds } }] : []),
                 ...(matches.departmentIds.length
@@ -487,8 +642,38 @@ export async function POST(request) {
             where.id = { in: selectedIds };
         }
 
-        if (createdBy) where[CREATED_BY_FIELD] = createdBy;
-        if (updatedBy) where[UPDATED_BY_FIELD] = updatedBy;
+        if (createdByIds.length > 0) where[CREATED_BY_FIELD] = { in: createdByIds };
+        if (updatedByIds.length > 0) where[UPDATED_BY_FIELD] = { in: updatedByIds };
+
+        if (shiftIds.length > 0) where.shiftId = { in: shiftIds };
+        if (machineIds.length > 0) where.machineId = { in: machineIds };
+        if (itemIds.length > 0) where.itemId = { in: itemIds };
+
+        if (departmentIds.length > 0) {
+            where.departmentIds = { hasSome: departmentIds };
+        }
+        if (staffIds.length > 0) {
+            where.staffIds = { hasSome: staffIds };
+        }
+
+        if (productionFrom || productionTo) {
+            where.productionDate = {};
+            if (productionFrom) where.productionDate.gte = productionFrom;
+            if (productionTo) where.productionDate.lt = productionTo;
+        }
+
+        if (
+            (minQuantity !== null && Number.isFinite(minQuantity)) ||
+            (maxQuantity !== null && Number.isFinite(maxQuantity))
+        ) {
+            where.productionQuantity = {};
+            if (minQuantity !== null && Number.isFinite(minQuantity)) {
+                where.productionQuantity.gte = minQuantity;
+            }
+            if (maxQuantity !== null && Number.isFinite(maxQuantity)) {
+                where.productionQuantity.lte = maxQuantity;
+            }
+        }
 
         if (createdFrom || createdTo) {
             where.createdAt = {};
@@ -508,7 +693,14 @@ export async function POST(request) {
             orderBy: [{ createdAt: "desc" }, { id: "asc" }],
             include: {
                 shift: { select: { name: true } },
-                machine: { select: { machineName: true, machineNumber: true } },
+                machine: {
+                    select: {
+                        id: true,
+                        machineName: true,
+                        machineNumber: true,
+                        machineCode: true,
+                    },
+                },
                 item: { select: { ItemName: true, SKU: true, Unitid: true } },
             },
         });
@@ -523,9 +715,13 @@ export async function POST(request) {
             );
         }
 
+        const displayUnitIds = columns
+            .filter((id) => id.startsWith("displayQuantities."))
+            .map((id) => id.replace("displayQuantities.", ""));
+
         const [userNames, lookups] = await Promise.all([
             buildUserNameMap(productions),
-            buildLookups(productions),
+            buildLookups(productions, displayUnitIds),
         ]);
 
         const resolveUser = (value) =>
@@ -555,70 +751,139 @@ export async function POST(request) {
         let fileName = null;
 
         if (attachExcel) {
-            const customKeys = getCustomFieldKeys(productions);
+            const labelOf = (id) => columnLabels[id] || id;
+            const headers = columns.map(labelOf);
 
-            const rows = productions.map((item) => {
-                const customFields = parseCustomFields(item.customFields);
-
-                const customFieldColumns = Object.fromEntries(
-                    customKeys.map((key) => [
-                        formatCustomFieldLabel(key),
-                        formatCustomFieldValue(customFields[key]),
-                    ]),
-                );
-
-                return {
-                    // ID: item.id,
-                    "Production Date": formatDate(item.productionDate),
-                    Shift: getShiftName(item),
-                    "Machine": getMachineName(item),
-                    "Machine Number": getMachineNumber(item),
-                    "Item": getItemName(item),
-                    "Production Quantity": item.productionQuantity + " " + getUnitAbbreviation(item) ?? "",
-                    // Unit: getUnitAbbreviation(item) || "-",
-                    Department: getDepartmentNames(item),
-                    Staff: getStaffNames(item),
-                    Remarks: item.remarks ?? "",
-
-                    // All custom field columns have a separate prefix
-                    ...customFieldColumns,
-
-                    Status: item.status ? "Active" : "Inactive",
-                    "Created Date": formatDate(item.createdAt),
-                    "Created By": resolveUser(item[CREATED_BY_FIELD]),
-                    "Updated Date": formatDate(item.updatedAt),
-                    "Updated By": resolveUser(item[UPDATED_BY_FIELD]),
-                };
-            });
-
-            // Create worksheet only after final row data is logged.
-            const worksheet = XLSX.utils.json_to_sheet(rows);
-
-            const headers = Object.keys(rows[0] || {});
-
-            worksheet["!cols"] = headers.map((header) => ({
-                wch: Math.min(
-                    40,
-                    Math.max(
-                        12,
-                        header.length + 2,
-                        ...rows.map((row) => String(row[header] ?? "").length + 2),
-                    ),
-                ),
-            }));
-
+            const names = { department: getDepartmentNames, staff: getStaffNames };
             const workbook = XLSX.utils.book_new();
 
-            XLSX.utils.book_append_sheet(workbook, worksheet, "Production");
+            if (groupedByMachine) {
+                const groupsMap = new Map();
+
+                productions.forEach((item) => {
+                    const key = String(
+                        item.machineId || item.machine?.id || getMachineHeading(item),
+                    );
+                    if (!groupsMap.has(key)) {
+                        groupsMap.set(key, {
+                            heading: getMachineHeading(item),
+                            rows: [],
+                            totals: new Map(),
+                        });
+                    }
+
+                    const group = groupsMap.get(key);
+                    group.rows.push(item);
+
+                    const itemName = getItemName(item);
+                    const unit = lookups.unitMap.get(String(item.item?.Unitid));
+                    const unitName = unit?.unitName || unit?.abbreviation || "-";
+                    const totalKey = `${itemName}|||${unitName}`;
+
+                    const current = group.totals.get(totalKey) || {
+                        itemName,
+                        unitName,
+                        quantity: 0,
+                    };
+                    current.quantity += Number(item.productionQuantity || 0);
+                    group.totals.set(totalKey, current);
+                });
+
+                const sheetRows = [];
+                const merges = [];
+                const lastCol = Math.max(columns.length - 1, 0);
+
+                Array.from(groupsMap.values()).forEach((group) => {
+                    const headingIndex = sheetRows.length;
+                    sheetRows.push([group.heading]);
+                    if (lastCol > 0) {
+                        merges.push({
+                            s: { r: headingIndex, c: 0 },
+                            e: { r: headingIndex, c: lastCol },
+                        });
+                    }
+
+                    sheetRows.push(headers);
+
+                    group.rows.forEach((item) => {
+                        sheetRows.push(
+                            columns.map((id) =>
+                                buildCell(item, id, lookups, resolveUser, names),
+                            ),
+                        );
+                    });
+
+                    const totalText = Array.from(group.totals.values())
+                        .map(
+                            (total) =>
+                                `${Number(total.quantity.toFixed(3))} ${total.itemName} (${total.unitName})`,
+                        )
+                        .join(", ");
+
+                    const totalIndex = sheetRows.length;
+                    sheetRows.push([`Total: ${totalText}`]);
+                    if (lastCol > 0) {
+                        merges.push({
+                            s: { r: totalIndex, c: 0 },
+                            e: { r: totalIndex, c: lastCol },
+                        });
+                    }
+
+                    sheetRows.push([]);
+                });
+
+                const worksheet = XLSX.utils.aoa_to_sheet(sheetRows);
+                worksheet["!merges"] = merges;
+                worksheet["!cols"] = headers.map((header, idx) => ({
+                    wch: Math.min(
+                        40,
+                        Math.max(
+                            12,
+                            header.length + 2,
+                            ...sheetRows.map((r) => String(r?.[idx] ?? "").length + 2),
+                        ),
+                    ),
+                }));
+
+                XLSX.utils.book_append_sheet(workbook, worksheet, "Production Grouped");
+
+                fileName = `production-grouped-by-machine-${new Date()
+                    .toISOString()
+                    .slice(0, 10)}.xlsx`;
+            } else {
+                const rows = productions.map((item) =>
+                    Object.fromEntries(
+                        columns.map((id) => [
+                            labelOf(id),
+                            buildCell(item, id, lookups, resolveUser, names),
+                        ]),
+                    ),
+                );
+
+                const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
+
+                worksheet["!cols"] = headers.map((header) => ({
+                    wch: Math.min(
+                        40,
+                        Math.max(
+                            12,
+                            header.length + 2,
+                            ...rows.map((row) => String(row[header] ?? "").length + 2),
+                        ),
+                    ),
+                }));
+
+                XLSX.utils.book_append_sheet(workbook, worksheet, "Production");
+
+                fileName = `production-report-${new Date()
+                    .toISOString()
+                    .slice(0, 10)}.xlsx`;
+            }
 
             const excelBuffer = XLSX.write(workbook, {
                 type: "buffer",
                 bookType: "xlsx",
             });
-
-            fileName = `production-report-${new Date()
-                .toISOString()
-                .slice(0, 10)}.xlsx`;
 
             attachments = [
                 {
@@ -652,7 +917,7 @@ export async function POST(request) {
 
         const emailHtml = `
       <div style="font-family:Arial,sans-serif;color:#333;line-height:1.7">
-        <h2 style="margin-bottom:16px">Production Report</h2>
+        <h2 style="margin-bottom:16px">${groupedByMachine ? "Production Data Grouped by Machine" : "Production Report"}</h2>
 
         <p>${safeMessage}</p>
 

@@ -73,7 +73,7 @@ function DateField({
     value,
     onChange,
     disabled = false,
-    placeholder = "Pick a date",
+    placeholder = "Select date",
     fromYear = 1940,
     toYear = new Date().getFullYear(),
 }) {

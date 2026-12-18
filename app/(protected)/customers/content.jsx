@@ -1,14 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { cn } from '@/lib/utils';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { useScrollPosition } from '@/hooks/use-scroll-position';
-import { useSettings } from '@/providers/settings-provider';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Scrollspy } from '@/components/ui/scrollspy';
-import { CustomerFormSidebar } from './customer-sidebar';
+import { CUSTOMER_SIDEBAR_SECTIONS, CustomerFormSidebar } from './customer-sidebar';
 import {
   BuySupplyAddresses,
   CompanyAddress,
@@ -19,32 +15,37 @@ import {
 } from './components';
 import { CustomerFormProvider, useCustomerForm } from './use-customer-form';
 
-const stickySidebarClasses = {
-  'demo1-layout': 'top-[calc(var(--header-height)+1rem)]',
-  'demo2-layout': 'top-[calc(var(--header-height)+1rem)]',
-  'demo3-layout': 'top-[calc(var(--header-height)+var(--navbar-height)+1rem)]',
-  'demo4-layout': 'top-[3rem]',
-  'demo5-layout': 'top-[calc(var(--header-height)+1.5rem)]',
-  'demo6-layout': 'top-[3rem]',
-  'demo7-layout': 'top-[calc(var(--header-height)+1rem)]',
-  'demo8-layout': 'top-[3rem]',
-  'demo9-layout': 'top-[calc(var(--header-height)+1rem)]',
-  'demo10-layout': 'top-[1.5rem]',
-};
+function findScrollContainer(element) {
+  let current = element?.parentElement;
+  while (current && current !== document.body && current !== document.documentElement) {
+    const style = window.getComputedStyle(current);
+    const overflowY = style.overflowY;
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      current.scrollHeight > current.clientHeight + 2
+    ) {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return null;
+}
 
-function SaveBar({ onSubmit }) {
-  const { validate, toPayload, reset, errors } = useCustomerForm();
+function SaveBar({ onSubmit, onValidationError }) {
+  const { isEdit, validate, toPayload, reset, errors } = useCustomerForm();
   const [saving, setSaving] = useState(false);
   const [serverError, setServerError] = useState('');
   const errorCount = Object.values(errors).filter(Boolean).length;
 
   const handleSave = async () => {
     setServerError('');
-    if (!validate()) return;
+    if (!validate()) {
+      onValidationError?.();
+      return;
+    }
     try {
       setSaving(true);
       await onSubmit?.(toPayload());
-      reset();
     } catch (err) {
       setServerError(err?.message || 'Something went wrong while saving.');
     } finally {
@@ -56,14 +57,21 @@ function SaveBar({ onSubmit }) {
     <Card>
       <CardContent className="flex items-center justify-between flex-wrap gap-2.5 py-4">
         <span className="text-sm text-destructive">
-          {serverError || (errorCount > 0 ? `Please fix ${errorCount} highlighted field${errorCount > 1 ? 's' : ''}.` : '')}
+          {serverError ||
+            (errorCount > 0
+              ? `Please fix ${errorCount} highlighted field${errorCount > 1 ? 's' : ''}.`
+              : '')}
         </span>
         <div className="flex items-center gap-2.5">
           <Button type="button" variant="outline" onClick={reset} disabled={saving}>
             Reset
           </Button>
           <Button type="button" onClick={handleSave} disabled={saving}>
-            {saving ? 'Saving…' : 'Save Customer / Vendor'}
+            {saving
+              ? 'Saving…'
+              : isEdit
+                ? 'Update Customer'
+                : 'Save Customer'}
           </Button>
         </div>
       </CardContent>
@@ -71,47 +79,144 @@ function SaveBar({ onSubmit }) {
   );
 }
 
-export function CustomerFormContent({ onSubmit }) {
+export function CustomerFormContent({ initialCustomer = null, onSubmit }) {
   const isMobile = useIsMobile();
-  const { settings } = useSettings();
-  const [sidebarSticky, setSidebarSticky] = useState(false);
+  const containerRef = useRef(null);
+  const scrollContainerRef = useRef(null);
+  const programmaticUntilRef = useRef(0);
+  const [activeSection, setActiveSection] = useState('company_basic');
 
-  const parentRef = useRef(document);
-  const scrollPosition = useScrollPosition({ targetRef: parentRef });
+  const updateActiveOnScroll = useCallback(() => {
+    if (Date.now() < programmaticUntilRef.current) return;
 
-  useEffect(() => {
-    const scrollableElement = document.getElementById('scrollable_content');
-    if (scrollableElement) parentRef.current = scrollableElement;
+    const scrollEl = scrollContainerRef.current;
+    const containerTop = scrollEl ? scrollEl.getBoundingClientRect().top : 0;
+    const scrollTop = scrollEl
+      ? scrollEl.scrollTop
+      : window.scrollY || document.documentElement.scrollTop;
+    const scrollHeight = scrollEl
+      ? scrollEl.scrollHeight
+      : document.documentElement.scrollHeight;
+    const clientHeight = scrollEl ? scrollEl.clientHeight : window.innerHeight;
+
+    if (scrollTop + clientHeight >= scrollHeight - 8) {
+      setActiveSection(CUSTOMER_SIDEBAR_SECTIONS[CUSTOMER_SIDEBAR_SECTIONS.length - 1]);
+      return;
+    }
+
+    const threshold = containerTop + 140;
+    let current = CUSTOMER_SIDEBAR_SECTIONS[0];
+
+    for (const id of CUSTOMER_SIDEBAR_SECTIONS) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= threshold) {
+        current = id;
+      }
+    }
+
+    setActiveSection(current);
   }, []);
 
   useEffect(() => {
-    setSidebarSticky(scrollPosition > 100);
-  }, [scrollPosition]);
+    const setupScrollListener = () => {
+      const scrollEl = findScrollContainer(containerRef.current);
+      scrollContainerRef.current = scrollEl;
+      const target = scrollEl || window;
 
-  const stickyClass = settings?.layout
-    ? stickySidebarClasses[settings?.layout] || 'top-[calc(var(--header-height)+1rem)]'
-    : 'top-[calc(var(--header-height)+1rem)]';
+      target.addEventListener('scroll', updateActiveOnScroll, { passive: true });
+      window.addEventListener('resize', updateActiveOnScroll, { passive: true });
+
+      return () => {
+        target.removeEventListener('scroll', updateActiveOnScroll);
+        window.removeEventListener('resize', updateActiveOnScroll);
+      };
+    };
+
+    const cleanup = setupScrollListener();
+    const timer = setTimeout(updateActiveOnScroll, 100);
+
+    return () => {
+      clearTimeout(timer);
+      cleanup();
+    };
+  }, [updateActiveOnScroll]);
+
+  const scrollToSection = useCallback((sectionId) => {
+    const targetEl = document.getElementById(sectionId);
+    if (!targetEl) return;
+
+    setActiveSection(sectionId);
+    programmaticUntilRef.current = Date.now() + 700;
+
+    const scrollEl = findScrollContainer(containerRef.current);
+    scrollContainerRef.current = scrollEl;
+
+    const offset = 24;
+    if (scrollEl) {
+      const containerTop = scrollEl.getBoundingClientRect().top;
+      const targetTop = targetEl.getBoundingClientRect().top;
+      const top = Math.max(0, scrollEl.scrollTop + (targetTop - containerTop) - offset);
+      scrollEl.scrollTo({ top, behavior: 'smooth' });
+    } else {
+      const top = Math.max(
+        0,
+        targetEl.getBoundingClientRect().top + (window.scrollY || document.documentElement.scrollTop) - 80
+      );
+      window.scrollTo({ top, behavior: 'smooth' });
+    }
+  }, []);
 
   return (
-    <CustomerFormProvider>
-      <div className="flex grow gap-5 lg:gap-7.5">
+    <CustomerFormProvider initialCustomer={initialCustomer}>
+      <div ref={containerRef} className="flex items-start grow gap-5 lg:gap-7.5">
         {!isMobile && (
-          <div className="w-[230px] shrink-0">
-            <div className={cn('w-[230px]', sidebarSticky && `fixed z-10 start-auto ${stickyClass}`)}>
-              <Scrollspy offset={100} targetRef={parentRef}>
-                <CustomerFormSidebar />
-              </Scrollspy>
-            </div>
+          <div className="w-[230px] shrink-0 sticky top-6 self-start">
+            <CustomerFormSidebar activeSection={activeSection} onSelect={scrollToSection} />
           </div>
         )}
-        <div className="flex flex-col items-stretch grow gap-5 lg:gap-7.5">
-          <CompanyBasic />
-          <CompanyPreferences />
-          <CompanyAddress />
-          <ContactDetails />
-          <LoginAccount />
-          <BuySupplyAddresses />
-          <SaveBar onSubmit={onSubmit} />
+        <div className="flex flex-col items-stretch grow min-w-0 gap-5 lg:gap-7.5">
+          <div
+            onClickCapture={() => setActiveSection('company_basic')}
+            onFocusCapture={() => setActiveSection('company_basic')}
+          >
+            <CompanyBasic />
+          </div>
+          <div
+            onClickCapture={() => setActiveSection('company_preferences')}
+            onFocusCapture={() => setActiveSection('company_preferences')}
+          >
+            <CompanyPreferences />
+          </div>
+          <div
+            onClickCapture={() => setActiveSection('company_address')}
+            onFocusCapture={() => setActiveSection('company_address')}
+          >
+            <CompanyAddress />
+          </div>
+          <div
+            onClickCapture={() => setActiveSection('contact_details')}
+            onFocusCapture={() => setActiveSection('contact_details')}
+          >
+            <ContactDetails />
+          </div>
+          <div
+            onClickCapture={() => setActiveSection('contact_login')}
+            onFocusCapture={() => setActiveSection('contact_login')}
+          >
+            <LoginAccount />
+          </div>
+          <div
+            onClickCapture={() => setActiveSection('addresses')}
+            onFocusCapture={() => setActiveSection('addresses')}
+          >
+            <BuySupplyAddresses />
+          </div>
+          <SaveBar
+            onSubmit={onSubmit}
+            onValidationError={() => scrollToSection('company_basic')}
+          />
         </div>
       </div>
     </CustomerFormProvider>

@@ -424,7 +424,7 @@ export function DocumentGroupClientFiltersSheet({
 
       <SheetContent className="flex flex-col gap-0 overflow-hidden sm:w-[340px] sm:max-w-none inset-5 start-auto h-[calc(100dvh-2.5rem)] rounded-lg p-0 [&_[data-slot=sheet-close]]:top-4.5 [&_[data-slot=sheet-close]]:end-5">
         <SheetHeader className="shrink-0 border-b border-border px-5 py-3.5">
-          <SheetTitle>Filter Item Groups</SheetTitle>
+          <SheetTitle>Filter Document Groups</SheetTitle>
         </SheetHeader>
 
         <SheetBody className="flex-1 min-h-0 overflow-hidden py-0">
@@ -444,7 +444,7 @@ export function DocumentGroupClientFiltersSheet({
                       setOpen(false);
                     }
                   }}
-                  placeholder="Search item group"
+                  placeholder="Search document group"
                   className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-9 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   autoComplete="off"
                 />
@@ -456,6 +456,7 @@ export function DocumentGroupClientFiltersSheet({
                     onClick={() => {
                       setSearchInput("");
                       setSearchQuery?.("");
+                      setOpen(false);
                     }}
                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
                   >
@@ -474,7 +475,7 @@ export function DocumentGroupClientFiltersSheet({
                   </TooltipTrigger>
 
                   <TooltipContent>
-                    <p>Filter item groups by status.</p>
+                    <p>Filter document groups by status.</p>
                   </TooltipContent>
                 </Tooltip>
               </div>

@@ -2,13 +2,17 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { SelectSearch } from '@/components/ui/select-search';
 import { COUNTRY_OPTIONS } from '../constants';
 import { useCustomerForm } from '../use-customer-form';
+import { useFormOptions } from '../use-form-options';
 import { FormRow } from './form-row';
-import { SelectField } from './select-field';
 
 const CompanyAddress = () => {
   const { values, bind, setField } = useCustomerForm();
+  const { countryOptions, loading } = useFormOptions();
+
+  const resolvedCountries = countryOptions.length > 0 ? countryOptions : COUNTRY_OPTIONS;
 
   return (
     <Card>
@@ -26,7 +30,16 @@ const CompanyAddress = () => {
           <Input type="text" placeholder="State" {...bind('state')} />
         </FormRow>
         <FormRow label="Country">
-          <SelectField value={values.country} onChange={(v) => setField('country', v)} options={COUNTRY_OPTIONS} />
+          <SelectSearch
+            value={values.country}
+            onValueChange={(v) => setField('country', v)}
+            options={resolvedCountries}
+            disabled={loading && countryOptions.length === 0}
+            placeholder={
+              loading && countryOptions.length === 0 ? 'Loading countries...' : 'Select country'
+            }
+            searchPlaceholder="Search country..."
+          />
         </FormRow>
         <FormRow label="Zip Code">
           <Input type="text" placeholder="380001" {...bind('zip')} />

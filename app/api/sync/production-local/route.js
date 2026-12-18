@@ -38,12 +38,13 @@ const SYNC_MODELS = [
     key: "production",
     model: "production",
     label: "Production",
-    required: ["productionDate", "shiftId", "machineId", "itemId", "productionQuantity"],
+    required: ["productionDate"],
     json: ["customFields"],
     parents: [
-      { model: "shift", field: "shiftId" },
-      { model: "machineMaster", field: "machineId" },
-      { model: "itemMaster", field: "itemId" },
+      { model: "shift", field: "shiftId", optional: true },
+      { model: "machineMaster", field: "machineId", optional: true },
+      { model: "itemMaster", field: "itemId", optional: true },
+      { model: "unit", field: "unitId", optional: true },
     ],
   },
 ];
@@ -274,7 +275,7 @@ function assertModelsExist() {
   if (missing.length) {
     throw new Error(
       `Prisma model(s) not found: ${missing.join(", ")}. ` +
-        `Fix the "model" names in SYNC_MODELS. Available models: ${available.join(", ")}`,
+      `Fix the "model" names in SYNC_MODELS. Available models: ${available.join(", ")}`,
     );
   }
 }

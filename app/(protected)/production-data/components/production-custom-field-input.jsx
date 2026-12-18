@@ -341,7 +341,7 @@ function DateTimePicker({
   value,
   onChange,
   disabled = false,
-  placeholder = "Pick a date and time",
+  placeholder = "Select date and time",
   disableFuture = false,
 }) {
   const today = new Date();
@@ -405,7 +405,7 @@ function DateTimePicker({
                     <p className="text-sm font-medium">
                       {selectedDate
                         ? format(selectedDate, "EEEE, d")
-                        : "Pick a date"}
+                        : "Select date"}
                     </p>
                   </div>
 
@@ -1124,7 +1124,7 @@ export default function CustomFieldInput({
           value={value ?? ""}
           onChange={onChange}
           disabled={disabled}
-          placeholder={field?.placeholder || "Pick a date and time"}
+          placeholder={field?.placeholder || "Select date and time"}
         />
       </div>
     );

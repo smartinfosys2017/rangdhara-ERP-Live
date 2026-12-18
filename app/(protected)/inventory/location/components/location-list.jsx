@@ -724,194 +724,6 @@ const LocationList = () => {
     ]);
 
     // ===================================================
-    // EXCEL
-    // ===================================================
-
-    const buildLocationExcel = useCallback((items) => {
-        const rows = items.map((item) => ({
-            ID: item.id,
-            "Warehouse Name": item.locationName || "",
-            "Warehouse Code": item.locationCode || "",
-            Status: item.status ? "Active" : "Inactive",
-            "Created Date": formatDate(item.createdAt),
-            "Created By": item.createdByName || "-",
-            "Updated Date": formatDate(item.updatedAt),
-            "Updated By": item.updatedByName || "-",
-        }));
-
-        const worksheet = XLSX.utils.json_to_sheet(rows);
-
-        worksheet["!cols"] = [
-            { wch: 15 },
-            { wch: 30 },
-            { wch: 20 },
-            { wch: 14 },
-            { wch: 22 },
-            { wch: 22 },
-            { wch: 25 },
-            { wch: 25 },
-        ];
-
-        const workbook = XLSX.utils.book_new();
-
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Locations");
-
-        return workbook;
-    }, []);
-
-    const downloadLocationExcel = useCallback(
-        (items, filename = "Warehouse.xlsx") => {
-            if (!items.length) {
-                showError("No warehouse to export");
-                return false;
-            }
-
-            XLSX.writeFile(buildLocationExcel(items), filename);
-
-            return true;
-        },
-        [buildLocationExcel],
-    );
-
-    const handleExportExcel = useCallback(async () => {
-        try {
-            toast.loading("Preparing Excel export...", {
-                id: "warehouse-export",
-            });
-
-            const items = await getLocationReportRows();
-
-            if (!items.length) {
-                showError("No locations to export", {
-                    id: "warehouse-export",
-                });
-
-                return;
-            }
-
-            downloadLocationExcel(items);
-
-            showSuccess(`${items.length} warehouse(s) exported.`, "warehouse-export");
-        } catch (error) {
-            console.error("LOCATION EXPORT ERROR:", error);
-            showError(error.message);
-        }
-    }, [getLocationReportRows, downloadLocationExcel]);
-
-    // ===================================================
-    // PRINT
-    // ===================================================
-
-    const handlePrintLocations = useCallback(async () => {
-        try {
-            const items = await getLocationReportRows();
-
-            if (!items.length) {
-                showError("No locations to print");
-                return;
-            }
-
-            const rows = items
-                .map(
-                    (item) => `
-                <tr>
-                    <td>${escapeHtml(item.id)}</td>
-                    <td>${escapeHtml(item.locationName)}</td>
-                    <td>${escapeHtml(item.locationCode)}</td>
-                    <td>${item.status ? "Active" : "Inactive"}</td>
-                    <td>${escapeHtml(formatDate(item.createdAt))}</td>
-                    <td>${escapeHtml(item.createdByName || "-")}</td>
-                    <td>${escapeHtml(formatDate(item.updatedAt))}</td>              
-                    <td>${escapeHtml(item.updatedByName || "-")}</td>
-                </tr>
-            `,
-                )
-                .join("");
-
-            const printWindow = window.open("", "_blank", "width=1200,height=800");
-
-            if (!printWindow) {
-                showError("Please allow pop-ups to print the report");
-
-                return;
-            }
-
-            printWindow.document.write(`
-                <!doctype html>
-                <html>
-                    <head>
-                        <title>Warehouse Report</title>
-                        <meta charset="utf-8">
-                        <style>
-                            body {
-                                font-family: Arial, sans-serif;
-                                padding: 24px;
-                                color: #222;
-                            }
-                            h1 {
-                                font-size: 22px;
-                            }
-                            table {
-                                width: 100%;
-                                border-collapse: collapse;
-                                margin-top: 20px;
-                            }
-                            th, td {
-                                border: 1px solid #ccc;
-                                padding: 8px;
-                                text-align: left;
-                                font-size: 11px;
-                            }
-                            th {
-                                background: #f2f2f2;
-                            }
-                            tr {
-                                break-inside: avoid;
-                            }
-                            @media print {
-                                body { padding: 0; }
-                            }
-                        </style>
-                    </head>
-                    <body>
-                        <h1>Warehouse Report</h1>
-                        <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
-                        <p>Total records: ${items.length}</p>
-
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>ID</th>
-                                    <th>Warehouse Name</th>
-                                    <th>Warehouse Code</th>
-                                    <th>Status</th>
-                                    <th>Created Date</th>
-                                    <th>Created By</th>
-                                    <th>Updated Date</th>
-                                    <th>Updated By</th>
-                                </tr>
-                            </thead>
-                            <tbody>${rows}</tbody>
-                        </table>
-
-                        <script>
-                            window.onload = function () {
-                                window.focus();
-                                window.print();
-                            };
-                        </script>
-                    </body>
-                </html>
-            `);
-
-            printWindow.document.close();
-        } catch (error) {
-            console.error("Warehouse PRINT ERROR:", error);
-            showError(error.message);
-        }
-    }, [getLocationReportRows]);
-
-    // ===================================================
     // SEARCH
     // ===================================================
 
@@ -1394,131 +1206,6 @@ const LocationList = () => {
 
         setEmailDialogOpen(true);
     }, []);
-
-    // ===================================================
-    // REPORT BUTTON EVENTS
-    // ===================================================
-
-    useEffect(() => {
-        const handleReportButtonClick = (event) => {
-            if (!(event.target instanceof Element)) return;
-
-            const button = event.target.closest("#Print, #Export, #Email");
-
-            if (!button) return;
-
-            if (!window.location.pathname.includes("/location")) {
-                return;
-            }
-
-            switch (button.id) {
-                case "Print":
-                    event.preventDefault();
-                    void handlePrintLocations();
-                    break;
-
-                case "Export":
-                    event.preventDefault();
-                    void handleExportExcel();
-                    break;
-
-                case "Email":
-                    event.preventDefault();
-                    handleOpenEmailDialog();
-                    break;
-
-                default:
-                    break;
-            }
-        };
-
-        document.addEventListener("click", handleReportButtonClick);
-
-        return () => {
-            document.removeEventListener("click", handleReportButtonClick);
-        };
-    }, [handlePrintLocations, handleExportExcel, handleOpenEmailDialog]);
-
-    // ===================================================
-    // SEND EMAIL
-    // ===================================================
-
-    const handleSendEmail = useCallback(async () => {
-        if (!selectedRecipientEmails.length) {
-            showError("Please select at least one recipient.");
-            return;
-        }
-
-        if (!emailSubject.trim() || !emailMessage.trim()) {
-            showError("Please enter the email subject and message.");
-
-            return;
-        }
-
-        try {
-            setEmailSending(true);
-
-            const response = await fetch("/api/inventory/location/email-report", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    recipients: selectedRecipientEmails,
-                    subject: emailSubject.trim(),
-                    message: emailMessage.trim(),
-                    attachExcel,
-                    selectedIds,
-                    filters: {
-                        query: searchQuery,
-                        status: statusFilter,
-                        createdFrom,
-                        createdTo,
-                        updatedFrom,
-                        updatedTo,
-                        createdBy: createdByFilter,
-                        updatedBy: updatedByFilter,
-                    },
-                }),
-            });
-
-            const result = await response.json();
-
-            if (!response.ok || result.success === false) {
-                throw new Error(
-                    result.error || result.message || "Failed to send email.",
-                );
-            }
-
-            showSuccess(
-                attachExcel
-                    ? "Email sent successfully with the Excel attachment."
-                    : "Email sent successfully.",
-                "warehouse-email",
-            );
-
-            setEmailDialogOpen(false);
-        } catch (error) {
-            console.error("Warehouse EMAIL ERROR:", error);
-            showError(error.message);
-        } finally {
-            setEmailSending(false);
-        }
-    }, [
-        selectedRecipientEmails,
-        emailSubject,
-        emailMessage,
-        attachExcel,
-        selectedIds,
-        searchQuery,
-        statusFilter,
-        createdFrom,
-        createdTo,
-        updatedFrom,
-        updatedTo,
-        createdByFilter,
-        updatedByFilter,
-    ]);
 
     // ===================================================
     // LOAD STAFF
@@ -2031,6 +1718,421 @@ const LocationList = () => {
                     columnVisibility[id] !== false,
             );
     }, [columns, columnVisibility]);
+    // ===================================================
+    // SEND EMAIL
+    // ===================================================
+
+    const handleSendEmail = useCallback(async () => {
+        if (!selectedRecipientEmails.length) {
+            showError("Please select at least one recipient.");
+            return;
+        }
+
+        if (!emailSubject.trim() || !emailMessage.trim()) {
+            showError("Please enter the email subject and message.");
+            return;
+        }
+
+        try {
+            setEmailSending(true);
+
+            const response = await fetch("/api/inventory/location/email-report", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    recipients: selectedRecipientEmails,
+                    subject: emailSubject.trim(),
+                    message: emailMessage.trim(),
+                    attachExcel,
+                    selectedIds,
+                    filters: {
+                        query: searchQuery,
+                        status: statusFilter,
+                        createdFrom,
+                        createdTo,
+                        updatedFrom,
+                        updatedTo,
+                        createdBy: createdByFilter,
+                        updatedBy: updatedByFilter,
+                    },
+
+                    // Send currently visible table columns.
+                    visibleColumns: visibleColumnIds,
+
+                    // Send column labels for Excel headers.
+                    columnLabels,
+                }),
+            });
+
+            const result = await response.json();
+
+            if (!response.ok || result.success === false) {
+                throw new Error(
+                    result.error || result.message || "Failed to send email.",
+                );
+            }
+
+            showSuccess(
+                attachExcel
+                    ? "Email sent successfully with the Excel attachment."
+                    : "Email sent successfully.",
+                "warehouse-email",
+            );
+
+            setEmailDialogOpen(false);
+        } catch (error) {
+            console.error("Warehouse EMAIL ERROR:", error);
+            showError(error.message);
+        } finally {
+            setEmailSending(false);
+        }
+    }, [
+        selectedRecipientEmails,
+        emailSubject,
+        emailMessage,
+        attachExcel,
+        selectedIds,
+        searchQuery,
+        statusFilter,
+        createdFrom,
+        createdTo,
+        updatedFrom,
+        updatedTo,
+        createdByFilter,
+        updatedByFilter,
+        visibleColumnIds,
+        columnLabels,
+    ]);
+    // ===================================================
+    // EXCEL / CSV EXPORT
+    // ===================================================
+
+    const buildLocationExcel = useCallback(
+        (items) => {
+            const selectedColumns = visibleColumnIds.map((columnId) => ({
+                id: columnId,
+                label: columnLabels[columnId] || columnId,
+            }));
+
+            const rows = items.map((item) => {
+                const customFields = parseCustomFields(item.customFields);
+                const row = {};
+
+                selectedColumns.forEach(({ id, label }) => {
+                    switch (id) {
+                        case "id":
+                            row[label] = item.id || "";
+                            break;
+
+                        case "locationName":
+                            row[label] = item.locationName || "";
+                            break;
+
+                        case "locationCode":
+                            row[label] = item.locationCode || "";
+                            break;
+
+                        case "status":
+                            row[label] = item.status ? "Active" : "Inactive";
+                            break;
+
+                        case "createdAt":
+                            row[label] = formatDate(item.createdAt);
+                            break;
+
+                        case "createdByName":
+                            row[label] = item.createdByName || "-";
+                            break;
+
+                        case "updatedAt":
+                            row[label] = formatDate(item.updatedAt);
+                            break;
+
+                        case "updatedByName":
+                            row[label] = item.updatedByName || "-";
+                            break;
+
+                        default:
+                            if (id.startsWith("customFields.")) {
+                                const key = id.replace("customFields.", "");
+                                row[label] = formatCustomFieldValue(customFields[key]);
+                            }
+                            break;
+                    }
+                });
+
+                return row;
+            });
+
+            const worksheet = XLSX.utils.json_to_sheet(rows, {
+                header: selectedColumns.map((column) => column.label),
+            });
+
+            const workbook = XLSX.utils.book_new();
+
+            XLSX.utils.book_append_sheet(workbook, worksheet, "Locations");
+
+            return { workbook, selectedColumns };
+        },
+        [visibleColumnIds, columnLabels],
+    );
+
+    // ===================================================
+    // PDF / PRINT
+    // ===================================================
+
+    const handlePrintLocations = useCallback(async () => {
+        try {
+            const items = await getLocationReportRows();
+
+            if (!items.length) {
+                showError("No locations to print");
+                return;
+            }
+
+            const { selectedColumns } = buildLocationExcel(items);
+
+            if (!selectedColumns.length) {
+                showError("Please select at least one column to print");
+                return;
+            }
+
+            const headers = selectedColumns
+                .map((column) => `<th>${escapeHtml(column.label)}</th>`)
+                .join("");
+
+            const rows = items
+                .map((item) => {
+                    const customFields = parseCustomFields(item.customFields);
+
+                    const cells = selectedColumns.map(({ id }) => {
+                        let value = "-";
+
+                        switch (id) {
+                            case "id":
+                                value = item.id || "-";
+                                break;
+
+                            case "locationName":
+                                value = item.locationName || "-";
+                                break;
+
+                            case "locationCode":
+                                value = item.locationCode || "-";
+                                break;
+
+                            case "status":
+                                value = item.status ? "Active" : "Inactive";
+                                break;
+
+                            case "createdAt":
+                                value = formatDate(item.createdAt);
+                                break;
+
+                            case "createdByName":
+                                value = item.createdByName || "-";
+                                break;
+
+                            case "updatedAt":
+                                value = formatDate(item.updatedAt);
+                                break;
+
+                            case "updatedByName":
+                                value = item.updatedByName || "-";
+                                break;
+
+                            default:
+                                if (id.startsWith("customFields.")) {
+                                    const key = id.replace("customFields.", "");
+                                    value = formatCustomFieldValue(customFields[key]);
+                                }
+                                break;
+                        }
+
+                        return `<td>${escapeHtml(value)}</td>`;
+                    }).join("");
+
+                    return `<tr>${cells}</tr>`;
+                })
+                .join("");
+
+            const printWindow = window.open("", "_blank", "width=1200,height=800");
+
+            if (!printWindow) {
+                showError("Please allow pop-ups to print the report");
+                return;
+            }
+
+            printWindow.document.write(`
+            <!doctype html>
+            <html>
+                <head>
+                    <title>Warehouse Report</title>
+                    <meta charset="utf-8">
+                    <style>
+                        body {
+                            font-family: Arial, sans-serif;
+                            padding: 24px;
+                            color: #222;
+                        }
+                        h1 {
+                            font-size: 22px;
+                        }
+                        table {
+                            width: 100%;
+                            border-collapse: collapse;
+                            margin-top: 20px;
+                        }
+                        th, td {
+                            border: 1px solid #ccc;
+                            padding: 8px;
+                            text-align: left;
+                            font-size: 11px;
+                        }
+                        th {
+                            background: #f2f2f2;
+                        }
+                        tr {
+                            break-inside: avoid;
+                        }
+                        @media print {
+                            body { padding: 0; }
+                        }
+                    </style>
+                </head>
+                <body>
+                    <h1>Warehouse Report</h1>
+                    <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
+                    <p>Total records: ${items.length}</p>
+
+                    <table>
+                        <thead>
+                            <tr>${headers}</tr>
+                        </thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+
+                    <script>
+                        window.onload = function () {
+                            window.focus();
+                            window.print();
+                        };
+                    </script>
+                </body>
+            </html>
+        `);
+
+            printWindow.document.close();
+        } catch (error) {
+            console.error("Warehouse PRINT ERROR:", error);
+            showError(error.message);
+        }
+    }, [getLocationReportRows, buildLocationExcel]);
+
+    // ===================================================
+    // EXPORT FILE
+    // ===================================================
+
+    const handleExportFile = useCallback(
+        async (format) => {
+            try {
+                if (format === "pdf") {
+                    await handlePrintLocations();
+                    return;
+                }
+
+                toast.loading("Preparing export...", {
+                    id: "warehouse-export",
+                });
+
+                const items = await getLocationReportRows();
+
+                if (!items.length) {
+                    showError("No warehouses to export", "warehouse-export");
+                    return;
+                }
+
+                const { workbook } = buildLocationExcel(items);
+
+                if (format === "csv") {
+                    XLSX.writeFile(workbook, "Warehouse.csv", {
+                        bookType: "csv",
+                    });
+                } else if (format === "xls") {
+                    XLSX.writeFile(workbook, "Warehouse.xls", {
+                        bookType: "biff8",
+                    });
+                }
+
+                showSuccess(
+                    `${items.length} warehouse(s) exported successfully.`,
+                    "warehouse-export",
+                );
+            } catch (error) {
+                console.error("WAREHOUSE EXPORT ERROR:", error);
+                showError(error.message || "Export failed", "warehouse-export");
+            }
+        },
+        [getLocationReportRows, buildLocationExcel, handlePrintLocations],
+    );
+    // ===================================================
+    // REPORT BUTTON EVENTS
+    // ===================================================
+
+    useEffect(() => {
+        const handleReportButtonClick = (event) => {
+            if (!(event.target instanceof Element)) return;
+
+            const button = event.target.closest("#Print, #Export, #Email");
+
+            if (!button) return;
+            if (!window.location.pathname.includes("/location")) return;
+
+            switch (button.id) {
+                case "Print":
+                    event.preventDefault();
+                    void handlePrintLocations();
+                    break;
+
+                case "Export":
+                    event.preventDefault();
+                    void handleExportFile("xls");
+                    break;
+
+                case "Email":
+                    event.preventDefault();
+                    handleOpenEmailDialog();
+                    break;
+
+                default:
+                    break;
+            }
+        };
+
+        document.addEventListener("click", handleReportButtonClick);
+
+        return () => {
+            document.removeEventListener("click", handleReportButtonClick);
+        };
+    }, [handlePrintLocations, handleExportFile, handleOpenEmailDialog]);
+
+    useEffect(() => {
+        const handleLocationExport = (event) => {
+            const format = event.detail?.format;
+
+            if (["pdf", "csv", "xls"].includes(format)) {
+                void handleExportFile(format);
+            }
+        };
+
+        window.addEventListener("export", handleLocationExport);
+
+        return () => {
+            window.removeEventListener("export", handleLocationExport);
+        };
+    }, [handleExportFile]);
 
     const applyReportTemplate = useCallback(
         (template, { silent = false } = {}) => {

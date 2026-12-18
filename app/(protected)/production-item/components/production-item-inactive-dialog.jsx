@@ -30,7 +30,7 @@ const ProductionItemInactiveDialog = ({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <XCircle className="size-5 text-red-600" />
-            Mark Items Inactive
+            Mark Production Items Inactive
           </DialogTitle>
 
           <DialogDescription>

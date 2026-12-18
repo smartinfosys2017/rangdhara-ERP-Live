@@ -76,7 +76,55 @@ function parseGroupNames(value) {
     }
 }
 
-// Format all item details into a comma-separated string.
+function parseCustomFields(value) {
+    if (!value) return {};
+
+    if (typeof value === "string") {
+        try {
+            const parsed = JSON.parse(value);
+
+            return parsed &&
+                typeof parsed === "object" &&
+                !Array.isArray(parsed)
+                ? parsed
+                : {};
+        } catch {
+            return {};
+        }
+    }
+
+    return typeof value === "object" && !Array.isArray(value)
+        ? value
+        : {};
+}
+
+function formatCustomFieldLabel(key) {
+    return String(key)
+        .replace(/([A-Z])/g, " $1")
+        .replace(/[_-]/g, " ")
+        .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function formatCellValue(value) {
+    if (value === null || value === undefined || value === "") {
+        return "-";
+    }
+
+    if (typeof value === "boolean") {
+        return value ? "Yes" : "No";
+    }
+
+    if (Array.isArray(value)) {
+        return value.join(", ");
+    }
+
+    if (typeof value === "object") {
+        return JSON.stringify(value);
+    }
+
+    return String(value);
+}
+
 function formatItemDetails(itemDetails = []) {
     if (!Array.isArray(itemDetails) || itemDetails.length === 0) {
         return "";
@@ -84,19 +132,15 @@ function formatItemDetails(itemDetails = []) {
 
     return itemDetails
         .map((item) => {
-            const group = item.SelectedGroupName ?? "";
-            const itemName = item.Selecteditem ?? "";
-            const unit = item.itemUnit ?? "";
-            const quantity = item.itemQty ?? "";
-            const description = item.itemdescription ?? "";
+            const values = [
+                item.SelectedGroupName ?? "",
+                item.Selecteditem ?? "",
+                item.itemUnit ?? "",
+                item.itemQty ?? "",
+                item.itemdescription ?? "",
+            ];
 
-            return [
-                group,
-                itemName,
-                unit,
-                quantity,
-                description,
-            ]
+            return values
                 .filter(
                     (value) =>
                         value !== null &&
@@ -107,6 +151,136 @@ function formatItemDetails(itemDetails = []) {
         })
         .filter(Boolean)
         .join(", ");
+}
+
+// Default Machine Master columns.
+const DEFAULT_VISIBLE_COLUMNS = [
+    "id",
+    "machineName",
+    "machineNumber",
+    "machineCode",
+    "departmentNames",
+    "staffNames",
+    "comment",
+    "specifications",
+    "status",
+    "createdAt",
+    "createdByName",
+    "updatedAt",
+    "updatedByName",
+];
+
+// Get the value for each visible column.
+function getMachineColumnValue(machine, columnId) {
+    switch (columnId) {
+        case "id":
+            return machine?.id
+                ? `#${String(machine.id).substring(0, 8)}`
+                : "-";
+
+        case "machineName":
+            return machine?.machineName || "-";
+
+        case "machineNumber":
+            return machine?.machineNumber || "-";
+
+        case "machineCode":
+            return machine?.machineCode || "-";
+
+        case "departmentNames":
+            return Array.isArray(machine?.departmentNames)
+                ? machine.departmentNames.join(", ") || "-"
+                : machine?.departmentNames || "-";
+
+        case "staffNames":
+            return Array.isArray(machine?.staffNames)
+                ? machine.staffNames.join(", ") || "-"
+                : machine?.staffNames || "-";
+
+        case "comment":
+            return machine?.comment || "-";
+
+        case "specifications":
+            return formatItemDetails(machine?.itemDetails);
+
+        case "status":
+            return machine?.status ? "Yes" : "No";
+
+        case "createdAt":
+            return formatDate(machine?.createdAt) || "-";
+
+        case "createdByName":
+            return machine?.createdByName ||
+                machine?.createdBy?.name ||
+                "-";
+
+        case "updatedAt":
+            return formatDate(machine?.updatedAt) || "-";
+
+        case "updatedByName":
+            return machine?.updatedByName ||
+                machine?.updatedBy?.name ||
+                "-";
+
+        default:
+            // Dynamic custom fields.
+            if (columnId?.startsWith("customFields.")) {
+                const key = columnId.slice("customFields.".length);
+
+                return formatCellValue(
+                    parseCustomFields(machine?.customFields)[key]
+                );
+            }
+
+            return "-";
+    }
+}
+
+// Build Excel columns from the currently visible table columns.
+function getVisibleExportColumns(
+    visibleColumns,
+    columnLabels,
+    machines
+) {
+    const requestedColumns =
+        Array.isArray(visibleColumns) && visibleColumns.length > 0
+            ? visibleColumns
+            : DEFAULT_VISIBLE_COLUMNS;
+
+    const allowedColumns = new Set(DEFAULT_VISIBLE_COLUMNS);
+
+    // Find custom fields across all matching machines.
+    const customKeys = new Set();
+
+    machines.forEach((machine) => {
+        Object.keys(
+            parseCustomFields(machine?.customFields)
+        ).forEach((key) => {
+            customKeys.add(key);
+        });
+    });
+
+    customKeys.forEach((key) => {
+        allowedColumns.add(`customFields.${key}`);
+    });
+
+    // Keep only visible and supported columns.
+    const uniqueColumns = [
+        ...new Set(
+            requestedColumns.map((id) => String(id))
+        ),
+    ].filter((id) => allowedColumns.has(id));
+
+    return uniqueColumns.map((id) => ({
+        id,
+        label:
+            String(columnLabels?.[id] ?? "").trim() ||
+            (id.startsWith("customFields.")
+                ? formatCustomFieldLabel(
+                    id.slice("customFields.".length)
+                )
+                : formatCustomFieldLabel(id)),
+    }));
 }
 
 export async function POST(request) {
@@ -134,10 +308,14 @@ export async function POST(request) {
             message = "",
             attachExcel = true,
             selectedIds = [],
+            visibleColumns = [],
+            columnLabels = {},
             filters = {},
         } = body;
 
-        const recipientEmails = normalizeRecipients(recipients ?? to);
+        const recipientEmails = normalizeRecipients(
+            recipients ?? to
+        );
 
         if (recipientEmails.length === 0) {
             return NextResponse.json(
@@ -150,7 +328,8 @@ export async function POST(request) {
         }
 
         const invalidEmails = recipientEmails.filter(
-            (email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+            (email) =>
+                !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
         );
 
         if (invalidEmails.length > 0) {
@@ -197,6 +376,30 @@ export async function POST(request) {
                 {
                     success: false,
                     message: "attachExcel must be true or false.",
+                },
+                { status: 400 }
+            );
+        }
+
+        if (!Array.isArray(visibleColumns)) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "visibleColumns must be an array.",
+                },
+                { status: 400 }
+            );
+        }
+
+        if (
+            columnLabels === null ||
+            typeof columnLabels !== "object" ||
+            Array.isArray(columnLabels)
+        ) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "columnLabels must be an object.",
                 },
                 { status: 400 }
             );
@@ -335,7 +538,7 @@ export async function POST(request) {
             }
         }
 
-        // 5. Fetch machines and non-deleted item details
+        // 5. Fetch machines and item details.
         const machines = await prisma.machineMaster.findMany({
             where,
             orderBy: {
@@ -363,43 +566,43 @@ export async function POST(request) {
             );
         }
 
-        // 6. Generate Excel attachment
+        // 6. Generate Excel attachment.
         let attachments = [];
         let fileName = null;
+        let exportedColumns = [];
 
         if (attachExcel) {
-            // Main Machine Master sheet
-            const rows = machines.map((machine) => ({
-                ID: machine.id,
-                "Machine Number": machine.machineNumber ?? "",
-                "Machine Code": machine.machineCode ?? "",
-                "Machine Name": machine.machineName ?? "",
-                "Item Groups": parseGroupNames(machine.GroupName),
-                "Operator ID": machine.OperateId ?? "",
-                Specification:  formatItemDetails(machine.itemDetails),
-                Comment: machine.comment ?? "",
-                Status: machine.status ? "Active" : "Inactive",
-                "Total Items": machine.itemDetails?.length ?? 0,
-                "Created Date": formatDate(machine.createdAt),
-                "Updated Date": formatDate(machine.updatedAt),
+            const exportColumns = getVisibleExportColumns(
+                visibleColumns,
+                columnLabels,
+                machines
+            );
+
+            exportedColumns = exportColumns.map(
+                (column) => column.id
+            );
+
+            const headers = exportColumns.map(
+                (column) => column.label
+            );
+
+            const rows = machines.map((machine) =>
+                exportColumns.map((column) =>
+                    getMachineColumnValue(machine, column.id)
+                )
+            );
+
+            const worksheet = XLSX.utils.aoa_to_sheet([
+                headers,
+                ...rows,
+            ]);
+
+            worksheet["!cols"] = exportColumns.map((column) => ({
+                wch: Math.min(
+                    Math.max(String(column.label).length + 4, 16),
+                    45
+                ),
             }));
-
-            const worksheet = XLSX.utils.json_to_sheet(rows);
-
-            worksheet["!cols"] = [
-                { wch: 38 },
-                { wch: 22 },
-                { wch: 22 },
-                { wch: 30 },
-                { wch: 35 },
-                { wch: 25 },
-                { wch: 60 },
-                { wch: 35 },
-                { wch: 15 },
-                { wch: 15 },
-                { wch: 24 },
-                { wch: 24 },
-            ];
 
             const workbook = XLSX.utils.book_new();
 
@@ -409,7 +612,7 @@ export async function POST(request) {
                 "Machine Master"
             );
 
-            // Separate sheet for machine item details
+            // Separate sheet for machine item details.
             const itemRows = machines.flatMap((machine) =>
                 (machine.itemDetails ?? []).map((item) => ({
                     "Machine Number": machine.machineNumber ?? "",
@@ -462,12 +665,12 @@ export async function POST(request) {
             ];
         }
 
-        // 7. Build email content
+        // 7. Build email content.
         const plainMessage = String(message || "").trim();
 
         const emailText = [
             plainMessage ||
-            "Please find the Machine Master report for your review.",
+                "Please find the Machine Master report for your review.",
             "",
             `Total machines: ${machines.length}`,
             attachExcel
@@ -480,7 +683,7 @@ export async function POST(request) {
 
         const safeMessage = escapeHtml(
             plainMessage ||
-            "Please find the Machine Master report for your review."
+                "Please find the Machine Master report for your review."
         ).replace(/\r\n|\r|\n/g, "<br>");
 
         const emailHtml = `
@@ -495,17 +698,18 @@ export async function POST(request) {
                 </p>
 
                 <p>
-                    ${attachExcel
-                ? "The Excel report is attached to this email."
-                : "No Excel attachment was requested."
-            }
+                    ${
+                        attachExcel
+                            ? "The Excel report is attached to this email."
+                            : "No Excel attachment was requested."
+                    }
                 </p>
 
                 <p>Regards,<br>Inventory Management Team</p>
             </div>
         `;
 
-        // 8. Send email
+        // 8. Send email.
         const result = await sendEmail({
             to: recipientEmails.join(", "),
             subject: String(subject).trim(),
@@ -514,7 +718,7 @@ export async function POST(request) {
             attachments,
         });
 
-        // 9. Return result
+        // 9. Return result.
         return NextResponse.json({
             success: true,
             message: result.queued
@@ -528,6 +732,7 @@ export async function POST(request) {
             machineCount: machines.length,
             attachmentIncluded: attachments.length > 0,
             fileName,
+            exportedColumns,
             filters: {
                 query,
                 status,

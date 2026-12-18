@@ -79,12 +79,9 @@ export async function GET(request) {
     // =======================================================
 
     if (id) {
-      const contactId = Number(id);
+      const contactId = String(id);
 
-      if (
-        !contactId ||
-        Number.isNaN(contactId)
-      ) {
+      if (!contactId) {
         return NextResponse.json(
           {
             success: false,
@@ -351,9 +348,9 @@ export async function PUT(request) {
     }
     const body = await request.json();
 
-    const id = Number(body.id);
+    const id = String(body.id);
 
-    if (!Number.isInteger(id)) {
+    if (!(id)) {
       return NextResponse.json(
         {
           success: false,
@@ -478,9 +475,9 @@ export async function DELETE(request) {
     }
     const { searchParams } = new URL(request.url);
 
-    const id = Number(searchParams.get("id"));
+    const id = String(searchParams.get("id"));
 
-    if (!Number.isInteger(id)) {
+    if (!(id)) {
       return NextResponse.json(
         {
           success: false,

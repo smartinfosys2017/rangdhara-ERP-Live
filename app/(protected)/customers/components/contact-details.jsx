@@ -3,12 +3,21 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { SelectSearch } from '@/components/ui/select-search';
 import { Switch } from '@/components/ui/switch';
 import { useCustomerForm } from '../use-customer-form';
+import { useFormOptions } from '../use-form-options';
 import { FormRow } from './form-row';
+import { PhoneInput } from './phone-rows';
 
 const ContactDetails = () => {
   const { values, errors, bind, setField } = useCustomerForm();
+  const {
+    departmentOptions,
+    designationOptions,
+    phoneCodeOptions,
+    loading,
+  } = useFormOptions();
 
   return (
     <Card>
@@ -19,14 +28,36 @@ const ContactDetails = () => {
         <FormRow label="First Name" required error={errors.firstName}>
           <Input type="text" placeholder="First name" {...bind('firstName')} />
         </FormRow>
-        <FormRow label="Last Name">
+        <FormRow label="Last Name" required error={errors.lastName}>
           <Input type="text" placeholder="Last name" {...bind('lastName')} />
         </FormRow>
         <FormRow label="Department">
-          <Input type="text" placeholder="e.g. Purchase" {...bind('department')} />
+          <SelectSearch
+            value={values.department}
+            onValueChange={(v) => setField('department', v)}
+            options={departmentOptions}
+            disabled={loading && departmentOptions.length === 0}
+            placeholder={
+              loading && departmentOptions.length === 0
+                ? 'Loading departments...'
+                : 'Select department'
+            }
+            searchPlaceholder="Search department..."
+          />
         </FormRow>
         <FormRow label="Designation">
-          <Input type="text" placeholder="e.g. Manager" {...bind('designation')} />
+          <SelectSearch
+            value={values.designation}
+            onValueChange={(v) => setField('designation', v)}
+            options={designationOptions}
+            disabled={loading && designationOptions.length === 0}
+            placeholder={
+              loading && designationOptions.length === 0
+                ? 'Loading designations...'
+                : 'Select designation'
+            }
+            searchPlaceholder="Search designation..."
+          />
         </FormRow>
         <FormRow label="Email Address" error={errors.contactEmail}>
           <Input type="email" placeholder="name@company.com" {...bind('contactEmail')} />
@@ -35,10 +66,24 @@ const ContactDetails = () => {
           <Input type="tel" placeholder="Landline" {...bind('contactLandline')} />
         </FormRow>
         <FormRow label="Mobile">
-          <Input type="tel" placeholder="Mobile" {...bind('contactMobile')} />
+          <PhoneInput
+            countryCode={values.contactMobileCountryCode}
+            number={values.contactMobile}
+            onCountryCodeChange={(code) => setField('contactMobileCountryCode', code)}
+            onNumberChange={(num) => setField('contactMobile', num)}
+            codeOptions={phoneCodeOptions}
+            placeholder="Mobile Number"
+          />
         </FormRow>
         <FormRow label="WhatsApp Number">
-          <Input type="tel" placeholder="WhatsApp" {...bind('contactWhatsapp')} />
+          <PhoneInput
+            countryCode={values.contactWhatsappCountryCode}
+            number={values.contactWhatsapp}
+            onCountryCodeChange={(code) => setField('contactWhatsappCountryCode', code)}
+            onNumberChange={(num) => setField('contactWhatsapp', num)}
+            codeOptions={phoneCodeOptions}
+            placeholder="WhatsApp Number"
+          />
         </FormRow>
 
         <div className="flex items-center flex-wrap gap-2.5">

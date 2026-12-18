@@ -121,13 +121,21 @@ const isEmptyCustomFieldValue = (value, type) => {
 export const validateRequiredCustomFields = (fields = [], values = {}) => {
   const savedValues = parseSavedValues(values);
 
-  return fields
+  const fieldList = Array.isArray(fields)
+    ? fields
+    : Array.isArray(fields?.fields)
+      ? fields.fields
+      : [];
+
+  return fieldList
     .filter(
-      (field) =>
-        field?.slug && isRequiredField(field)
+      (field) => field?.slug && isRequiredField(field)
     )
     .filter((field) =>
-      isEmptyCustomFieldValue(savedValues[field.slug], field.type)
+      isEmptyCustomFieldValue(
+        savedValues[field.slug],
+        field.type
+      )
     )
     .map((field) => field.label || field.name || field.slug);
 };

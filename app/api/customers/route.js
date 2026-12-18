@@ -5,6 +5,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { checkMenuAccess } from "@/lib/module-access";
+import { string } from "zod";
 /*
 |--------------------------------------------------------------------------
 | Configuration
@@ -546,9 +547,17 @@ async function parseRequestData(request) {
 
     /*
     |--------------------------------------------------------------------------
-    | Parse customFields
+    | Parse customFields and structured data payload
     |--------------------------------------------------------------------------
     */
+
+    if (typeof body.data === "string") {
+      const parsedData = parseJSON(body.data, null);
+
+      if (parsedData && typeof parsedData === "object" && !Array.isArray(parsedData)) {
+        Object.assign(body, parsedData);
+      }
+    }
 
     if (typeof body.customFields === "string") {
       body.customFields = parseJSON(body.customFields, {});
@@ -703,6 +712,112 @@ async function processCustomFieldUploads({
 
 /*
 |--------------------------------------------------------------------------
+| Normalize structured or flat customer payload
+|--------------------------------------------------------------------------
+*/
+
+function normalizeCustomerPayload(body) {
+  if (body && typeof body.customer === "object" && body.customer !== null) {
+    const c = body.customer;
+    const contact = body.contact && typeof body.contact === "object" ? body.contact : null;
+    const account = body.account && typeof body.account === "object" ? body.account : { create: false };
+    const addresses = Array.isArray(body.addresses) ? body.addresses : [];
+
+    const firstBuy = addresses.find((a) => String(a?.type || "").toUpperCase() === "BUY");
+    const firstSupply = addresses.find((a) => String(a?.type || "").toUpperCase() === "SUPPLY");
+
+    const mobileNumbers = Array.isArray(c.mobileNumbers) ? c.mobileNumbers : [];
+    const defaultMobile = mobileNumbers.find((m) => m?.isDefault) || mobileNumbers[0];
+    const computedPhone =
+      c.phone ||
+      (defaultMobile?.number
+        ? `${defaultMobile.countryCode || ""}${defaultMobile.number}`.trim()
+        : null);
+
+    return {
+      isStructured: true,
+      id: body.id ?? c.id,
+      company: c.company,
+      vat: c.vatNumber ?? c.vat ?? null,
+      email: c.email || null,
+      contactEmail: contact?.email || null,
+      phone: computedPhone,
+      website: c.website || null,
+      currency: c.defaultCurrency ?? c.currency ?? null,
+      defaultLanguage: c.defaultLanguage || null,
+      address: c.address || null,
+      city: c.city || null,
+      state: c.state || null,
+      zip: c.zip || null,
+      country: c.country || null,
+      billingStreet: c.billingStreet ?? firstBuy?.address ?? null,
+      billingCity: c.billingCity ?? firstBuy?.city ?? null,
+      billingState: c.billingState ?? firstBuy?.state ?? null,
+      billingZip: c.billingZip ?? firstBuy?.zip ?? null,
+      billingCountry: c.billingCountry ?? firstBuy?.country ?? null,
+      shippingStreet: c.shippingStreet ?? firstSupply?.address ?? null,
+      shippingCity: c.shippingCity ?? firstSupply?.city ?? null,
+      shippingState: c.shippingState ?? firstSupply?.state ?? null,
+      shippingZip: c.shippingZip ?? firstSupply?.zip ?? null,
+      shippingCountry: c.shippingCountry ?? firstSupply?.country ?? null,
+      groups: c.groups ?? body.groups ?? [],
+      active: c.active ?? body.active,
+      customFields: body.customFields,
+      roleId: c.roleId || null,
+      account,
+      removeLogo: Boolean(body.removeLogo),
+      profileData: {
+        ...(c.logoUrl ? { logoUrl: c.logoUrl } : {}),
+        roleId: c.roleId || null,
+        source: c.source || null,
+        landline: c.landline || null,
+        mobileNumbers,
+        whatsappNumbers: Array.isArray(c.whatsappNumbers) ? c.whatsappNumbers : [],
+        whatsappSameAsMobile: Boolean(c.whatsappSameAsMobile),
+        contact,
+        addresses,
+      },
+    };
+  }
+
+  return {
+    isStructured: false,
+    id: body.id,
+    company: body.company,
+    vat: body.vat,
+    email: body.email,
+    contactEmail: null,
+    phone: body.phone,
+    website: body.website,
+    currency: body.currency,
+    defaultLanguage: body.defaultLanguage,
+    address: body.address,
+    city: body.city,
+    state: body.state,
+    zip: body.zip,
+    country: body.country,
+    billingStreet: body.billingStreet,
+    billingCity: body.billingCity,
+    billingState: body.billingState,
+    billingZip: body.billingZip,
+    billingCountry: body.billingCountry,
+    shippingStreet: body.shippingStreet,
+    shippingCity: body.shippingCity,
+    shippingState: body.shippingState,
+    shippingZip: body.shippingZip,
+    shippingCountry: body.shippingCountry,
+    groups: body.groups,
+    active: body.active,
+    customFields: body.customFields,
+    roleId: null,
+    account: { create: false },
+    removeLogo: false,
+    profileData: null,
+  };
+}
+
+/*
+|--------------------------------------------------------------------------
 | POST
 |--------------------------------------------------------------------------
 */
@@ -718,9 +833,11 @@ export async function POST(request) {
     const { body, files } = await parseRequestData(request);
 
     const {
+      isStructured,
       company,
       vat,
       email,
+      contactEmail,
       phone,
       website,
       currency,
@@ -743,7 +860,10 @@ export async function POST(request) {
       groups,
       active,
       customFields,
-    } = body;
+      roleId,
+      account,
+      profileData,
+    } = normalizeCustomerPayload(body);
 
     /*
     |--------------------------------------------------------------------------
@@ -761,8 +881,37 @@ export async function POST(request) {
       );
     }
 
-    // User.email is required and unique in your User model.
-    if (!email || !String(email).trim()) {
+    const normalizedCompanyEmail = email ? String(email).trim().toLowerCase() : "";
+    const normalizedContactEmail = contactEmail
+      ? String(contactEmail).trim().toLowerCase()
+      : "";
+    const loginEmail =
+      (account?.create ? normalizedContactEmail || normalizedCompanyEmail : "") ||
+      normalizedCompanyEmail ||
+      normalizedContactEmail;
+
+    if (account?.create && !loginEmail) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Contact email is required to create a login account.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (account?.create && (!account?.password || String(account.password).length < 8)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Password must be at least 8 characters.",
+        },
+        { status: 400 },
+      );
+    }
+
+    // Legacy flat payload required email to create User account.
+    if (!isStructured && !loginEmail) {
       return NextResponse.json(
         {
           success: false,
@@ -772,25 +921,36 @@ export async function POST(request) {
       );
     }
 
-    const customerEmail = String(email).trim().toLowerCase();
+    const customerEmail = normalizedCompanyEmail || normalizedContactEmail || null;
     const customerCompany = String(company).trim();
+    const isActive =
+      typeof active === "boolean" ? active : parseBoolean(active, true);
 
     /*
     |--------------------------------------------------------------------------
-    | Find Customer Role
+    | Resolve Role
     |--------------------------------------------------------------------------
     */
 
-    const customerRole = await prisma.userRole.findUnique({
-      where: {
-        slug: "customer",
-      },
-      select: {
-        id: true,
-      },
-    });
+    let resolvedRoleId = null;
 
-    if (!customerRole) {
+    if (roleId) {
+      const selectedRole = await prisma.userRole.findUnique({
+        where: { id: String(roleId) },
+        select: { id: true },
+      });
+      resolvedRoleId = selectedRole?.id || null;
+    }
+
+    if (!resolvedRoleId) {
+      const customerRole = await prisma.userRole.findUnique({
+        where: { slug: "customer" },
+        select: { id: true },
+      });
+      resolvedRoleId = customerRole?.id || null;
+    }
+
+    if (loginEmail && !resolvedRoleId) {
       return NextResponse.json(
         {
           success: false,
@@ -813,115 +973,74 @@ export async function POST(request) {
       normalizeCustomFields(customFields),
     );
 
+    if (profileData) {
+      finalCustomFields._customerProfile = profileData;
+    }
+
     /*
     |--------------------------------------------------------------------------
-    | Create User First, Then Customer
-    |--------------------------------------------------------------------------
-    |
-    | Both records are created inside one transaction.
-    | The generated User ID is linked to Customer.userId.
+    | Create User First (when login email exists), Then Customer
     |--------------------------------------------------------------------------
     */
 
     const result = await prisma.$transaction(async (tx) => {
-      // 1. Create User account first
-      const user = await tx.user.create({
-        data: {
-          email: customerEmail,
+      let user = null;
 
-          name: customerCompany,
+      if (loginEmail) {
+        const rawPassword =
+          account?.create && account?.password
+            ? String(account.password)
+            : "demo123";
 
-          country: country || null,
+        user = await tx.user.create({
+          data: {
+            email: loginEmail,
+            name: customerCompany,
+            firstName: profileData?.contact?.firstName || null,
+            lastName: profileData?.contact?.lastName || null,
+            country: country || null,
+            roleId: resolvedRoleId,
+            password: await bcrypt.hash(rawPassword, 12),
+            status: isActive ? "ACTIVE" : "INACTIVE",
+            emailVerifiedAt: new Date(),
+          },
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            roleId: true,
+            status: true,
+          },
+        });
+      }
 
-          roleId: customerRole.id,
-
-          password: await bcrypt.hash("demo123", 12),
-          status: "ACTIVE",
-          emailVerifiedAt: new Date(),
-        },
-        select: {
-          id: true,
-          email: true,
-          name: true,
-          roleId: true,
-          status: true,
-        },
-      });
-
-      // 2. Create Customer and link the generated User ID
       const customer = await tx.customer.create({
         data: {
-          userId: user.id,
-
+          userId: user?.id || null,
           company: customerCompany,
-
           vatNumber: vat ? String(vat).trim() : null,
-
           email: customerEmail,
-
           phone: phone ? String(phone).trim() : null,
-
           website: website ? String(website).trim() : null,
-
           defaultCurrency: currency || null,
-
           defaultLanguage: defaultLanguage || null,
-
           address: address ? String(address).trim() : null,
-
           city: city ? String(city).trim() : null,
-
           state: state ? String(state).trim() : null,
-
           zip: zip ? String(zip).trim() : null,
-
           country: country || null,
-
-          billingStreet: billingStreet
-            ? String(billingStreet).trim()
-            : null,
-
-          billingCity: billingCity
-            ? String(billingCity).trim()
-            : null,
-
-          billingState: billingState
-            ? String(billingState).trim()
-            : null,
-
-          billingZip: billingZip
-            ? String(billingZip).trim()
-            : null,
-
+          billingStreet: billingStreet ? String(billingStreet).trim() : null,
+          billingCity: billingCity ? String(billingCity).trim() : null,
+          billingState: billingState ? String(billingState).trim() : null,
+          billingZip: billingZip ? String(billingZip).trim() : null,
           billingCountry: billingCountry || null,
-
-          shippingStreet: shippingStreet
-            ? String(shippingStreet).trim()
-            : null,
-
-          shippingCity: shippingCity
-            ? String(shippingCity).trim()
-            : null,
-
-          shippingState: shippingState
-            ? String(shippingState).trim()
-            : null,
-
-          shippingZip: shippingZip
-            ? String(shippingZip).trim()
-            : null,
-
+          shippingStreet: shippingStreet ? String(shippingStreet).trim() : null,
+          shippingCity: shippingCity ? String(shippingCity).trim() : null,
+          shippingState: shippingState ? String(shippingState).trim() : null,
+          shippingZip: shippingZip ? String(shippingZip).trim() : null,
           shippingCountry: shippingCountry || null,
-
-          groups: Array.isArray(groups)
-            ? groups
-            : parseMultiValue(groups),
-
-          active:
-            typeof active === "boolean"
-              ? active
-              : parseBoolean(active, true),
-
+          groups: Array.isArray(groups) ? groups : parseMultiValue(groups),
+          active: isActive,
           customFields: finalCustomFields,
         },
       });
@@ -936,28 +1055,38 @@ export async function POST(request) {
 
     /*
     |--------------------------------------------------------------------------
-    | Process Uploaded Custom Files
+    | Process Uploaded Custom Files & Logo
     |--------------------------------------------------------------------------
     */
 
     if (files.length > 0) {
-      finalCustomFields = await processCustomFieldUploads({
-        customerId: customer.id,
+      const logoUpload = files.find((item) => item.key === "logo");
+      const customFieldFiles = files.filter((item) => item.key !== "logo");
 
-        fields,
+      if (customFieldFiles.length > 0) {
+        finalCustomFields = await processCustomFieldUploads({
+          customerId: customer.id,
+          fields,
+          customFields: finalCustomFields,
+          files: customFieldFiles,
+          existingCustomFields: {},
+        });
+      }
 
-        customFields: finalCustomFields,
-
-        files,
-
-        existingCustomFields: {},
-      });
+      if (logoUpload) {
+        const logoUrl = await saveUploadedFile(logoUpload.file, customer.id);
+        if (logoUrl) {
+          finalCustomFields._customerProfile = {
+            ...(finalCustomFields._customerProfile || {}),
+            logoUrl,
+          };
+        }
+      }
 
       customer = await prisma.customer.update({
         where: {
           id: customer.id,
         },
-
         data: {
           customFields: finalCustomFields,
         },
@@ -974,7 +1103,7 @@ export async function POST(request) {
       {
         success: true,
 
-        message: "Customer and user account created successfully.",
+        message: "Customer created successfully.",
 
         data: {
           ...customer,
@@ -1041,6 +1170,7 @@ export async function GET(request) {
     ).toLowerCase();
 
     const query = searchParams.get("query")?.trim() || "";
+    const status = (searchParams.get("status") || "all").trim().toLowerCase();
 
     /*
     |--------------------------------------------------------------------------
@@ -1049,9 +1179,12 @@ export async function GET(request) {
     */
 
     if (id !== null) {
-      const customerId = Number(id);
+      const customerId = String(id);
 
-      if (!Number.isInteger(customerId) || customerId <= 0) {
+      const UUID_REGEX =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+      if (!UUID_REGEX.test(customerId)) {
         return NextResponse.json(
           {
             success: false,
@@ -1064,6 +1197,16 @@ export async function GET(request) {
       const customer = await prisma.customer.findUnique({
         where: {
           id: customerId,
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              roleId: true,
+              status: true,
+            },
+          },
         },
       });
 
@@ -1095,7 +1238,11 @@ export async function GET(request) {
         })
         : null;
 
-      const countryName = country?.name || "-";
+      const countryName =
+        country?.name ||
+        (customer.country && !/^[0-9a-f-]{36}$/i.test(customer.country)
+          ? customer.country
+          : "-");
 
       /*
       |--------------------------------------------------------------------------
@@ -1104,10 +1251,11 @@ export async function GET(request) {
       */
 
       const fields = await getCustomerFieldDefinitions();
+      const rawCustomFields = normalizeCustomFields(customer.customFields);
 
       const customFieldValues = buildCustomFieldValues(
         fields,
-        customer.customFields,
+        rawCustomFields,
       );
 
       return NextResponse.json({
@@ -1116,6 +1264,7 @@ export async function GET(request) {
         data: {
           ...customer,
           countryName,
+          profile: rawCustomFields._customerProfile || null,
           custom_fields: fields,
           custom_field_values: customFieldValues,
         },
@@ -1273,11 +1422,14 @@ export async function GET(request) {
       }
     }
 
-    const where = query
-      ? {
-        OR: searchConditions,
-      }
-      : {};
+    const where = {
+      ...(query ? { OR: searchConditions } : {}),
+      ...(status === "active"
+        ? { active: true }
+        : status === "inactive"
+          ? { active: false }
+          : {}),
+    };
 
     /*
     |--------------------------------------------------------------------------
@@ -1298,6 +1450,7 @@ export async function GET(request) {
       "state",
       "zip",
       "country",
+      "active",
       "createdAt",
       "updatedAt",
     ];
@@ -1392,7 +1545,11 @@ export async function GET(request) {
 
     const formattedCustomers = customers.map((customer) => ({
       ...customer,
-      countryName: countryMap.get(customer.country) || "-",
+      countryName:
+        countryMap.get(customer.country) ||
+        (customer.country && !/^[0-9a-f-]{36}$/i.test(customer.country)
+          ? customer.country
+          : "-"),
     }));
 
     /*
@@ -1456,10 +1613,12 @@ export async function PUT(request) {
     const { body, files } = await parseRequestData(request);
 
     const {
+      isStructured,
       id,
       company,
       vat,
       email,
+      contactEmail,
       phone,
       website,
       currency,
@@ -1482,7 +1641,11 @@ export async function PUT(request) {
       groups,
       active,
       customFields,
-    } = body;
+      roleId,
+      account,
+      removeLogo,
+      profileData,
+    } = normalizeCustomerPayload(body);
 
     /*
     |--------------------------------------------------------------------------
@@ -1510,7 +1673,36 @@ export async function PUT(request) {
       );
     }
 
-    if (!email || !String(email).trim()) {
+    const normalizedCompanyEmail = email ? String(email).trim().toLowerCase() : "";
+    const normalizedContactEmail = contactEmail
+      ? String(contactEmail).trim().toLowerCase()
+      : "";
+    const loginEmail =
+      (account?.create ? normalizedContactEmail || normalizedCompanyEmail : "") ||
+      normalizedCompanyEmail ||
+      normalizedContactEmail;
+
+    if (account?.create && !loginEmail) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Contact email is required for login account.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (account?.create && account?.password && String(account.password).length < 8) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Password must be at least 8 characters.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (!isStructured && !loginEmail) {
       return NextResponse.json(
         {
           success: false,
@@ -1520,9 +1712,12 @@ export async function PUT(request) {
       );
     }
 
-    const customerId = Number(id);
+    const customerId = String(id);
 
-    if (!Number.isInteger(customerId) || customerId <= 0) {
+    const UUID_REGEX =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    if (!UUID_REGEX.test(customerId)) {
       return NextResponse.json(
         {
           success: false,
@@ -1532,7 +1727,7 @@ export async function PUT(request) {
       );
     }
 
-    const customerEmail = String(email).trim().toLowerCase();
+    const customerEmail = normalizedCompanyEmail || normalizedContactEmail || null;
     const customerCompany = String(company).trim();
 
     const isActive =
@@ -1559,6 +1754,16 @@ export async function PUT(request) {
           message: "Customer not found.",
         },
         { status: 404 },
+      );
+    }
+
+    if (account?.create && !existing.userId && (!account?.password || String(account.password).length < 8)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Password must be at least 8 characters.",
+        },
+        { status: 400 },
       );
     }
 
@@ -1612,35 +1817,99 @@ export async function PUT(request) {
 
     /*
     |--------------------------------------------------------------------------
-    | Process Uploaded Custom Files
+    | Merge Structured Customer Profile & Handle Logo
+    |--------------------------------------------------------------------------
+    */
+
+    const existingProfile =
+      existingCustomFields._customerProfile &&
+        typeof existingCustomFields._customerProfile === "object"
+        ? existingCustomFields._customerProfile
+        : {};
+
+    if (profileData) {
+      finalCustomFields._customerProfile = {
+        ...existingProfile,
+        ...profileData,
+        logoUrl: removeLogo
+          ? null
+          : profileData.logoUrl ?? existingProfile.logoUrl ?? null,
+      };
+    } else if (existingCustomFields._customerProfile) {
+      finalCustomFields._customerProfile = existingProfile;
+    }
+
+    if (removeLogo && existingProfile.logoUrl) {
+      await deleteUploadedFile(existingProfile.logoUrl, customerId);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Process Uploaded Custom Files & Logo
     |--------------------------------------------------------------------------
     */
 
     if (files.length > 0) {
-      finalCustomFields = await processCustomFieldUploads({
-        customerId,
-        fields,
-        customFields: finalCustomFields,
-        files,
-        existingCustomFields,
+      const logoUpload = files.find((item) => item.key === "logo");
+      const customFieldFiles = files.filter((item) => item.key !== "logo");
+
+      if (customFieldFiles.length > 0) {
+        finalCustomFields = await processCustomFieldUploads({
+          customerId,
+          fields,
+          customFields: finalCustomFields,
+          files: customFieldFiles,
+          existingCustomFields,
+        });
+      }
+
+      if (logoUpload) {
+        if (existingProfile.logoUrl) {
+          await deleteUploadedFile(existingProfile.logoUrl, customerId);
+        }
+        const logoUrl = await saveUploadedFile(logoUpload.file, customerId);
+        if (logoUrl) {
+          finalCustomFields._customerProfile = {
+            ...(finalCustomFields._customerProfile || {}),
+            logoUrl,
+          };
+        }
+      }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Resolve Role
+    |--------------------------------------------------------------------------
+    */
+
+    let resolvedRoleId = null;
+
+    if (roleId) {
+      const selectedRole = await prisma.userRole.findUnique({
+        where: { id: String(roleId) },
+        select: { id: true },
       });
+      resolvedRoleId = selectedRole?.id || null;
+    }
+
+    if (!resolvedRoleId) {
+      const customerRole = await prisma.userRole.findUnique({
+        where: { slug: "customer" },
+        select: { id: true },
+      });
+      resolvedRoleId = customerRole?.id || null;
     }
 
     /*
     |--------------------------------------------------------------------------
     | Update User and Customer
     |--------------------------------------------------------------------------
-    |
-    | Update the linked User account first, then update Customer.
-    | If the Customer has no User account, create one.
-    | Both database operations run in one transaction.
-    |--------------------------------------------------------------------------
     */
 
     const result = await prisma.$transaction(async (tx) => {
-      let user;
+      let user = null;
 
-      // Check whether this Customer already has a linked User.
       if (existing.userId) {
         user = await tx.user.findUnique({
           where: {
@@ -1649,15 +1918,10 @@ export async function PUT(request) {
         });
       }
 
-      /*
-      |--------------------------------------------------------------------------
-      | Existing User
-      |--------------------------------------------------------------------------
-      */
-
       if (user) {
+        const nextEmail = loginEmail || user.email;
         const emailChanged =
-          user.email.toLowerCase() !== customerEmail;
+          user.email.toLowerCase() !== nextEmail.toLowerCase();
 
         user = await tx.user.update({
           where: {
@@ -1666,18 +1930,16 @@ export async function PUT(request) {
 
           data: {
             name: customerCompany,
-
-            email: customerEmail,
-
+            firstName: profileData?.contact?.firstName ?? user.firstName,
+            lastName: profileData?.contact?.lastName ?? user.lastName,
+            email: nextEmail,
             country: country || null,
-
-            // Synchronize account activation with Customer status.
-            status: isActive ? "ACTIVE" : "INACTIVE",
-
-            // Reset verification only when email changes.
-            ...(emailChanged
-              ? { emailVerifiedAt: null }
+            ...(resolvedRoleId && roleId ? { roleId: resolvedRoleId } : {}),
+            ...(account?.create && account?.password
+              ? { password: await bcrypt.hash(String(account.password), 12) }
               : {}),
+            status: isActive ? "ACTIVE" : "INACTIVE",
+            ...(emailChanged ? { emailVerifiedAt: null } : {}),
           },
 
           select: {
@@ -1689,45 +1951,22 @@ export async function PUT(request) {
             emailVerifiedAt: true,
           },
         });
-      } else {
-        /*
-        |--------------------------------------------------------------------------
-        | Create User for Existing Customer Without User Link
-        |--------------------------------------------------------------------------
-        */
-
-        const customerRole = await tx.userRole.findUnique({
-          where: {
-            slug: "customer",
-          },
-
-          select: {
-            id: true,
-          },
-        });
-
-        if (!customerRole) {
-          throw new Error(
-            "Customer role not found. Please configure the customer role.",
-          );
-        }
-
-        const hashedPassword = await bcrypt.hash("demo123", 12);
+      } else if (loginEmail && resolvedRoleId) {
+        const rawPassword =
+          account?.create && account?.password
+            ? String(account.password)
+            : "demo123";
 
         user = await tx.user.create({
           data: {
-            email: customerEmail,
-
-            password: hashedPassword,
-
+            email: loginEmail,
+            password: await bcrypt.hash(rawPassword, 12),
             name: customerCompany,
-
+            firstName: profileData?.contact?.firstName || null,
+            lastName: profileData?.contact?.lastName || null,
             country: country || null,
-
-            roleId: customerRole.id,
-
+            roleId: resolvedRoleId,
             status: isActive ? "ACTIVE" : "INACTIVE",
-
             emailVerifiedAt: new Date(),
           },
 
@@ -1742,101 +1981,37 @@ export async function PUT(request) {
         });
       }
 
-      /*
-      |--------------------------------------------------------------------------
-      | Update Customer
-      |--------------------------------------------------------------------------
-      */
-
       const customer = await tx.customer.update({
         where: {
           id: customerId,
         },
 
         data: {
-          // Link Customer with User
-          userId: user.id,
-
+          userId: user ? user.id : existing.userId,
           company: customerCompany,
-
-          vatNumber: vat
-            ? String(vat).trim()
-            : null,
-
+          vatNumber: vat ? String(vat).trim() : null,
           email: customerEmail,
-
-          phone: phone
-            ? String(phone).trim()
-            : null,
-
-          website: website
-            ? String(website).trim()
-            : null,
-
+          phone: phone ? String(phone).trim() : null,
+          website: website ? String(website).trim() : null,
           defaultCurrency: currency || null,
-
           defaultLanguage: defaultLanguage || null,
-
-          address: address
-            ? String(address).trim()
-            : null,
-
-          city: city
-            ? String(city).trim()
-            : null,
-
-          state: state
-            ? String(state).trim()
-            : null,
-
-          zip: zip
-            ? String(zip).trim()
-            : null,
-
+          address: address ? String(address).trim() : null,
+          city: city ? String(city).trim() : null,
+          state: state ? String(state).trim() : null,
+          zip: zip ? String(zip).trim() : null,
           country: country || null,
-
-          billingStreet: billingStreet
-            ? String(billingStreet).trim()
-            : null,
-
-          billingCity: billingCity
-            ? String(billingCity).trim()
-            : null,
-
-          billingState: billingState
-            ? String(billingState).trim()
-            : null,
-
-          billingZip: billingZip
-            ? String(billingZip).trim()
-            : null,
-
+          billingStreet: billingStreet ? String(billingStreet).trim() : null,
+          billingCity: billingCity ? String(billingCity).trim() : null,
+          billingState: billingState ? String(billingState).trim() : null,
+          billingZip: billingZip ? String(billingZip).trim() : null,
           billingCountry: billingCountry || null,
-
-          shippingStreet: shippingStreet
-            ? String(shippingStreet).trim()
-            : null,
-
-          shippingCity: shippingCity
-            ? String(shippingCity).trim()
-            : null,
-
-          shippingState: shippingState
-            ? String(shippingState).trim()
-            : null,
-
-          shippingZip: shippingZip
-            ? String(shippingZip).trim()
-            : null,
-
+          shippingStreet: shippingStreet ? String(shippingStreet).trim() : null,
+          shippingCity: shippingCity ? String(shippingCity).trim() : null,
+          shippingState: shippingState ? String(shippingState).trim() : null,
+          shippingZip: shippingZip ? String(shippingZip).trim() : null,
           shippingCountry: shippingCountry || null,
-
-          groups: Array.isArray(groups)
-            ? groups
-            : parseMultiValue(groups),
-
+          groups: Array.isArray(groups) ? groups : parseMultiValue(groups),
           active: isActive,
-
           customFields: finalCustomFields,
         },
       });
@@ -1856,7 +2031,7 @@ export async function PUT(request) {
     return NextResponse.json({
       success: true,
 
-      message: "Customer and user account updated successfully.",
+      message: "Customer account updated successfully.",
 
       data: {
         ...result.customer,
@@ -1888,7 +2063,139 @@ export async function PUT(request) {
 
 /*
 |--------------------------------------------------------------------------
-| DELETE
+| PATCH - Single & Bulk Active / Inactive
+|--------------------------------------------------------------------------
+*/
+
+export async function PATCH(request) {
+  try {
+    const accessError = await checkMenuAccess("customers");
+
+    if (accessError) {
+      return accessError;
+    }
+    const body = await request.json();
+
+    const rawActive =
+      typeof body.active === "boolean"
+        ? body.active
+        : typeof body.status === "boolean"
+          ? body.status
+          : null;
+
+    if (rawActive === null) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "A valid active status (true or false) is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    const rawIds = Array.isArray(body.ids)
+      ? body.ids
+      : body.id !== undefined && body.id !== null
+        ? [body.id]
+        : [];
+
+    const UUID_REGEX =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    const customerIds = [
+      ...new Set(
+        rawIds
+          .map((value) => String(value).trim())
+          .filter((id) => UUID_REGEX.test(id)),
+      ),
+    ];
+
+    if (!customerIds.length) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "At least one valid customer ID is required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    const existingCustomers = await prisma.customer.findMany({
+      where: {
+        id: {
+          in: customerIds,
+        },
+      },
+      select: {
+        id: true,
+        userId: true,
+      },
+    });
+
+    if (!existingCustomers.length) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "No matching customers found.",
+        },
+        { status: 404 },
+      );
+    }
+
+    const targetCustomerIds = existingCustomers.map((c) => c.id);
+    const linkedUserIds = existingCustomers
+      .map((c) => c.userId)
+      .filter(Boolean);
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const res = await tx.customer.updateMany({
+        where: {
+          id: {
+            in: targetCustomerIds,
+          },
+        },
+        data: {
+          active: rawActive,
+        },
+      });
+
+      if (linkedUserIds.length > 0) {
+        await tx.user.updateMany({
+          where: {
+            id: {
+              in: linkedUserIds,
+            },
+          },
+          data: {
+            status: rawActive ? "ACTIVE" : "INACTIVE",
+          },
+        });
+      }
+
+      return res;
+    });
+
+    return NextResponse.json({
+      success: true,
+      count: updated.count,
+      message: `${updated.count} customer(s) marked ${rawActive ? "active" : "inactive"}.`,
+    });
+  } catch (error) {
+    console.error("PATCH CUSTOMER STATUS ERROR:", error);
+
+    return NextResponse.json(
+      {
+        success: false,
+        message: error?.message || "Failed to update customer status.",
+      },
+      { status: 500 },
+    );
+  }
+}
+
+/*
+|--------------------------------------------------------------------------
+| DELETE - Single & Bulk Delete
 |--------------------------------------------------------------------------
 */
 
@@ -1899,113 +2206,115 @@ export async function DELETE(request) {
     if (accessError) {
       return accessError;
     }
+
     const body = await request.json();
 
-    const { id } = body;
+    const rawIds = Array.isArray(body.ids)
+      ? body.ids
+      : body.id !== undefined && body.id !== null
+        ? [body.id]
+        : [];
 
-    if (!id) {
+    const UUID_REGEX =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    const customerIds = [
+      ...new Set(
+        rawIds
+          .map((value) => String(value).trim())
+          .filter((id) => UUID_REGEX.test(id)),
+      ),
+    ];
+
+    if (!customerIds.length) {
       return NextResponse.json(
         {
           success: false,
-          message: "Customer ID is required.",
+          message: "At least one valid customer ID is required.",
         },
-        {
-          status: 400,
-        },
+        { status: 400 },
       );
     }
 
-    const customerId = Number(id);
-
-    if (Number.isNaN(customerId)) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid customer ID.",
-        },
-        {
-          status: 400,
-        },
-      );
-    }
-
-    const existing = await prisma.customer.findUnique({
+    const existingCustomers = await prisma.customer.findMany({
       where: {
-        id: customerId,
+        id: {
+          in: customerIds,
+        },
       },
     });
 
-    if (!existing) {
+    if (!existingCustomers.length) {
       return NextResponse.json(
         {
           success: false,
           message: "Customer not found.",
         },
-        {
-          status: 404,
-        },
+        { status: 404 },
       );
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | Delete uploaded custom files
-    |--------------------------------------------------------------------------
-    */
+    // Delete uploaded custom files & logos
+    for (const existing of existingCustomers) {
+      const customFields = normalizeCustomFields(existing.customFields);
 
-    const customFields = normalizeCustomFields(existing.customFields);
+      if (customFields?._customerProfile?.logoUrl) {
+        await deleteUploadedFile(
+          customFields._customerProfile.logoUrl,
+          existing.id,
+        );
+      }
 
-    for (const value of Object.values(customFields)) {
-      if (Array.isArray(value)) {
-        for (const item of value) {
-          await deleteUploadedFile(item, customerId);
+      for (const [key, value] of Object.entries(customFields)) {
+        if (key === "_customerProfile") continue;
+
+        if (Array.isArray(value)) {
+          for (const item of value) {
+            await deleteUploadedFile(item, existing.id);
+          }
+        } else if (typeof value === "string") {
+          await deleteUploadedFile(value, existing.id);
         }
-      } else if (typeof value === "string") {
-        await deleteUploadedFile(value, customerId);
       }
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | Delete Customer
-    |--------------------------------------------------------------------------
-    |
-    | IMPORTANT:
-    | No CustomFieldValue operation here.
-    |--------------------------------------------------------------------------
-    */
+    const targetIds = existingCustomers.map((c) => c.id);
+    const linkedUserIds = existingCustomers
+      .map((c) => c.userId)
+      .filter(Boolean);
 
-
-    // Soft delete Customer and linked User
-    await prisma.$transaction(async (tx) => {
-      await prisma.customer.delete({
+    const deleted = await prisma.$transaction(async (tx) => {
+      const res = await tx.customer.deleteMany({
         where: {
-          id: customerId,
+          id: {
+            in: targetIds,
+          },
         },
       });
 
-      // Soft delete linked User
-      if (existing.userId) {
-        await tx.user.update({
+      if (linkedUserIds.length > 0) {
+        await tx.user.updateMany({
           where: {
-            id: existing.userId,
+            id: {
+              in: linkedUserIds,
+            },
           },
           data: {
             isTrashed: true,
           },
         });
       }
+
+      return res;
     });
-    /*
-    |--------------------------------------------------------------------------
-    | Response
-    |--------------------------------------------------------------------------
-    */
 
     return NextResponse.json({
       success: true,
-
-      message: "Customer deleted successfully.",
+      count: deleted.count,
+      message:
+        deleted.count === 1
+          ? "Customer deleted successfully."
+          : `${deleted.count} customers deleted successfully.`,
     });
   } catch (error) {
     console.error("DELETE CUSTOMER ERROR:", error);
@@ -2013,12 +2322,9 @@ export async function DELETE(request) {
     return NextResponse.json(
       {
         success: false,
-
         message: error?.message || "Failed to delete customer.",
       },
-      {
-        status: 500,
-      },
+      { status: 500 },
     );
   }
 }

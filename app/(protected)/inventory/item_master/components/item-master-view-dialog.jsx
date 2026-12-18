@@ -116,7 +116,21 @@ export default function ItemMasterViewDialog({
       console.error("Dropdown loading error", error);
     }
   };
+  const normalizeIds = (values = []) => [
+    ...new Set(
+      (Array.isArray(values) ? values : [])
+        .map((value) => {
+          if (value === null || value === undefined) return "";
 
+          if (typeof value === "object") {
+            return String(value.value ?? value.id ?? "");
+          }
+
+          return String(value);
+        })
+        .filter(Boolean)
+    ),
+  ];
   // =======================================================
   // GET NAMES
   // =======================================================
@@ -136,7 +150,15 @@ export default function ItemMasterViewDialog({
       ? `${data.unitName} (${data.abbreviation})`
       : data.unitName || "-";
   };
+  const getDisplayUnitName = (ids = []) => {
+    const normalizedIds = normalizeIds(ids);
 
+    if (!normalizedIds.length) return "-";
+
+    return normalizedIds
+      .map((id) => getUnitName(id))
+      .join(", ");
+  };
   const getTaxName = (id) => {
     if (!id) return "-";
 
@@ -203,7 +225,7 @@ export default function ItemMasterViewDialog({
 
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value) { closeDialog?.(); } }}>
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[600px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
           <DialogTitle>Item Details</DialogTitle>
@@ -277,6 +299,15 @@ export default function ItemMasterViewDialog({
             {/* LOCATION + MACHINE + ITEM CONDITION */}
 
             <div className="grid grid-cols-2 gap-4">
+              <div className="rounded-lg border p-4">
+                <div className="mb-2 flex gap-2 font-semibold">
+                  <Ruler className="h-4 w-4" />
+                  Display Unit
+                </div>
+
+                <p className="text-sm">{getDisplayUnitName(ItemMaster.DisplayUnitids)}</p>
+              </div>
+
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex gap-2 font-semibold">
                   <MapPin className="h-4 w-4" />

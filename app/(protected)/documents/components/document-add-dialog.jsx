@@ -64,7 +64,8 @@ import DocumentCustomFields, {
 } from "./import-custom-fields";
 
 const DOCUMENTS_API = "/api/documents";
-
+// Item group API. Adjust the path to wherever your item-group route lives.
+const ITEM_GROUPS_API = "/api/inventory/item-groups";
 const MAX_FILES = 10;
 const MAX_FILE_SIZE_MB = 10;
 const MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024;
@@ -251,7 +252,7 @@ export function DateField({
             <CalendarIcon className="size-4 text-muted-foreground" />
             {selectedDate
               ? format(selectedDate, "dd MMM yyyy")
-              : "Pick a Date"}
+              : "Select date"}
 
           </Button>
         </PopoverTrigger>
@@ -351,13 +352,12 @@ export function DocumentCategorySelect({
           limit: "1000",
           query: "",
           status: "active",
+          module: "documents", // Documents root group and all its children
           sort: "groupName",
           dir: "asc",
         });
 
-        const response = await fetch(
-          `${DOCUMENTS_API}?type=categories&${params.toString()}`
-        );
+        const response = await fetch(`${ITEM_GROUPS_API}?${params.toString()}`);
         const result = await response.json();
 
         if (!response.ok || !result?.success) {
@@ -376,7 +376,9 @@ export function DocumentCategorySelect({
           const { roots } = buildCategoryOptions(list);
 
           const defaultCategory =
-            list.find((category) => isTrue(category.isDefault)) || roots[0];
+            list.find((category) => isTrue(category.isDocument) && !category.parentId) ||
+            list.find((category) => isTrue(category.isDefault)) ||
+            roots[0];
 
           if (defaultCategory) {
             onChangeRef.current?.(String(defaultCategory.id));

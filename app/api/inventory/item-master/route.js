@@ -284,6 +284,10 @@ const buildItemData = (body) => {
     data.Unitid = body.Unitid;
   }
 
+  if (body.DisplayUnitids !== undefined) {
+    data.DisplayUnitids = normalizeIds(body.DisplayUnitids);
+  }
+
   if (body.rather !== undefined) {
     data.rather = Number(body.rather || 0);
   }
@@ -315,13 +319,23 @@ const buildItemData = (body) => {
   return data;
 };
 
-const normalizeIds = (body) => [
-  ...new Set(
-    (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : [])
-      .filter((id) => id !== null && id !== undefined && String(id))
-      .map(String),
-  ),
-];
+const normalizeIds = (input) => {
+  const raw = Array.isArray(input)
+    ? input
+    : Array.isArray(input?.ids)
+      ? input.ids
+      : input?.id
+        ? [input.id]
+        : [];
+
+  return [
+    ...new Set(
+      raw
+        .filter((id) => id !== null && id !== undefined && String(id).trim())
+        .map((id) => String(id).trim()),
+    ),
+  ];
+};
 
 const unauthorized = () =>
   NextResponse.json(
@@ -605,7 +619,56 @@ export async function GET(request) {
     // ======================================================
 
     let where = { ...filterResult.where };
+    // ======================================================
+    // PRODUCTION ITEM GROUP FILTER
+    // Includes Production groups and all their child groups
+    // ======================================================
 
+    const isProduction = searchParams.get("isProduction") === "true";
+
+    if (isProduction) {
+      // Find all groups marked as Production
+      const productionGroupIds = new Set(
+        itemGroups
+          .filter((group) => group.isProduction)
+          .map((group) => String(group.id))
+      );
+
+      // Include all descendants of Production groups
+      let hasNewChildren = true;
+
+      while (hasNewChildren) {
+        hasNewChildren = false;
+
+        for (const group of itemGroups) {
+          if (
+            group.parentId &&
+            productionGroupIds.has(String(group.parentId)) &&
+            !productionGroupIds.has(String(group.id))
+          ) {
+            productionGroupIds.add(String(group.id));
+            hasNewChildren = true;
+          }
+        }
+      }
+
+      // Restrict items to Production groups and their children
+      where = {
+        ...where,
+        AND: [
+          ...(Array.isArray(where.AND)
+            ? where.AND
+            : where.AND
+              ? [where.AND]
+              : []),
+          {
+            ItemGroupid: {
+              in: [...productionGroupIds],
+            },
+          },
+        ],
+      };
+    }
     if (query) {
       const customFieldMatches = await prisma.$queryRaw`
         SELECT DISTINCT
@@ -825,7 +888,13 @@ export async function GET(request) {
         }`,
       ]),
     );
-
+    const displayUnitMap = new Map(
+      units.map((unit) => [
+        String(unit.id),
+        `${unit.unitName || unit.name || "-"}${unit.abbreviation ? ` (${unit.abbreviation})` : ""
+        }`,
+      ])
+    );
     // Item group map
     const groupMap = new Map(
       itemGroups.map((group) => [
@@ -887,6 +956,11 @@ export async function GET(request) {
       })),
 
       UnitName: unitMap.get(String(item.Unitid)) || "-",
+      DisplayUnitids: item.DisplayUnitids || [],
+
+      DisplayUnitNames: (item.DisplayUnitids || []).map(
+        (unitId) => displayUnitMap.get(String(unitId)) || "-"
+      ),
       GroupName: groupMap.get(String(item.ItemGroupid)) || "-",
 
       WarehouseName:
@@ -1094,7 +1168,48 @@ export async function POST(request) {
         );
       }
     }
+    // ======================================================
+    // VALIDATE DISPLAY UNITS
+    // ======================================================
 
+    const DisplayUnitids = normalizeIds(body.DisplayUnitids);
+
+    if (
+      Array.isArray(body.DisplayUnitids) &&
+      DisplayUnitids.length !== body.DisplayUnitids.length
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Duplicate display units are not allowed.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (DisplayUnitids.length > 0) {
+      const existingUnits = await prisma.unit.findMany({
+        where: {
+          id: { in: DisplayUnitids },
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+
+      const validUnitIds = new Set(
+        existingUnits.map((unit) => String(unit.id))
+      );
+
+      if (DisplayUnitids.some((id) => !validUnitIds.has(id))) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "One or more selected display units are invalid.",
+          },
+          { status: 400 }
+        );
+      }
+    }
     // Validate Location
     if (Locationid) {
       const location = await prisma.location.findFirst({
@@ -1317,7 +1432,54 @@ export async function PUT(request) {
         { status: 404 }
       );
     }
+    // ======================================================
+    // VALIDATE DISPLAY UNITS
+    // ======================================================
 
+    const DisplayUnitids =
+      body.DisplayUnitids !== undefined
+        ? normalizeIds(body.DisplayUnitids)
+        : existingItem.DisplayUnitids || [];
+
+    if (
+      body.DisplayUnitids !== undefined &&
+      (
+        !Array.isArray(body.DisplayUnitids) ||
+        DisplayUnitids.length !== body.DisplayUnitids.length
+      )
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid or duplicate display units.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (DisplayUnitids.length > 0) {
+      const existingUnits = await prisma.unit.findMany({
+        where: {
+          id: { in: DisplayUnitids },
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+
+      const validUnitIds = new Set(
+        existingUnits.map((unit) => String(unit.id))
+      );
+
+      if (DisplayUnitids.some((id) => !validUnitIds.has(id))) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "One or more selected display units are invalid.",
+          },
+          { status: 400 }
+        );
+      }
+    }
     // Validate SKU and Barcode
     const skuBarcodeError = validateSkuBarcode(body);
 
@@ -1381,11 +1543,11 @@ export async function PUT(request) {
     const ApplicableForRelocateLevel =
       body.ApplicableForRelocateLevel !== undefined
         ? (
-            body.ApplicableForRelocateLevel === true ||
-            body.ApplicableForRelocateLevel === "true" ||
-            body.ApplicableForRelocateLevel === 1 ||
-            body.ApplicableForRelocateLevel === "1"
-          )
+          body.ApplicableForRelocateLevel === true ||
+          body.ApplicableForRelocateLevel === "true" ||
+          body.ApplicableForRelocateLevel === 1 ||
+          body.ApplicableForRelocateLevel === "1"
+        )
         : Boolean(existingItem.ApplicableForRelocateLevel);
 
     const RestockLevelType = String(
@@ -1433,8 +1595,8 @@ export async function PUT(request) {
 
     const BrandRestockLevels =
       body.BrandRestockLevels &&
-      typeof body.BrandRestockLevels === "object" &&
-      !Array.isArray(body.BrandRestockLevels)
+        typeof body.BrandRestockLevels === "object" &&
+        !Array.isArray(body.BrandRestockLevels)
         ? body.BrandRestockLevels
         : {};
 
@@ -1611,7 +1773,8 @@ export async function PUT(request) {
       RelocateLevel:
         ApplicableForRelocateLevel && RestockLevelType === "ITEM"
           ? String(RelocateLevel).trim()
-          : null
+          : null,
+      DisplayUnitids,
     });
 
     // Update transaction
@@ -1677,7 +1840,7 @@ export async function PUT(request) {
 
               RestockLevel:
                 ApplicableForRelocateLevel &&
-                RestockLevelType === "BRAND"
+                  RestockLevelType === "BRAND"
                   ? String(finalBrandLevels[brandId]).trim()
                   : null
             }))
@@ -1923,6 +2086,70 @@ export async function DELETE(request) {
     }
 
     const now = new Date();
+    const itemIds = existingItems.map((item) => item.id);
+
+    // Each check returns the item ids that are in use, plus a label for the message
+    const usageChecks = [
+      {
+        label: "Production",
+        find: () =>
+          prisma.production.findMany({
+            where: { itemId: { in: itemIds }, deletedAt: null },
+            select: { itemId: true },
+            distinct: ["itemId"],
+          }),
+        getId: (row) => row.itemId,
+      },
+      {
+        label: "Stock Movement",
+        find: () =>
+          prisma.IssueReceipt.findMany({
+            // CHANGE "Itemid" to your real IssueReceipt -> item field
+            where: { ItemMasterid: { in: itemIds }, deletedAt: null },
+            select: { ItemMasterid: true },
+            distinct: ["ItemMasterid"],
+          }),
+        getId: (row) => row.ItemMasterid,
+      },
+    ];
+
+    const results = await Promise.all(usageChecks.map((check) => check.find()));
+
+    // item id -> list of modules that use it
+    const usageMap = new Map();
+
+    results.forEach((rows, index) => {
+      rows.forEach((row) => {
+        const id = String(usageChecks[index].getId(row));
+        usageMap.set(id, [...(usageMap.get(id) || []), usageChecks[index].label]);
+      });
+    });
+
+    if (usageMap.size > 0) {
+      const usedItems = existingItems
+        .filter((item) => usageMap.has(String(item.id)))
+        .map((item) => ({
+          id: item.id,
+          name: item.ItemName,
+          usedIn: usageMap.get(String(item.id)),
+        }));
+
+      const details = usedItems
+        .map((item) => `"${item.name}" (${item.usedIn.join(", ")})`)
+        .join(", ");
+
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            usedItems.length === 1
+              ? `Cannot delete ${details}. It is already used in ${usedItems[0].usedIn.join(" and ")}.`
+              : `Cannot delete items that are already in use: ${details}.`,
+          usedItems,
+        },
+        { status: 409 },
+      );
+    }
 
     // Soft delete transaction
     await prisma.$transaction(async (tx) => {

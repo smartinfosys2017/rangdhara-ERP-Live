@@ -6,14 +6,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Activity, MoveLeft, UserPen } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator } from
-'@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Container } from '@/components/common/container';
@@ -115,21 +107,6 @@ export default function UserLayout({
         <Toolbar>
           <ToolbarHeading>
             <ToolbarTitle>User</ToolbarTitle>
-            <Breadcrumb>
-              <BreadcrumbList>
-                <BreadcrumbItem>
-                  <BreadcrumbLink href="/">Home</BreadcrumbLink>
-                </BreadcrumbItem>
-                <BreadcrumbSeparator />
-                <BreadcrumbItem>
-                  <BreadcrumbPage>User Management</BreadcrumbPage>
-                </BreadcrumbItem>
-                <BreadcrumbSeparator />
-                <BreadcrumbItem>
-                  <BreadcrumbLink href="/user/users">Users</BreadcrumbLink>
-                </BreadcrumbItem>
-              </BreadcrumbList>
-            </Breadcrumb>
           </ToolbarHeading>
           <ToolbarActions>
             <Button asChild variant="outline">
@@ -144,11 +121,11 @@ export default function UserLayout({
           <TabsList variant="line" className="mb-5">
             {Object.entries(navRoutes).map(
               ([key, { title, icon: Icon, path }]) =>
-              <TabsTrigger
-                key={key}
-                value={key}
-                disabled={isLoading}
-                onClick={() => handleTabClick(key, path)}>
+                <TabsTrigger
+                  key={key}
+                  value={key}
+                  disabled={isLoading}
+                  onClick={() => handleTabClick(key, path)}>
 
                   <Icon />
                   <span>{title}</span>

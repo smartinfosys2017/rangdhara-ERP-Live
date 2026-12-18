@@ -7,6 +7,42 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { SelectSearch } from '@/components/ui/select-search';
 import { EMPTY_PHONE } from '../constants';
 
+// Single phone field: country code dropdown + numeric input.
+export function PhoneInput({
+  countryCode = '+91',
+  number = '',
+  onCountryCodeChange,
+  onNumberChange,
+  codeOptions = [],
+  placeholder = 'Mobile Number',
+  disabled = false,
+}) {
+  return (
+    <div className="flex items-center gap-2 w-full">
+      <SelectSearch
+        className="w-[180px] shrink-0"
+        value={countryCode || '+91'}
+        onValueChange={(value) => onCountryCodeChange?.(value || '+91')}
+        options={codeOptions}
+        placeholder="Select Code"
+        searchPlaceholder="Search code..."
+        disabled={disabled}
+      />
+
+      <Input
+        type="tel"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        className="min-w-0 flex-1"
+        value={number || ''}
+        placeholder={placeholder}
+        disabled={disabled}
+        onChange={(e) => onNumberChange?.(e.target.value.replace(/\D/g, ''))}
+      />
+    </div>
+  );
+}
+
 // Repeatable "country code + number + default radio + add/remove" rows.
 // Used for both Mobile and WhatsApp. `readOnly` locks it (WhatsApp "same as mobile").
 export function PhoneRows({ rows, onChange, codeOptions, idPrefix, placeholder, readOnly = false }) {
@@ -37,10 +73,11 @@ export function PhoneRows({ rows, onChange, codeOptions, idPrefix, placeholder, 
         <div key={index} className="flex items-center gap-2 w-full">
           <SelectSearch
             className="w-[200px] shrink-0"
-            value={item.countryCode}
-            onValueChange={(value) => update(index, 'countryCode', value)}
+            value={item.countryCode || '+91'}
+            onValueChange={(value) => update(index, 'countryCode', value || '+91')}
             options={codeOptions}
             placeholder="Select Code"
+            searchPlaceholder="Search code..."
             disabled={readOnly}
           />
 

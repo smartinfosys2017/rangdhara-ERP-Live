@@ -115,6 +115,14 @@ export default function ItemGroupViewDialog({
 
               <p className="text-sm">{ItemGroup.groupName || "-"}</p>
             </div>
+            <div className="rounded-lg border p-4">
+              <div className="mb-2 flex items-center gap-2 font-semibold">
+                <Layers className="h-4 w-4" />
+                Parent Category
+              </div>
+
+              <p className="text-sm">{ItemGroup.parentName || "-"}</p>
+            </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex items-center gap-2 font-semibold">
@@ -124,7 +132,7 @@ export default function ItemGroupViewDialog({
 
                 <p className="text-sm">{ItemGroup.isProduction ? "True" : "False"}</p>
               </div>
-              
+
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex items-center gap-2 font-semibold">
                   <CheckCircle className="h-4 w-4" />
@@ -227,10 +235,34 @@ export default function ItemGroupViewDialog({
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex items-center gap-2 font-semibold">
                   <Calendar className="h-4 w-4" />
+                  Created By
+                </div>
+
+                <p className="text-sm">{ItemGroup.createdByName}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {/* CREATED */}
+
+              <div className="rounded-lg border p-4">
+                <div className="mb-2 flex items-center gap-2 font-semibold">
+                  <Calendar className="h-4 w-4" />
                   Updated Date
                 </div>
 
                 <p className="text-sm">{formatDate(ItemGroup.updatedAt)}</p>
+              </div>
+
+              {/* UPDATED */}
+
+              <div className="rounded-lg border p-4">
+                <div className="mb-2 flex items-center gap-2 font-semibold">
+                  <Calendar className="h-4 w-4" />
+                  Updated By
+                </div>
+
+                <p className="text-sm">{ItemGroup.updatedByName}</p>
               </div>
             </div>
 

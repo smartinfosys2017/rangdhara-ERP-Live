@@ -491,16 +491,16 @@ export async function GET(request) {
 
     const users = userIds.length
       ? await prisma.user.findMany({
-          where: {
-            id: {
-              in: userIds,
-            },
+        where: {
+          id: {
+            in: userIds,
           },
-          select: {
-            id: true,
-            name: true,
-          },
-        })
+        },
+        select: {
+          id: true,
+          name: true,
+        },
+      })
       : [];
 
     const userMap = new Map(users.map((user) => [user.id, user.name]));
@@ -843,7 +843,34 @@ export async function DELETE(request) {
         404,
       );
     }
+    const shiftIds = existingShifts.map((shift) => shift.id);
 
+    // Block delete if any selected shift is used in a (non-deleted) production entry
+    const usedRows = await prisma.production.findMany({
+      where: {
+        shiftId: { in: shiftIds },
+        deletedAt: null,
+      },
+      select: { shiftId: true },
+      distinct: ["shiftId"],
+    });
+
+    if (usedRows.length > 0) {
+      const usedIds = new Set(usedRows.map((row) => row.shiftId));
+
+      const usedShifts = existingShifts
+        .filter((shift) => usedIds.has(shift.id))
+        .map((shift) => shift.name);
+
+      return errorResponse(
+        usedShifts.length === 1
+          ? `Cannot delete shifts because it is already used in Production. Please remove or update the associated Production first.`
+          : `Cannot delete shifts because it is already used in Production. Please remove or update the associated Production first. ${usedShifts
+            .map((name) => `"${name}"`)
+            .join(", ")}.`,
+        409,
+      );
+    }
     const userId = String(access.user.id);
     const now = new Date();
 

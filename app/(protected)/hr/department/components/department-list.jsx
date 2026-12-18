@@ -88,6 +88,38 @@ import { StoreClientFiltersSheet } from "./sheet/filters-sheet";
 // HELPERS
 // =======================================================
 
+const showSuccessToast = (message) => {
+  toast.custom(
+    () => (
+      <Alert variant="mono" icon="success">
+        <AlertIcon>
+          <RiCheckboxCircleFill />
+        </AlertIcon>
+        <AlertTitle>{message}</AlertTitle>
+      </Alert>
+    ),
+    { position: "top-center" },
+  );
+};
+
+const showErrorToast = (message) => {
+  toast.custom(
+    (t) => (
+      <Alert
+        variant="mono"
+        icon="destructive"
+        close={true}
+        onClose={() => toast.dismiss(t)}
+      >
+        <AlertIcon>
+          <RiErrorWarningFill />
+        </AlertIcon>
+        <AlertTitle>{message}</AlertTitle>
+      </Alert>
+    ),
+    { position: "top-center" },
+  );
+};
 const parseCustomFields = (value) => {
   if (!value) return {};
 
@@ -427,7 +459,7 @@ const DepartmentList = () => {
         new CustomEvent("notifications-refresh"),
       );
 
-      toast.success(
+      showSuccessToast(
         result.message || "Department sync completed successfully.",
       );
 
@@ -435,7 +467,7 @@ const DepartmentList = () => {
     } catch (error) {
       console.error("DEPARTMENT SYNC ERROR:", error);
 
-      toast.error(error.message || "Department sync failed.");
+      showErrorToast(error.message || "Department sync failed.");
 
       return null;
     } finally {
@@ -784,7 +816,7 @@ const DepartmentList = () => {
       const items = await getDepartmentReportRows();
 
       if (!items.length) {
-        toast.error("No departments available to export.", {
+        showErrorToast("No departments available to export.", {
           id: "department-export",
         });
         return;
@@ -795,13 +827,13 @@ const DepartmentList = () => {
         "departments.xlsx",
       );
 
-      toast.success(`${items.length} department(s) exported.`, {
+      showSuccessToast(`${items.length} department(s) exported.`, {
         id: "department-export",
       });
     } catch (error) {
       console.error("DEPARTMENT EXPORT ERROR:", error);
 
-      toast.error(
+      showErrorToast(
         error.message || "Excel export failed.",
         { id: "department-export" },
       );
@@ -817,7 +849,7 @@ const DepartmentList = () => {
       const items = await getDepartmentReportRows();
 
       if (!items.length) {
-        toast.error("No departments available to print.");
+        showErrorToast("No departments available to print.");
         return;
       }
 
@@ -893,7 +925,7 @@ const DepartmentList = () => {
       );
 
       if (!printWindow) {
-        toast.error("Please allow pop-ups to print the report.");
+        showErrorToast("Please allow pop-ups to print the report.");
         return;
       }
 
@@ -978,7 +1010,7 @@ const DepartmentList = () => {
       printWindow.document.close();
     } catch (error) {
       console.error("DEPARTMENT PRINT ERROR:", error);
-      toast.error(error.message || "Print failed.");
+      showErrorToast(error.message || "Print failed.");
     }
   }, [getDepartmentReportRows]);
 
@@ -1050,12 +1082,12 @@ const DepartmentList = () => {
 
   const handleSendEmail = useCallback(async () => {
     if (selectedRecipientEmails.length === 0) {
-      toast.error("Please select at least one recipient.");
+      showErrorToast("Please select at least one recipient.");
       return;
     }
 
     if (!emailSubject.trim() || !emailMessage.trim()) {
-      toast.error("Please enter the email subject and message.");
+      showErrorToast("Please enter the email subject and message.");
       return;
     }
 
@@ -1301,7 +1333,7 @@ const DepartmentList = () => {
       await synchrDepartment();
     } catch (error) {
       console.error("DEPARTMENT DELETE ERROR:", error);
-      toast.error(error.message || "Department deletion failed.");
+      showErrorToast(error.message || "Department deletion failed.");
     } finally {
       setDeleteLoading(false);
     }
@@ -1314,7 +1346,7 @@ const DepartmentList = () => {
   const handleToggleDepartmentStatus = useCallback(
     async (department) => {
       if (!(canManage || canEdit)) {
-        toast.error("You do not have permission to change department status");
+        showErrorToast("You do not have permission to change department status");
         return;
       }
 
@@ -1382,16 +1414,16 @@ const DepartmentList = () => {
   const handleBulkStatus = useCallback(
     async (status) => {
       if (!selectedIds.length) {
-        toast.error("Select at least one department");
+        showErrorToast("Select at least one department");
         return;
       }
 
       if (!(canManage || canEdit)) {
-        toast.error("You do not have permission to change department status");
+        showErrorToast("You do not have permission to change department status");
         return;
       }
 
-      const idsToUpdate = selectedIds.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+      const idsToUpdate = selectedIds.map(String).filter((id) => id.trim() !== "");
 
       try {
         setBulkLoading(true);
@@ -1462,12 +1494,12 @@ const DepartmentList = () => {
 
   const handleBulkDelete = useCallback(() => {
     if (!selectedIds.length) {
-      toast.error("Select at least one department");
+      showErrorToast("Select at least one department");
       return;
     }
 
     if (!canDelete) {
-      toast.error("You do not have permission to delete departments");
+      showErrorToast("You do not have permission to delete departments");
       return;
     }
 
@@ -1477,7 +1509,7 @@ const DepartmentList = () => {
   const handleConfirmBulkDelete = useCallback(async () => {
     if (!selectedIds.length || bulkLoading) return;
 
-    const idsToDelete = selectedIds.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+    const idsToDelete = selectedIds.map(String).filter((id) => id.trim() !== "");
 
     try {
       setBulkLoading(true);
@@ -2436,7 +2468,7 @@ const DepartmentList = () => {
               setPagination((previous) => ({ ...previous, pageIndex: 0 }))
             }
           />
-          
+
         </div>
 
         {/* BULK ACTIONS */}

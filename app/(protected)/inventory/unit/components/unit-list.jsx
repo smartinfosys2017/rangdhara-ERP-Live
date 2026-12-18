@@ -378,7 +378,7 @@ const UnitList = () => {
   const [activeReportTemplate, setActiveReportTemplate] = useState(null);
   const [deletingReportId, setDeletingReportId] = useState(null);
   const defaultTemplateAppliedRef = useRef(false);
-
+  const exportColumnsRef = useRef([]);
   // ===================================================
   // REFRESH
   // ===================================================
@@ -719,194 +719,6 @@ const UnitList = () => {
     sorting,
   ]);
 
-
-  // =======================================================
-  // EXCEL
-  // =======================================================
-
-  const buildUnitExcel = useCallback((items = []) => {
-    const rows = items.map((item) => ({
-      ID: item.id || "",
-      "Unit Name": item.unitName || "",
-      Abbreviation: item.abbreviation || "",
-      Status: item.status ? "Active" : "Inactive",
-      "Created Date": formatDate(item.createdAt),
-      "Created By": item.createdByName || "-",
-      "Updated Date": formatDate(item.updatedAt),
-      "Updated By": item.updatedByName || "-",
-    }));
-
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-
-    worksheet["!cols"] = [
-      { wch: 15 },
-      { wch: 30 },
-      { wch: 20 },
-      { wch: 14 },
-      { wch: 22 },
-      { wch: 25 },
-      { wch: 22 },
-      { wch: 25 },
-    ];
-
-    const workbook = XLSX.utils.book_new();
-
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Units");
-
-    return workbook;
-  }, []);
-
-
-  const downloadUnitExcel = useCallback(
-    (items, filename = "units.xlsx") => {
-      if (!items.length) {
-        showError("No units to export");
-        return false;
-      }
-
-      XLSX.writeFile(buildUnitExcel(items), filename);
-
-      return true;
-    },
-    [buildUnitExcel],
-  );
-
-  const handleExportExcel = useCallback(async () => {
-    try {
-      toast.loading("Preparing Excel export...", {
-        id: "unit-export",
-      });
-
-      const items = await getUnitReportRows();
-
-      if (!items.length) {
-        showError("No units to export", {
-          id: "unit-export",
-        });
-
-        return;
-      }
-
-      downloadUnitExcel(items);
-
-      showSuccess(`${items.length} unit(s) exported.`, "unit-export");
-    } catch (error) {
-      console.error("UNIT EXPORT ERROR:", error);
-      showError(error.message);
-    }
-  }, [getUnitReportRows, downloadUnitExcel]);
-
-  // ===================================================
-  // PRINT
-  // ===================================================
-
-  const handlePrintUnits = useCallback(async () => {
-    try {
-      const items = await getUnitReportRows();
-
-      if (!items.length) {
-        showError("No units to print");
-        return;
-      }
-
-      const rows = items
-        .map(
-          (item) => `
-            <tr>
-              <td>${escapeHtml(item.id)}</td>
-              <td>${escapeHtml(item.unitName)}</td>
-              <td>${escapeHtml(item.abbreviation)}</td>
-              <td>${item.status ? "Active" : "Inactive"}</td>
-              <td>${escapeHtml(formatDate(item.createdAt))}</td>
-              <td>${escapeHtml(item.createdByName || "-")}</td>
-              <td>${escapeHtml(formatDate(item.updatedAt))}</td>              
-              <td>${escapeHtml(item.updatedByName || "-")}</td>
-            </tr>
-          `,
-        )
-        .join("");
-
-      const printWindow = window.open("", "_blank", "width=1200,height=800");
-
-      if (!printWindow) {
-        showError("Please allow pop-ups to print the report");
-        return;
-      }
-
-      printWindow.document.write(`
-        <!doctype html>
-        <html>
-          <head>
-            <title>Units Report</title>
-            <meta charset="utf-8">
-            <style>
-              body {
-                font-family: Arial, sans-serif;
-                padding: 24px;
-                color: #222;
-              }
-              h1 {
-                font-size: 22px;
-              }
-              table {
-                width: 100%;
-                border-collapse: collapse;
-                margin-top: 20px;
-              }
-              th, td {
-                border: 1px solid #ccc;
-                padding: 8px;
-                text-align: left;
-                font-size: 11px;
-              }
-              th {
-                background: #f2f2f2;
-              }
-              tr {
-                break-inside: avoid;
-              }
-              @media print {
-                body { padding: 0; }
-              }
-            </style>
-          </head>
-          <body>
-            <h1>Units Report</h1>
-            <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
-            <p>Total records: ${items.length}</p>
-
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Unit Name</th>
-                  <th>Abbreviation</th>
-                  <th>Status</th>
-                  <th>Created Date</th>
-                  <th>Created By</th>
-                  <th>Updated Date</th>                  
-                  <th>Updated By</th>
-                </tr>
-              </thead>
-              <tbody>${rows}</tbody>
-            </table>
-
-            <script>
-              window.onload = function () {
-                window.focus();
-                window.print();
-              };
-            </script>
-          </body>
-        </html>
-      `);
-
-      printWindow.document.close();
-    } catch (error) {
-      console.error("UNIT PRINT ERROR:", error);
-      showError(error.message);
-    }
-  }, [getUnitReportRows]);
 
   // ===================================================
   // SEARCH
@@ -1404,130 +1216,6 @@ const UnitList = () => {
   }, []);
 
   // ===================================================
-  // REPORT BUTTON EVENTS
-  // ===================================================
-
-  useEffect(() => {
-    const handleReportButtonClick = (event) => {
-      if (!(event.target instanceof Element)) return;
-
-      const button = event.target.closest("#Print, #Export, #Email");
-
-      if (!button) return;
-
-      if (!window.location.pathname.includes("/unit")) {
-        return;
-      }
-
-      switch (button.id) {
-        case "Print":
-          event.preventDefault();
-          void handlePrintUnits();
-          break;
-
-        case "Export":
-          event.preventDefault();
-          void handleExportExcel();
-          break;
-
-        case "Email":
-          event.preventDefault();
-          handleOpenEmailDialog();
-          break;
-
-        default:
-          break;
-      }
-    };
-
-    document.addEventListener("click", handleReportButtonClick);
-
-    return () => {
-      document.removeEventListener("click", handleReportButtonClick);
-    };
-  }, [handlePrintUnits, handleExportExcel, handleOpenEmailDialog]);
-
-  // ===================================================
-  // SEND EMAIL
-  // ===================================================
-
-  const handleSendEmail = useCallback(async () => {
-    if (!selectedRecipientEmails.length) {
-      showError("Please select at least one recipient.");
-      return;
-    }
-
-    if (!emailSubject.trim() || !emailMessage.trim()) {
-      showError("Please enter the email subject and message.");
-      return;
-    }
-
-    try {
-      setEmailSending(true);
-
-      const response = await fetch("/api/inventory/unit/email-report", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          recipients: selectedRecipientEmails,
-          subject: emailSubject.trim(),
-          message: emailMessage.trim(),
-          attachExcel,
-          selectedIds,
-          filters: {
-            query: searchQuery,
-            status: statusFilter,
-            createdFrom,
-            createdTo,
-            updatedFrom,
-            updatedTo,
-            createdBy: createdByFilter,
-            updatedBy: updatedByFilter,
-          },
-        }),
-      });
-
-      const result = await response.json();
-
-      if (!response.ok || result.success === false) {
-        throw new Error(
-          result.error || result.message || "Failed to send email.",
-        );
-      }
-
-      showSuccess(
-        attachExcel
-          ? "Email sent successfully with the Excel attachment."
-          : "Email sent successfully.",
-        "unit-email",
-      );
-
-      setEmailDialogOpen(false);
-    } catch (error) {
-      console.error("UNIT EMAIL ERROR:", error);
-      showError(error.message);
-    } finally {
-      setEmailSending(false);
-    }
-  }, [
-    selectedRecipientEmails,
-    emailSubject,
-    emailMessage,
-    attachExcel,
-    selectedIds,
-    searchQuery,
-    statusFilter,
-    createdFrom,
-    createdTo,
-    updatedFrom,
-    updatedTo,
-    createdByFilter,
-    updatedByFilter,
-  ]);
-
-  // ===================================================
   // LOAD STAFF
   // ===================================================
 
@@ -1979,18 +1667,26 @@ const UnitList = () => {
     ],
   );
   const columnLabels = useMemo(() => {
-    const labels = {};
-    columns.forEach((col) => {
-      const id = col.id || col.accessorKey;
-      if (!id || id === "select" || id === "actions") return;
-      labels[id] = col.meta?.headerTitle || id;
+    const labels = {
+      id: "ID",
+      unitName: "Unit Name",
+      abbreviation: "Abbreviation",
+      status: "Status",
+      createdAt: "Created Date",
+      createby: "Created By",
+      updatedAt: "Updated Date",
+      updateby: "Updated By",
+    };
+
+    customFieldKeys.forEach((key) => {
+      labels[`customFields.${key}`] = formatCustomFieldLabel(key);
     });
     return labels;
-  }, [columns]);
+  }, [customFieldKeys]);
 
   const visibleColumnIds = useMemo(() => {
     return columns
-      .map((col) => col.id || col.accessorKey)
+      .map((column) => column.id || column.accessorKey)
       .filter(
         (id) =>
           id &&
@@ -1999,7 +1695,447 @@ const UnitList = () => {
           columnVisibility[id] !== false,
       );
   }, [columns, columnVisibility]);
+  // =======================================================
+  // COMMON REPORT COLUMN CONFIGURATION
+  // =======================================================
 
+  useEffect(() => {
+    exportColumnsRef.current = visibleColumnIds.map((id) => ({
+      id,
+      label: columnLabels[id] || formatCustomFieldLabel(id),
+    }));
+  }, [visibleColumnIds, columnLabels]);
+  // =======================================================
+  // COMMON REPORT COLUMN CONFIGURATION
+  // =======================================================
+  const getUnitReportColumns = useCallback((items = []) => {
+    const selectedColumns = [...exportColumnsRef.current];
+
+    const tableCustomKeys = new Set(customFieldKeys);
+    const exportCustomKeys = new Set();
+
+    items.forEach((item) => {
+      Object.keys(parseCustomFields(item?.customFields)).forEach((key) => {
+        exportCustomKeys.add(key);
+      });
+    });
+
+    const additionalCustomColumns = [...exportCustomKeys]
+      .filter((key) => !tableCustomKeys.has(key))
+      .sort((a, b) => a.localeCompare(b))
+      .map((key) => ({
+        id: `customFields.${key}`,
+        label: formatCustomFieldLabel(key),
+      }));
+
+    return [...selectedColumns, ...additionalCustomColumns];
+  }, [customFieldKeys]);
+
+  const getUnitColumnValue = useCallback((item, columnId) => {
+    const columnConfig = {
+      id: () => item.id || "-",
+      unitName: () => item.unitName || "-",
+      abbreviation: () => item.abbreviation || "-",
+      status: () => item.status ? "Active" : "Inactive",
+      createdAt: () => formatDate(item.createdAt),
+      createby: () => item.createdByName || "-",
+      updatedAt: () => formatDate(item.updatedAt),
+      updateby: () => item.updatedByName || "-",
+    };
+
+    if (columnId.startsWith("customFields.")) {
+      const key = columnId.slice("customFields.".length);
+      const customFields = parseCustomFields(item?.customFields);
+
+      return formatCustomFieldValue(customFields[key]) || "-";
+    }
+
+    return columnConfig[columnId]?.() ?? "-";
+  }, []);
+
+  const buildUnitExcel = useCallback((items) => {
+    const reportColumns = getUnitReportColumns(items);
+
+    const headers = reportColumns.map((column) => column.label);
+
+    const rows = items.map((item) =>
+      reportColumns.map((column) =>
+        getUnitColumnValue(item, column.id),
+      ),
+    );
+
+    const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+
+    worksheet["!cols"] = reportColumns.map((column) => ({
+      wch: Math.min(
+        Math.max(String(column.label).length + 4, 16),
+        45,
+      ),
+    }));
+
+    const workbook = XLSX.utils.book_new();
+
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Units");
+
+    return workbook;
+  }, [getUnitReportColumns, getUnitColumnValue]);
+
+  const downloadUnitExcel = useCallback(
+    (items, filename = "units.xlsx", format = "xlsx") => {
+      if (!items.length) return false;
+
+      const workbook = buildUnitExcel(items);
+
+      XLSX.writeFile(workbook, filename, {
+        bookType: format === "xls" ? "biff8" : format,
+      });
+
+      return true;
+    },
+    [buildUnitExcel],
+  );
+  // ===================================================
+  // PRINT
+  // ===================================================
+
+  const handlePrintUnits = useCallback(async () => {
+    try {
+      const items = await getUnitReportRows();
+
+      if (!items.length) {
+        showError("No units to print");
+        return;
+      }
+
+      const reportColumns = getUnitReportColumns(items);
+
+      if (!reportColumns.length) {
+        showError("Please select at least one column to print.");
+        return;
+      }
+
+      const headers = reportColumns
+        .map((column) => `<th>${escapeHtml(column.label)}</th>`)
+        .join("");
+
+      const rows = items.map((item) => `
+            <tr>
+                ${reportColumns.map((column) => `
+                    <td>${escapeHtml(getUnitColumnValue(item, column.id))}</td>
+                `).join("")}
+            </tr>
+        `).join("");
+
+      const printWindow = window.open(
+        "",
+        "_blank",
+        "width=1400,height=850",
+      );
+
+      if (!printWindow) {
+        showError("Please allow pop-ups to print the report");
+        return;
+      }
+
+      printWindow.document.write(`
+            <!doctype html>
+            <html>
+                <head>
+                    <title>Units Report</title>
+                    <meta charset="utf-8">
+                    <style>
+                        body {
+                            font-family: Arial, sans-serif;
+                            padding: 24px;
+                            color: #222;
+                        }
+                        h1 {
+                            font-size: 22px;
+                            margin-bottom: 6px;
+                        }
+                        p {
+                            color: #555;
+                            font-size: 12px;
+                        }
+                        table {
+                            width: 100%;
+                            border-collapse: collapse;
+                            margin-top: 20px;
+                        }
+                        th, td {
+                            border: 1px solid #ccc;
+                            padding: 8px;
+                            text-align: left;
+                            vertical-align: top;
+                            font-size: 10px;
+                        }
+                        th {
+                            background: #f2f2f2;
+                        }
+                        tr {
+                            break-inside: avoid;
+                        }
+                        @media print {
+                            body { padding: 0; }
+                            @page {
+                                size: landscape;
+                                margin: 12mm;
+                            }
+                        }
+                    </style>
+                </head>
+                <body>
+                    <h1>Units Report</h1>
+                    <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
+                    <p>Total records: ${items.length}</p>
+                    <table>
+                        <thead><tr>${headers}</tr></thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                    <script>
+                        window.onload = function () {
+                            window.focus();
+                            window.print();
+                        };
+                    </script>
+                </body>
+            </html>
+        `);
+
+      printWindow.document.close();
+    } catch (error) {
+      console.error("UNIT PRINT ERROR:", error);
+      showError(error.message || "Failed to print units.");
+    }
+  }, [
+    getUnitReportRows,
+    getUnitReportColumns,
+    getUnitColumnValue,
+  ]);
+  // ===================================================
+  // EXPORT FILE
+  // ===================================================
+
+  const handleExportFile = useCallback(async (format = "xlsx") => {
+    const normalizedFormat = String(format || "xlsx").toLowerCase();
+
+    if (normalizedFormat === "pdf") {
+      await handlePrintUnits();
+      return;
+    }
+
+    if (!["csv", "xls", "xlsx"].includes(normalizedFormat)) {
+      toast.error("Unsupported export format", {
+        position: "top-center",
+      });
+      return;
+    }
+
+    try {
+      toast.loading("Preparing export...", {
+        id: "unit-export",
+      });
+
+      const items = await getUnitReportRows();
+
+      if (!items.length) {
+        toast.error("No units to export", {
+          id: "unit-export",
+          position: "top-center",
+        });
+        return;
+      }
+
+      const filename = `units-${new Date()
+        .toISOString()
+        .slice(0, 10)}.${normalizedFormat}`;
+
+      downloadUnitExcel(items, filename, normalizedFormat);
+
+      toast.success(`${items.length} unit(s) exported successfully.`, {
+        id: "unit-export",
+        position: "top-center",
+      });
+    } catch (error) {
+      console.error("UNIT EXPORT ERROR:", error);
+
+      toast.error(error.message || "Export failed", {
+        id: "unit-export",
+        position: "top-center",
+      });
+    }
+  }, [
+    getUnitReportRows,
+    downloadUnitExcel,
+    handlePrintUnits,
+  ]);
+  const handleExportExcel = useCallback(
+    () => handleExportFile("xlsx"),
+    [handleExportFile],
+  );
+  // ===================================================
+  // SEND EMAIL
+  // ===================================================
+
+  const handleSendEmail = useCallback(async () => {
+    if (!selectedRecipientEmails.length) {
+      showError("Please select at least one recipient.");
+      return;
+    }
+
+    if (!emailSubject.trim() || !emailMessage.trim()) {
+      showError("Please enter the email subject and message.");
+      return;
+    }
+
+    try {
+      setEmailSending(true);
+
+      const response = await fetch("/api/inventory/unit/email-report", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          recipients: selectedRecipientEmails,
+          subject: emailSubject.trim(),
+          message: emailMessage.trim(),
+          attachExcel,
+          selectedIds,
+
+          visibleColumns: visibleColumnIds,
+          columnLabels,
+
+          filters: {
+            query: searchQuery,
+            status: statusFilter,
+            createdFrom,
+            createdTo,
+            updatedFrom,
+            updatedTo,
+            createdBy: createdByFilter,
+            updatedBy: updatedByFilter,
+          },
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || result.success === false) {
+        throw new Error(
+          result.error || result.message || "Failed to send email.",
+        );
+      }
+
+      showSuccess(
+        attachExcel
+          ? "Email sent successfully with the Excel attachment."
+          : "Email sent successfully.",
+        "unit-email",
+      );
+
+      setEmailDialogOpen(false);
+    } catch (error) {
+      console.error("UNIT EMAIL ERROR:", error);
+      showError(error.message);
+    } finally {
+      setEmailSending(false);
+    }
+  }, [
+    selectedRecipientEmails,
+    emailSubject,
+    emailMessage,
+    attachExcel,
+    selectedIds,
+    searchQuery,
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+    visibleColumnIds,
+    columnLabels,
+  ]);
+
+
+  // ===================================================
+  // SHARED HEADER REPORT BUTTONS
+  // ===================================================
+
+  useEffect(() => {
+    const handleReportButtonClick = (event) => {
+      if (!(event.target instanceof Element)) return;
+
+      const button = event.target.closest(
+        "#Print, #Export, #ExportCSV, #ExportXLS, #ExportPDF, #Email"
+      );
+
+      if (!button) return;
+
+      if (!window.location.pathname.includes("/unit")) return;
+
+      event.preventDefault();
+
+      switch (button.id) {
+        case "Print":
+          void handlePrintUnits();
+          break;
+
+        case "Export":
+          void handleExportExcel();
+          break;
+
+        case "ExportCSV":
+          void handleExportFile("csv");
+          break;
+
+        case "ExportXLS":
+          void handleExportFile("xls");
+          break;
+
+        case "ExportPDF":
+          void handleExportFile("pdf");
+          break;
+
+        case "Email":
+          handleOpenEmailDialog();
+          break;
+
+        default:
+          break;
+      }
+    };
+
+    document.addEventListener("click", handleReportButtonClick);
+
+    return () => {
+      document.removeEventListener("click", handleReportButtonClick);
+    };
+  }, [
+    handlePrintUnits,
+    handleExportExcel,
+    handleExportFile,
+    handleOpenEmailDialog,
+  ]);
+  useEffect(() => {
+    const handleUnitExport = (event) => {
+      const format = String(
+        event.detail?.format || "",
+      ).toLowerCase();
+
+      if (["pdf", "csv", "xls", "xlsx"].includes(format)) {
+        void handleExportFile(format);
+      }
+    };
+
+    window.addEventListener("export", handleUnitExport);
+
+    return () => {
+      window.removeEventListener("export", handleUnitExport);
+    };
+  }, [handleExportFile]);
   const applyReportTemplate = useCallback(
     (template, { silent = false } = {}) => {
       if (!template) return;
@@ -2306,10 +2442,12 @@ const UnitList = () => {
     state: {
       pagination,
       sorting,
+      columnVisibility,
     },
 
     onPaginationChange: setPagination,
     onSortingChange: setSorting,
+    onColumnVisibilityChange: setColumnVisibility,
 
     getCoreRowModel: getCoreRowModel(),
 

@@ -256,7 +256,7 @@ const CurrencyEditDialog = ({
           },
 
           body: JSON.stringify({
-            id: Number(currency.id),
+            id: String(currency.id),
 
             name: currencyName,
 

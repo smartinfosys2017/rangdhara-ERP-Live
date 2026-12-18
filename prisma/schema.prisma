@@ -93,7 +93,7 @@ model UserRolePermission {
 }
 
 model Account {
-  id                String  @id @default(cuid())
+  id                String  @id @default(uuid())
   userId            String
   type              String
   provider          String
@@ -179,7 +179,7 @@ model SystemSetting {
 }
 
 model Setting {
-  id        Int      @id @default(autoincrement())
+  id        String   @id @default(uuid())
   group     String
   key       String   @unique
   value     String?
@@ -205,7 +205,7 @@ model EmailQueue {
 }
 
 model CustomField {
-  id                   String             @id
+  id                   String             @id @default(uuid())
   fieldto              String
   name                 String
   type                 String
@@ -231,7 +231,7 @@ model CustomField {
 }
 
 model CustomFieldValue {
-  id            Int         @id @default(autoincrement())
+  id            String      @id @default(uuid())
   customFieldId String
   entityType    String
   entityId      String
@@ -246,7 +246,7 @@ model CustomFieldValue {
 }
 
 model Customer {
-  id              Int      @id @default(autoincrement())
+  id              String   @id @default(uuid())
   userId          String?  @unique
   user            User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   company         String
@@ -284,7 +284,7 @@ model Customer {
 }
 
 model Task {
-  id                Int       @id @default(autoincrement())
+  id                String    @id @default(uuid())
   name              String
   description       String?
   isPublic          Boolean   @default(false)
@@ -320,7 +320,7 @@ model Task {
 }
 
 model Ticket {
-  id           Int      @id @default(autoincrement())
+  id           String   @id @default(uuid())
   ticketNumber String   @unique
   subject      String
   contactId    Int?
@@ -349,7 +349,7 @@ model Ticket {
 }
 
 model Department {
-  id                 Int     @id @default(autoincrement())
+  id                 String  @id @default(uuid())
   name               String?
   description        String?
   departmentEmail    String?
@@ -378,7 +378,7 @@ model Department {
 }
 
 model Service {
-  id        Int      @id @default(autoincrement())
+  id        String   @id @default(uuid())
   name      String?
   createby  String?
   updateby  String?
@@ -389,7 +389,7 @@ model Service {
 }
 
 model Project {
-  id        Int      @id @default(autoincrement())
+  id        String   @id @default(uuid())
   name      String?
   createby  String?
   updateby  String?
@@ -400,7 +400,7 @@ model Project {
 }
 
 model Contact {
-  id        Int      @id @default(autoincrement())
+  id        String   @id @default(uuid())
   name      String?
   email     String?
   phone     String?
@@ -413,7 +413,7 @@ model Contact {
 }
 
 model EstimateRequestForm {
-  id                     Int      @id @default(autoincrement())
+  id                     String   @id @default(uuid())
   name                   String
   slug                   String   @unique
   publicToken            String   @unique @db.VarChar(64)
@@ -442,7 +442,7 @@ model EstimateRequestForm {
 }
 
 model EstimateRequest {
-  id          Int      @id @default(autoincrement())
+  id          String   @id @default(uuid())
   formId      Int
   publicToken String   @db.VarChar(64)
   data        Json
@@ -522,7 +522,7 @@ model CustomerGroup {
 }
 
 model Sources {
-  id        Int      @id @default(autoincrement())
+  id        String   @id @default(uuid())
   name      String?
   createby  String?
   updateby  String?
@@ -533,7 +533,7 @@ model Sources {
 }
 
 model Statuses {
-  id          Int      @id @default(autoincrement())
+  id          String   @id @default(uuid())
   name        String
   color       String?
   statusOrder Int      @default(0) @map("statusorder")
@@ -546,7 +546,7 @@ model Statuses {
 }
 
 model Tax {
-  id         Int       @id @default(autoincrement())
+  id         String    @id @default(uuid())
   name       String
   taxrate    Float?
   type       String    @default("Percent")
@@ -561,7 +561,7 @@ model Tax {
 }
 
 model Currency {
-  id                 Int      @id @default(autoincrement())
+  id                 String   @id @default(uuid())
   name               String
   symbol             String
   decimal_separator  String   @default(".")
@@ -576,7 +576,7 @@ model Currency {
 }
 
 model PaymentMethod {
-  id                  Int      @id @default(autoincrement())
+  id                  String   @id @default(uuid())
   name                String
   description         String?
   active              Boolean  @default(true)
@@ -591,7 +591,7 @@ model PaymentMethod {
 }
 
 model ExpenseCategory {
-  id          Int      @id @default(autoincrement())
+  id          String   @id @default(uuid())
   name        String
   description String?
   createby    String?
@@ -601,7 +601,7 @@ model ExpenseCategory {
 }
 
 model ContractType {
-  id        Int      @id @default(autoincrement())
+  id        String   @id @default(uuid())
   name      String?
   createby  String?
   updateby  String?
@@ -612,7 +612,7 @@ model ContractType {
 }
 
 model customer_sync {
-  id           String    @id
+  id           String    @id @default(uuid())
   name         String
   email        String    @unique
   phone        String?
@@ -754,6 +754,7 @@ model ItemMaster {
   Description    String?           @db.VarChar(255)
   openingBalance String?           @db.VarChar(255)
   Unitid         String
+  DisplayUnitids String[]          @default([])
   rather         Int
   Tax1           String
   Tax2           String
@@ -1123,7 +1124,7 @@ model Security {
 model Position {
   id           String      @id @default(uuid())
   positionName String      @db.VarChar(255)
-  departmentId Int?
+  departmentId String?
   department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   description  String?
   status       Boolean     @default(true)
@@ -1800,6 +1801,7 @@ model Production {
   machineId          String?   @db.VarChar(36)
   itemId             String?   @db.VarChar(36)
   productionQuantity Float     @default(0)
+  displayQuantities  Json?     @db.JsonB
   remarks            String?
   customFields       Json?     @default("{}")
   status             Boolean   @default(true)
@@ -1921,6 +1923,8 @@ model Report {
   sortBy        Json?     @default("{}") // Optional: stores default sorting { "field": "createdAt", "order": "desc" }
   isPublic      Boolean   @default(false) // True = shared with all ERP users; False = personal template
   isDefault     Boolean   @default(false) // Auto-load this template when opening the module report
+  isProduction  Boolean   @default(false)
+  isProtected   Boolean   @default(false)
   status        Boolean   @default(true) // Matches your Unit model (active/archived template)
   createby      String?
   updateby      String?

@@ -25,13 +25,9 @@ export async function GET(request) {
     // -------------------------------------------------------
 
     if (id) {
-      const currencyId =
-        Number(id);
+      const currencyId = id.trim();
 
-      if (
-        !Number.isInteger(currencyId) ||
-        currencyId <= 0
-      ) {
+      if (!currencyId) {
         return NextResponse.json(
           {
             success: false,
@@ -468,8 +464,8 @@ export async function PUT(request) {
     const body =
       await request.json();
 
-    const currencyId =
-      Number(body?.id);
+    const currencyId = typeof body?.id === "string" ? body.id.trim(): "";
+
 
     // -------------------------------------------------------
     // GET VALUES
@@ -509,12 +505,8 @@ export async function PUT(request) {
     // VALIDATION - ID
     // -------------------------------------------------------
 
-    if (
-      !Number.isInteger(
-        currencyId
-      ) ||
-      currencyId <= 0
-    ) {
+
+    if (!currencyId) {
       return NextResponse.json(
         {
           success: false,
@@ -709,16 +701,16 @@ export async function PUT(request) {
         },
       });
 
-      const user = await getAuthenticatedUser();
-      // SYSTEM LOG: UPDATE CURRENCY
-      await systemLog({
-        event: "update",
-        userId: String(user.id),
-        entityId: String(currency.id),
-        entityType: "finance.currency",
-        description: `Currency updated: ${currency.name}`,
-        ipAddress:  request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null,
-      });
+    const user = await getAuthenticatedUser();
+    // SYSTEM LOG: UPDATE CURRENCY
+    await systemLog({
+      event: "update",
+      userId: String(user.id),
+      entityId: String(currency.id),
+      entityType: "finance.currency",
+      description: `Currency updated: ${currency.name}`,
+      ipAddress: request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null,
+    });
     // -------------------------------------------------------
     // RESPONSE
     // -------------------------------------------------------
@@ -781,15 +773,9 @@ export async function DELETE(request) {
       );
     }
 
-    const currencyId =
-      Number(id);
+    const currencyId = id.trim();
 
-    if (
-      !Number.isInteger(
-        currencyId
-      ) ||
-      currencyId <= 0
-    ) {
+    if (!currencyId) {
       return NextResponse.json(
         {
           success: false,
@@ -832,16 +818,16 @@ export async function DELETE(request) {
           id: currencyId,
         },
       });
-      const user = await getAuthenticatedUser();
-      // SYSTEM LOG: DELETE CURRENCY
-      await systemLog({
-        event: "delete",
-        userId: String(user.id),
-        entityId: String(deletedCurrency.id),
-        entityType: "finance.currency",
-        description: `Currency deleted: ${deletedCurrency.name}`,
-        ipAddress: request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null,
-      });
+    const user = await getAuthenticatedUser();
+    // SYSTEM LOG: DELETE CURRENCY
+    await systemLog({
+      event: "delete",
+      userId: String(user.id),
+      entityId: String(deletedCurrency.id),
+      entityType: "finance.currency",
+      description: `Currency deleted: ${deletedCurrency.name}`,
+      ipAddress: request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null,
+    });
     // -------------------------------------------------------
     // RESPONSE
     // -------------------------------------------------------

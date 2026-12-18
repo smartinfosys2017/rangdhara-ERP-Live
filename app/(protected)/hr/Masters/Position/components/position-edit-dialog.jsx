@@ -275,7 +275,7 @@ export default function PositionEditDialog({
     const positionData = {
       id: form.id,
       positionName: form.positionName.trim(),
-      departmentId: Number(form.departmentId),
+      departmentId: String(form.departmentId),
       description: form.description.trim() || null,
       status: form.status === "true",
       isDefault: form.isDefault === "true",

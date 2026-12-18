@@ -21,7 +21,51 @@ function formatDate(value) {
 
   const date = new Date(value);
 
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("en-IN");
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleDateString("en-IN");
+}
+
+function formatCustomFieldValue(value) {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (Array.isArray(value)) {
+    return value.join(", ");
+  }
+
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
+}
+
+function parseCustomFields(value) {
+  if (!value) return {};
+
+  if (typeof value === "object" && !Array.isArray(value)) {
+    return value;
+  }
+
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  return {};
 }
 
 function parseDate(value, fieldName) {
@@ -54,6 +98,58 @@ function normalizeRecipients(input) {
   ];
 }
 
+const DEFAULT_COLUMNS = [
+  "id",
+  "locationName",
+  "locationCode",
+  "status",
+  "createdAt",
+  "updatedAt",
+];
+
+const COLUMN_CONFIG = {
+  id: {
+    label: "ID",
+    width: 38,
+    getValue: (location) => location.id ?? "",
+  },
+  locationName: {
+    label: "Warehouse Name",
+    width: 30,
+    getValue: (location) => location.locationName ?? "",
+  },
+  locationCode: {
+    label: "Warehouse Code",
+    width: 22,
+    getValue: (location) => location.locationCode ?? "",
+  },
+  status: {
+    label: "Status",
+    width: 16,
+    getValue: (location) => (location.status ? "Active" : "Inactive"),
+  },
+  createdAt: {
+    label: "Created Date",
+    width: 22,
+    getValue: (location) => formatDate(location.createdAt),
+  },
+  createdByName: {
+    label: "Created By",
+    width: 24,
+    getValue: (location) => location.createdByName ?? "",
+  },
+  updatedAt: {
+    label: "Updated Date",
+    width: 22,
+    getValue: (location) => formatDate(location.updatedAt),
+  },
+  updatedByName: {
+    label: "Updated By",
+    width: 24,
+    getValue: (location) => location.updatedByName ?? "",
+  },
+};
+
 export async function POST(request) {
   try {
     // 1. Authentication
@@ -80,6 +176,8 @@ export async function POST(request) {
       attachExcel = true,
       selectedIds = [],
       filters = {},
+      visibleColumns,
+      columnLabels = {},
     } = body;
 
     const recipientEmails = normalizeRecipients(recipients ?? to);
@@ -143,6 +241,50 @@ export async function POST(request) {
         { status: 400 },
       );
     }
+
+    if (
+      visibleColumns !== undefined &&
+      (!Array.isArray(visibleColumns) ||
+        visibleColumns.some((column) => typeof column !== "string"))
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "visibleColumns must be an array of column IDs.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (
+      !columnLabels ||
+      typeof columnLabels !== "object" ||
+      Array.isArray(columnLabels)
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "columnLabels must be an object.",
+        },
+        { status: 400 },
+      );
+    }
+
+    // Use exactly the visible columns sent by the frontend.
+    // If the property is omitted, use default columns for backward compatibility.
+    const requestedColumns = visibleColumns ?? DEFAULT_COLUMNS;
+
+    // Exclude non-data table columns and remove duplicates.
+    const selectedColumns = [
+      ...new Set(
+        requestedColumns.filter(
+          (column) =>
+            column !== "select" &&
+            column !== "actions" &&
+            (COLUMN_CONFIG[column] || column.startsWith("customFields.")),
+        ),
+      ),
+    ];
 
     // 3. Read filters
     const query = String(filters?.query ?? "").trim();
@@ -260,6 +402,7 @@ export async function POST(request) {
         status: true,
         createdAt: true,
         updatedAt: true,
+        customFields: true,
       },
     });
 
@@ -278,25 +421,54 @@ export async function POST(request) {
     let fileName = null;
 
     if (attachExcel) {
-      const rows = locations.map((location) => ({
-        ID: location.id,
-        "Warehouse Name": location.locationName ?? "",
-        "Warehouse Code": location.locationCode ?? "",
-        Status: location.status ? "Active" : "Inactive",
-        "Created Date": formatDate(location.createdAt),
-        "Updated Date": formatDate(location.updatedAt),
-      }));
+      const rows = locations.map((location) => {
+        const customFields = parseCustomFields(location.customFields);
+        const row = {};
 
-      const worksheet = XLSX.utils.json_to_sheet(rows);
+        selectedColumns.forEach((columnId) => {
+          const columnConfig = COLUMN_CONFIG[columnId];
 
-      worksheet["!cols"] = [
-        { wch: 38 },
-        { wch: 30 },
-        { wch: 22 },
-        { wch: 16 },
-        { wch: 24 },
-        { wch: 24 },
-      ];
+          if (columnConfig) {
+            const label =
+              columnLabels[columnId] || columnConfig.label;
+
+            row[label] = columnConfig.getValue(location);
+            return;
+          }
+
+          if (columnId.startsWith("customFields.")) {
+            const fieldKey = columnId.slice("customFields.".length);
+            const label = columnLabels[columnId] || fieldKey;
+
+            row[label] = formatCustomFieldValue(customFields[fieldKey]);
+          }
+        });
+
+        return row;
+      });
+
+      const worksheet = XLSX.utils.json_to_sheet(rows, {
+        header: selectedColumns.map((columnId) => {
+          const columnConfig = COLUMN_CONFIG[columnId];
+
+          if (columnConfig) {
+            return columnLabels[columnId] || columnConfig.label;
+          }
+
+          return (
+            columnLabels[columnId] ||
+            columnId.slice("customFields.".length)
+          );
+        }),
+      });
+
+      worksheet["!cols"] = selectedColumns.map((columnId) => {
+        const columnConfig = COLUMN_CONFIG[columnId];
+
+        return {
+          wch: columnConfig?.width ?? 24,
+        };
+      });
 
       const workbook = XLSX.utils.book_new();
 
@@ -342,27 +514,20 @@ export async function POST(request) {
     );
 
     const emailHtml = `
-            <div style="font-family:Arial,sans-serif;color:#333;line-height:1.7">
-                <h2 style="margin-bottom:16px">Warehouse Report</h2>
-
-                <p>${safeMessage}</p>
-
-                <p>
-                    <strong>Total warehouses:</strong>
-                    ${locations.length}
-                </p>
-
-                <p>
-                    ${
-                      attachExcel
-                        ? "The Excel report is attached to this email."
-                        : "No Excel attachment was requested."
-                    }
-                </p>
-
-                <p>Regards,<br>Inventory Management Team</p>
-            </div>
-        `;
+      <div style="font-family:Arial,sans-serif;color:#333;line-height:1.7">
+        <h2 style="margin-bottom:16px">Warehouse Report</h2>
+        <p>${safeMessage}</p>
+        <p><strong>Total warehouses:</strong> ${locations.length}</p>
+        <p>
+          ${
+            attachExcel
+              ? "The Excel report is attached to this email."
+              : "No Excel attachment was requested."
+          }
+        </p>
+        <p>Regards,<br>Inventory Management Team</p>
+      </div>
+    `;
 
     // 8. Send email
     const result = await sendEmail({
@@ -387,6 +552,7 @@ export async function POST(request) {
       locationCount: locations.length,
       attachmentIncluded: attachments.length > 0,
       fileName,
+      visibleColumns: selectedColumns,
       filters: {
         query,
         status,

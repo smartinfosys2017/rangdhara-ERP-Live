@@ -23,10 +23,11 @@ import {
     Trash2,
     X,
     XCircle,
+    Bookmark,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/lib/api";
@@ -83,7 +84,7 @@ import ProductionBulkAddDialog from "./production-bulk-add-dialog";
 import ProductionActiveDialog from "./production-active-dialog";
 import ProductionInactiveDialog from "./production-inactive-dialog";
 import ProductionsDeleteDialog from "./productions-delete-dialog";
-
+import ReportTemplateDialog from "./report-template-dialog";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 
@@ -304,6 +305,77 @@ const getItemName = (item) => item?.item?.ItemName || item?.itemName || "-";
 const getUnitAbbreviation = (item) =>
     item?.unit?.abbreviation || item?.unitAbbreviation || "";
 
+const getDisplayUnits = (item) => {
+    if (Array.isArray(item?.displayUnits)) {
+        return item.displayUnits;
+    }
+
+    if (Array.isArray(item?.item?.displayUnits)) {
+        return item.item.displayUnits;
+    }
+
+    return [];
+};
+
+const getDisplayUnitLabel = (unit) => {
+    const name = unit?.unitName || "";
+    const abbreviation = unit?.abbreviation || "";
+
+    if (name && abbreviation) {
+        return `Display Quantity (${abbreviation})`;
+    }
+
+    return name || abbreviation || "Display Quantity";
+};
+
+const getDisplayQuantity = (item, unit) => {
+    const quantities = item?.displayQuantities;
+
+    if (!quantities || typeof quantities !== "object" || Array.isArray(quantities)) {
+        return "-";
+    }
+
+    const value = quantities[String(unit?.id)];
+
+    if (value === undefined || value === null || value === "") {
+        return "-";
+    }
+
+    const abbreviation = unit?.abbreviation || "";
+
+    return `${value}${abbreviation ? ` ${abbreviation}` : ""}`;
+};
+
+const getUniqueDisplayUnits = (items) => {
+    const unitsMap = new Map();
+
+    items.forEach((item) => {
+        getDisplayUnits(item).forEach((unit) => {
+            if (unit?.id !== undefined && unit?.id !== null) {
+                unitsMap.set(String(unit.id), unit);
+            }
+        });
+    });
+
+    return [...unitsMap.values()];
+};
+
+const normalizeFilterValues = (value) => {
+    if (Array.isArray(value)) {
+        return value.map(String).filter(Boolean);
+    }
+
+    if (
+        value === undefined ||
+        value === null ||
+        value === "" ||
+        value === "all"
+    ) {
+        return [];
+    }
+
+    return [String(value)];
+};
 // =======================================================
 // COMPONENT
 // =======================================================
@@ -349,12 +421,12 @@ const ProductionList = () => {
     const [updatedFrom, setUpdatedFrom] = useState("");
     const [updatedTo, setUpdatedTo] = useState("");
 
-    const [createdByFilter, setCreatedByFilter] = useState("");
-    const [updatedByFilter, setUpdatedByFilter] = useState("");
+    const [createdByFilter, setCreatedByFilter] = useState([]);
+    const [updatedByFilter, setUpdatedByFilter] = useState([]);
 
-    const [shiftFilter, setShiftFilter] = useState('all');
-    const [itemFilter, setItemFilter] = useState('all');
-    const [machineFilter, setMachineFilter] = useState('all');
+    const [shiftFilter, setShiftFilter] = useState([]);
+    const [itemFilter, setItemFilter] = useState([]);
+    const [machineFilter, setMachineFilter] = useState([]);
 
     const [departmentFilters, setDepartmentFilters] = useState([]);
     const [staffFilters, setStaffFilters] = useState([]);
@@ -404,7 +476,16 @@ const ProductionList = () => {
     const [selectedProduction, setSelectedProduction] = useState(null);
     const [deleteLoading, setDeleteLoading] = useState(false);
     const [bulkAddDialogOpen, setBulkAddDialogOpen] = useState(false);
+    // ===================================================
+    // REPORT TEMPLATES
+    // ===================================================
 
+    const [reportDialogOpen, setReportDialogOpen] = useState(false);
+    const [reportDraftFilters, setReportDraftFilters] = useState(null);
+    const [activeReportTemplate, setActiveReportTemplate] = useState(null);
+    const defaultTemplateAppliedRef = useRef(false);
+
+    const [columnVisibility, setColumnVisibility] = useState({});
     // ===================================================
     // EMAIL REPORT
     // ===================================================
@@ -555,8 +636,8 @@ const ProductionList = () => {
                 updatedFrom: updatedFrom || "",
                 updatedTo: updatedTo || "",
 
-                createdBy: createdByFilter || "",
-                updatedBy: updatedByFilter || "",
+                createdBy: createdByFilter.join(","),
+                updatedBy: updatedByFilter.join(","),
 
                 productionFrom: productionFrom || "",
                 productionTo: productionTo || "",
@@ -564,9 +645,9 @@ const ProductionList = () => {
                 quantityMin: quantityMin || "",
                 quantityMax: quantityMax || "",
 
-                shiftId: shiftFilter !== "all" ? shiftFilter : "",
-                itemId: itemFilter !== "all" ? itemFilter : "",
-                machineId: machineFilter !== "all" ? machineFilter : "",
+                shiftId: shiftFilter.join(","),
+                itemId: itemFilter.join(","),
+                machineId: machineFilter.join(","),
 
                 departmentIds: departmentFilters.join(","),
                 staffIds: staffFilters.join(","),
@@ -783,6 +864,67 @@ const ProductionList = () => {
     });
 
     // ===================================================
+    // REPORT TEMPLATE QUERY
+    // ===================================================
+
+    const { data: reportTemplatesData = [] } = useQuery({
+        queryKey: ["report-templates", "Production"],
+        queryFn: async () => {
+            const response = await apiFetch(
+                "/api/inventory/report?moduleName=Production",
+            );
+
+            const result = await response.json();
+
+            if (!response.ok || !result.success) {
+                throw new Error(
+                    result.message || "Failed to load report templates.",
+                );
+            }
+
+            return result.data || [];
+        },
+        staleTime: 30000,
+    });
+
+    const reportTemplates = reportTemplatesData || [];
+
+    // ===================================================
+    // FILTER USERS
+    // ===================================================
+
+    const { data: filterUsersData = [] } = useQuery({
+        queryKey: ["inventory-filter-users"],
+        queryFn: async () => {
+            const response = await apiFetch("/api/inventory/filter-users");
+            const result = await response.json();
+
+            if (!response.ok || !result.success) return [];
+
+            return result.data || [];
+        },
+        enabled: Boolean(
+            reportDialogOpen ||
+            createdByFilter.length ||
+            updatedByFilter.length,
+        ),
+        staleTime: 60000,
+    });
+
+    const filterUserLabels = useMemo(() => {
+        const labels = {};
+
+        filterUsersData.forEach((user) => {
+            if (user?.id) {
+                labels[String(user.id)] =
+                    user.name || user.email || String(user.id);
+            }
+        });
+
+        return labels;
+    }, [filterUsersData]);
+
+    // ===================================================
     // DYNAMIC CUSTOM FIELD KEYS FROM PRODUCTION API
     // ===================================================
 
@@ -791,6 +933,10 @@ const ProductionList = () => {
         [productions],
     );
 
+    const displayUnits = useMemo(
+        () => getUniqueDisplayUnits(productions),
+        [productions],
+    );
     // ===================================================
     // SELECTION HELPERS
     // ===================================================
@@ -847,244 +993,6 @@ const ProductionList = () => {
 
         return result.data || [];
     }, [selectedIds, productions, buildParams]);
-
-    // ===================================================
-    // EXCEL
-    // ===================================================
-
-    const buildProductionExcel = useCallback((items) => {
-        const customKeys = getCustomFieldKeys(items);
-
-        const rows = items.map((item) => {
-            const customFields = parseCustomFields(item.customFields);
-
-            const customFieldColumns = Object.fromEntries(
-                customKeys.map((key) => [
-                    formatCustomFieldLabel(key),
-                    formatCustomFieldValue(customFields[key]),
-                ]),
-            );
-
-            return {
-                // ID: item.id,
-                "Production Date": formatDate(item.productionDate),
-                Shift: getShiftName(item),
-                "Machine": getMachineName(item),
-                "Machine Number": getMachineNumber(item),
-                "Item": getItemName(item),
-                "Production Quantity": `${item.productionQuantity ?? 0} ${getUnitAbbreviation(item)}`.trim(),
-                Department: getDepartmentNames(item),
-                Staff: getStaffNames(item),
-                Remarks: item.remarks || "",
-
-                // Custom fields have separate column names
-                ...customFieldColumns,
-
-                "Created Date": formatDate(item.createdAt),
-                "Created By": item.createdByName || "-",
-                "Updated Date": formatDate(item.updatedAt),
-                "Updated By": item.updatedByName || "-",
-            };
-        });
-
-        const worksheet = XLSX.utils.json_to_sheet(rows);
-
-        const headers = Object.keys(rows[0] || {});
-
-        worksheet["!cols"] = headers.map((header) => ({
-            wch: Math.min(
-                40,
-                Math.max(
-                    12,
-                    header.length + 2,
-                    ...rows.map((row) => String(row[header] ?? "").length + 2),
-                ),
-            ),
-        }));
-
-        const workbook = XLSX.utils.book_new();
-
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Production");
-
-        return workbook;
-    }, []);
-
-    const downloadProductionExcel = useCallback(
-        (items, filename = "Production.xlsx") => {
-            if (!items.length) {
-                showError("No production records to export");
-                return false;
-            }
-
-            XLSX.writeFile(buildProductionExcel(items), filename);
-
-            return true;
-        },
-        [buildProductionExcel],
-    );
-
-    const handleExportExcel = useCallback(async () => {
-        try {
-            toast.loading("Preparing Excel export...", {
-                id: "production-export",
-            });
-
-            const items = await getProductionReportRows();
-
-            if (!items.length) {
-                showError("No production records to export", "production-export");
-                return;
-            }
-
-            downloadProductionExcel(items);
-
-            showSuccess(
-                `${items.length} production record(s) exported.`,
-                "production-export",
-            );
-        } catch (error) {
-            console.error("PRODUCTION EXPORT ERROR:", error);
-            showError(error.message, "production-export");
-        }
-    }, [getProductionReportRows, downloadProductionExcel]);
-
-    // ===================================================
-    // PRINT
-    // ===================================================
-
-    const handlePrintProductions = useCallback(async () => {
-        try {
-            const items = await getProductionReportRows();
-
-            if (!items.length) {
-                showError("No production records to print");
-                return;
-            }
-
-            const customKeys = getCustomFieldKeys(items);
-
-            const rows = items
-                .map((item) => {
-                    const customFields = parseCustomFields(item.customFields);
-
-                    return `
-                <tr>
-                    <td>${escapeHtml(formatDate(item.productionDate))}</td>
-                    <td>${escapeHtml(getShiftName(item))}</td>
-                    <td>${escapeHtml(getMachineName(item))}</td>
-                    <td>${escapeHtml(getMachineNumber(item))}</td>
-                    <td>${escapeHtml(getItemName(item))}</td>
-                    <td>${escapeHtml(item.productionQuantity ?? "-")} ${escapeHtml(getUnitAbbreviation(item))}</td>
-                    <td>${escapeHtml(getDepartmentNames(item))}</td>
-                    <td>${escapeHtml(getStaffNames(item))}</td>
-                    <td>${escapeHtml(item.remarks || "-")}</td>
-                    ${customKeys
-                            .map(
-                                (key) =>
-                                    `<td>${escapeHtml(formatCustomFieldValue(customFields[key]))}</td>`,
-                            )
-                            .join("")}
-                    <td>${escapeHtml(formatDate(item.createdAt))}</td>
-                    <td>${escapeHtml(item.createdByName || "-")}</td>
-                    <td>${escapeHtml(formatDate(item.updatedAt))}</td>
-                    <td>${escapeHtml(item.updatedByName || "-")}</td>
-                </tr>
-            `;
-                })
-                .join("");
-
-            const customHeaders = customKeys
-                .map((key) => `<th>${escapeHtml(formatCustomFieldLabel(key))}</th>`)
-                .join("");
-
-            const printWindow = window.open("", "_blank", "width=1400,height=800");
-
-            if (!printWindow) {
-                showError("Please allow pop-ups to print the report");
-
-                return;
-            }
-
-            printWindow.document.write(`
-                <!doctype html>
-                <html>
-                    <head>
-                        <title>Production Report</title>
-                        <meta charset="utf-8">
-                        <style>
-                            body {
-                                font-family: Arial, sans-serif;
-                                padding: 24px;
-                                color: #222;
-                            }
-                            h1 {
-                                font-size: 22px;
-                            }
-                            table {
-                                width: 100%;
-                                border-collapse: collapse;
-                                margin-top: 20px;
-                            }
-                            th, td {
-                                border: 1px solid #ccc;
-                                padding: 8px;
-                                text-align: left;
-                                font-size: 10px;
-                            }
-                            th {
-                                background: #f2f2f2;
-                            }
-                            tr {
-                                break-inside: avoid;
-                            }
-                            @media print {
-                                body { padding: 0; }
-                            }
-                        </style>
-                    </head>
-                    <body>
-                        <h1>Production Report</h1>
-                        <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
-                        <p>Total records: ${items.length}</p>
-
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>Production Date</th>
-                                    <th>Shift</th>
-                                    <th>Machine</th>
-                                    <th>Machine Number</th>
-                                    <th>Item</th>
-                                    <th>Production Quantity</th>
-                                    <th>Department</th>
-                                    <th>Staff</th>
-                                    <th>Remarks</th>
-                                    ${customHeaders}
-                                    <th>Created Date</th>
-                                    <th>Created By</th>
-                                    <th>Updated Date</th>
-                                    <th>Updated By</th>
-                                </tr>
-                            </thead>
-                            <tbody>${rows}</tbody>
-                        </table>
-
-                        <script>
-                            window.onload = function () {
-                                window.focus();
-                                window.print();
-                            };
-                        </script>
-                    </body>
-                </html>
-            `);
-
-            printWindow.document.close();
-        } catch (error) {
-            console.error("PRODUCTION PRINT ERROR:", error);
-            showError(error.message);
-        }
-    }, [getProductionReportRows]);
 
     // ===================================================
     // SEARCH
@@ -1299,7 +1207,7 @@ const ProductionList = () => {
         const quantity = Number(copySourceItem.productionQuantity ?? 0);
 
         if (!Number.isFinite(quantity) || quantity < 0) {
-            showError("Invalid production quantity.");
+            showError("Invalid quantity.");
             return;
         }
 
@@ -1317,8 +1225,15 @@ const ProductionList = () => {
                     machineId: String(machineId),
                     itemId: String(itemId),
                     productionQuantity: quantity,
+
+                    displayQuantities:
+                        copySourceItem.displayQuantities &&
+                            typeof copySourceItem.displayQuantities === "object" &&
+                            !Array.isArray(copySourceItem.displayQuantities)
+                            ? copySourceItem.displayQuantities
+                            : {},
+
                     remarks: copySourceItem.remarks || "",
-                    // status: getBooleanStatus(copySourceItem.status),
                     departmentIds,
                     staffIds,
                     customFields: parseCustomFields(copySourceItem.customFields),
@@ -1460,144 +1375,6 @@ const ProductionList = () => {
 
         setEmailDialogOpen(true);
     }, []);
-
-    // ===================================================
-    // REPORT BUTTON EVENTS
-    // ===================================================
-
-    useEffect(() => {
-        const handleReportButtonClick = (event) => {
-            if (!(event.target instanceof Element)) return;
-
-            const button = event.target.closest("#Print, #Export, #Email");
-
-            if (!button) return;
-
-            if (!window.location.pathname.includes("/production")) {
-                return;
-            }
-
-            switch (button.id) {
-                case "Print":
-                    event.preventDefault();
-                    void handlePrintProductions();
-                    break;
-
-                case "Export":
-                    event.preventDefault();
-                    void handleExportExcel();
-                    break;
-
-                case "Email":
-                    event.preventDefault();
-                    handleOpenEmailDialog();
-                    break;
-
-                default:
-                    break;
-            }
-        };
-
-        document.addEventListener("click", handleReportButtonClick);
-
-        return () => {
-            document.removeEventListener("click", handleReportButtonClick);
-        };
-    }, [handlePrintProductions, handleExportExcel, handleOpenEmailDialog]);
-
-    // ===================================================
-    // SEND EMAIL
-    // ===================================================
-
-    const handleSendEmail = useCallback(async () => {
-        if (!selectedRecipientEmails.length) {
-            showError("Please select at least one recipient.");
-            return;
-        }
-
-        if (!emailSubject.trim() || !emailMessage.trim()) {
-            showError("Please enter the email subject and message.");
-
-            return;
-        }
-
-        try {
-            setEmailSending(true);
-
-            const response = await fetch("/api/production/email-report", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    recipients: selectedRecipientEmails,
-                    subject: emailSubject.trim(),
-                    message: emailMessage.trim(),
-                    attachExcel,
-                    selectedIds,
-                    filters: {
-                        query: searchQuery,
-
-                        createdFrom,
-                        createdTo,
-                        updatedFrom,
-                        updatedTo,
-
-                        createdBy: createdByFilter,
-                        updatedBy: updatedByFilter,
-
-                        productionFrom,
-                        productionTo,
-
-                        shiftId: shiftFilter,
-                        itemId: itemFilter,
-                        machineId: machineFilter,
-
-                        departmentIds: departmentFilters,
-                        staffIds: staffFilters,
-
-                        quantityMin,
-                        quantityMax,
-                    },
-                }),
-            });
-
-            const result = await response.json();
-
-            if (!response.ok || result.success === false) {
-                throw new Error(
-                    result.error || result.message || "Failed to send email.",
-                );
-            }
-
-            showSuccess(
-                attachExcel
-                    ? "Email sent successfully with the Excel attachment."
-                    : "Email sent successfully.",
-                "production-email",
-            );
-
-            setEmailDialogOpen(false);
-        } catch (error) {
-            console.error("PRODUCTION EMAIL ERROR:", error);
-            showError(error.message);
-        } finally {
-            setEmailSending(false);
-        }
-    }, [
-        selectedRecipientEmails,
-        emailSubject,
-        emailMessage,
-        attachExcel,
-        selectedIds,
-        searchQuery,
-        createdFrom,
-        createdTo,
-        updatedFrom,
-        updatedTo,
-        createdByFilter,
-        updatedByFilter,
-    ]);
 
     // ===================================================
     // LOAD STAFF
@@ -1863,24 +1640,6 @@ const ProductionList = () => {
             },
 
             {
-                accessorKey: "itemName",
-                id: "itemName",
-
-                header: ({ column }) => (
-                    <DataGridColumnHeader title="Item" column={column} visibility />
-                ),
-                meta: {
-                    headerTitle: "Item",
-                },
-
-                cell: ({ row }) => (
-                    <span className="font-medium">{getItemName(row.original)}</span>
-                ),
-
-                size: 200,
-            },
-
-            {
                 accessorKey: "machineName",
                 id: "machineName",
 
@@ -1912,6 +1671,72 @@ const ProductionList = () => {
                 size: 180,
             },
 
+            {
+                accessorKey: "itemName",
+                id: "itemName",
+
+                header: ({ column }) => (
+                    <DataGridColumnHeader title="Item" column={column} visibility />
+                ),
+                meta: {
+                    headerTitle: "Item",
+                },
+
+                cell: ({ row }) => (
+                    <span className="font-medium">{getItemName(row.original)}</span>
+                ),
+
+                size: 200,
+            },
+
+            {
+                accessorKey: "Quantity",
+                id: "Quantity",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Quantity (Abbreviation)"
+                        column={column}
+                        visibility
+                    />
+                ),
+                meta: {
+                    headerTitle: "Quantity (Abbreviation)",
+                },
+                cell: ({ row }) => (
+                    <span>
+                        {row.original.productionQuantity != null
+                            ? `${row.original.productionQuantity} ${row.original.unit?.abbreviation || ""}`.trim()
+                            : "-"}
+                    </span>
+                ),
+                size: 240,
+            },
+            ...displayUnits.map((unit) => ({
+                id: `displayQuantities.${unit.id}`,
+
+                accessorFn: (row) =>
+                    getDisplayQuantity(row, unit),
+
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title={getDisplayUnitLabel(unit)}
+                        column={column}
+                        visibility
+                    />
+                ),
+
+                meta: {
+                    headerTitle: getDisplayUnitLabel(unit),
+                },
+
+                cell: ({ row }) => (
+                    <span>
+                        {getDisplayQuantity(row.original, unit)}
+                    </span>
+                ),
+
+                size: 180,
+            })),
             {
                 accessorKey: "departmentNames",
                 id: "departmentNames",
@@ -1963,29 +1788,6 @@ const ProductionList = () => {
                 size: 220,
                 // enableSorting: false,
             },
-
-            {
-                accessorKey: "productionQuantity",
-                id: "productionQuantity",
-
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Production Quantity"
-                        column={column}
-                        visibility
-                    />
-                ),
-                meta: {
-                    headerTitle: "Production Quantity",
-                },
-
-                cell: ({ row }) => (
-                    <span>{row.original.productionQuantity ?? "-"}</span>
-                ),
-
-                size: 180,
-            },
-
             {
                 accessorKey: "remarks",
                 id: "remarks",
@@ -2180,9 +1982,862 @@ const ProductionList = () => {
             toggleCurrentPageSelection,
             toggleRowSelection,
             renderRowActionItems,
+            displayUnits,
+        ],
+    );
+    // ===================================================
+    // REPORT TEMPLATE HELPERS
+    // ===================================================
+
+    const currentFilterOptions = useMemo(
+        () => ({
+            search: searchQuery,
+
+            productionFrom,
+            productionTo,
+
+            shift: shiftFilter,
+            item: itemFilter,
+            machine: machineFilter,
+
+            departments: departmentFilters,
+            staff: staffFilters,
+
+            quantityMin,
+            quantityMax,
+
+            createdFrom,
+            createdTo,
+            createdBy: createdByFilter,
+
+            updatedFrom,
+            updatedTo,
+            updatedBy: updatedByFilter,
+        }),
+        [
+            searchQuery,
+            productionFrom,
+            productionTo,
+            shiftFilter,
+            itemFilter,
+            machineFilter,
+            departmentFilters,
+            staffFilters,
+            quantityMin,
+            quantityMax,
+            createdFrom,
+            createdTo,
+            createdByFilter,
+            updatedFrom,
+            updatedTo,
+            updatedByFilter,
         ],
     );
 
+    const columnLabels = useMemo(() => {
+        const labels = {};
+
+        columns.forEach((column) => {
+            if (column.id && column.id !== "select" && column.id !== "actions") {
+                labels[column.id] =
+                    column.meta?.headerTitle ||
+                    column.id;
+            }
+        });
+
+        return labels;
+    }, [columns]);
+
+    const visibleColumnIds = useMemo(
+        () =>
+            columns
+                .filter(
+                    (column) =>
+                        column.id &&
+                        column.id !== "select" &&
+                        column.id !== "actions" &&
+                        columnVisibility[column.id] !== false,
+                )
+                .map((column) => column.id),
+        [columns, columnVisibility],
+    );
+
+    // ===================================================
+    // EXPORT COLUMNS (only the columns visible in the table)
+    // ===================================================
+
+    const exportColumns = useMemo(
+        () =>
+            visibleColumnIds
+                .filter((id) => id !== "id")
+                .map((id) => ({ id, label: columnLabels[id] || id })),
+        [visibleColumnIds, columnLabels],
+    );
+
+    const getExportCellValue = useCallback(
+        (item, columnId) => {
+            switch (columnId) {
+                case "productionDate":
+                    return formatDate(item.productionDate);
+                case "shiftName":
+                    return getShiftName(item);
+                case "machineName":
+                    return getMachineName(item);
+                case "machineNumber":
+                    return getMachineNumber(item);
+                case "itemName":
+                    return getItemName(item);
+                case "Quantity":
+                    return item.productionQuantity != null
+                        ? `${item.productionQuantity} ${getUnitAbbreviation(item)}`.trim()
+                        : "-";
+                case "departmentNames":
+                    return getDepartmentNames(item);
+                case "staffNames":
+                    return getStaffNames(item);
+                case "remarks":
+                    return item.remarks || "-";
+                case "createdAt":
+                    return formatDate(item.createdAt);
+                case "createdByName":
+                    return item.createdByName || "-";
+                case "updatedAt":
+                    return formatDate(item.updatedAt);
+                case "updatedByName":
+                    return item.updatedByName || "-";
+                default: {
+                    if (columnId.startsWith("displayQuantities.")) {
+                        const unitId = columnId.replace("displayQuantities.", "");
+                        const unit =
+                            displayUnits.find((u) => String(u.id) === unitId) ||
+                            getDisplayUnits(item).find((u) => String(u.id) === unitId) ||
+                            { id: unitId };
+
+                        return getDisplayQuantity(item, unit);
+                    }
+
+                    if (columnId.startsWith("customFields.")) {
+                        const key = columnId.replace("customFields.", "");
+
+                        return formatCustomFieldValue(
+                            parseCustomFields(item.customFields)[key],
+                        );
+                    }
+
+                    return "-";
+                }
+            }
+        },
+        [displayUnits],
+    );
+
+    // ===================================================
+    // EXCEL
+    // ===================================================
+
+    const buildProductionExcel = useCallback(
+        (items) => {
+            const headers = exportColumns.map((column) => column.label);
+
+            const rows = items.map((item) =>
+                Object.fromEntries(
+                    exportColumns.map(({ id, label }) => [
+                        label,
+                        getExportCellValue(item, id),
+                    ]),
+                ),
+            );
+
+            const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
+
+            worksheet["!cols"] = headers.map((header) => ({
+                wch: Math.min(
+                    40,
+                    Math.max(
+                        12,
+                        header.length + 2,
+                        ...rows.map((row) => String(row[header] ?? "").length + 2),
+                    ),
+                ),
+            }));
+
+            const workbook = XLSX.utils.book_new();
+
+            XLSX.utils.book_append_sheet(workbook, worksheet, "Production");
+
+            return workbook;
+        },
+        [exportColumns, getExportCellValue],
+    );
+
+    const downloadProductionExcel = useCallback(
+        (items, filename = "Production.xlsx") => {
+            if (!items.length) {
+                showError("No production records to export");
+                return false;
+            }
+
+            XLSX.writeFile(buildProductionExcel(items), filename);
+
+            return true;
+        },
+        [buildProductionExcel],
+    );
+
+    // ===================================================
+    // PRINT
+    // ===================================================
+
+    const handlePrintProductions = useCallback(async () => {
+        if (!exportColumns.length) {
+            showError("Please select at least one column to print");
+            return;
+        }
+
+        try {
+            const items = await getProductionReportRows();
+
+            if (!items.length) {
+                showError("No production records to print");
+                return;
+            }
+
+            const headers = exportColumns
+                .map((column) => `<th>${escapeHtml(column.label)}</th>`)
+                .join("");
+
+            const rows = items
+                .map(
+                    (item) =>
+                        `<tr>${exportColumns
+                            .map(
+                                ({ id }) =>
+                                    `<td>${escapeHtml(getExportCellValue(item, id))}</td>`,
+                            )
+                            .join("")}</tr>`,
+                )
+                .join("");
+
+            const printWindow = window.open("", "_blank", "width=1400,height=800");
+
+            if (!printWindow) {
+                showError("Please allow pop-ups to print the report");
+                return;
+            }
+
+            printWindow.document.write(`
+            <!doctype html>
+            <html>
+                <head>
+                    <title>Production Report</title>
+                    <meta charset="utf-8">
+                    <style>
+                        body { font-family: Arial, sans-serif; padding: 24px; color: #222; }
+                        h1 { font-size: 22px; }
+                        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+                        th, td { border: 1px solid #ccc; padding: 8px; text-align: left; font-size: 10px; }
+                        th { background: #f2f2f2; }
+                        tr { break-inside: avoid; }
+                        @media print { body { padding: 0; } }
+                    </style>
+                </head>
+                <body>
+                    <h1>Production Report</h1>
+                    <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
+                    <p>Total records: ${items.length}</p>
+
+                    <table>
+                        <thead><tr>${headers}</tr></thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+
+                    <script>
+                        window.onload = function () {
+                            window.focus();
+                            window.print();
+                        };
+                    </script>
+                </body>
+            </html>
+        `);
+
+            printWindow.document.close();
+        } catch (error) {
+            console.error("PRODUCTION PRINT ERROR:", error);
+            showError(error.message);
+        }
+    }, [exportColumns, getProductionReportRows, getExportCellValue]);
+
+    // ===================================================
+    // SEND EMAIL
+    // ===================================================
+
+    const handleSendEmail = useCallback(async () => {
+        if (!selectedRecipientEmails.length) {
+            showError("Please select at least one recipient.");
+            return;
+        }
+
+        if (!emailSubject.trim() || !emailMessage.trim()) {
+            showError("Please enter the email subject and message.");
+            return;
+        }
+
+        if (attachExcel && !exportColumns.length) {
+            showError("Please select at least one column for the Excel attachment.");
+            return;
+        }
+
+        try {
+            setEmailSending(true);
+
+            const response = await fetch("/api/production/email-report", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    recipients: selectedRecipientEmails,
+                    subject: emailSubject.trim(),
+                    message: emailMessage.trim(),
+                    attachExcel,
+                    selectedIds,
+
+                    // Only the columns visible in the table
+                    columns: exportColumns.map((column) => column.id),
+                    columnLabels: Object.fromEntries(
+                        exportColumns.map((column) => [column.id, column.label]),
+                    ),
+
+                    filters: {
+                        query: searchQuery,
+
+                        createdFrom,
+                        createdTo,
+                        updatedFrom,
+                        updatedTo,
+
+                        createdBy: createdByFilter,
+                        updatedBy: updatedByFilter,
+
+                        productionFrom,
+                        productionTo,
+
+                        shiftId: shiftFilter,
+                        itemId: itemFilter,
+                        machineId: machineFilter,
+
+                        departmentIds: departmentFilters,
+                        staffIds: staffFilters,
+
+                        quantityMin,
+                        quantityMax,
+                    },
+                }),
+            });
+
+            const result = await response.json();
+
+            if (!response.ok || result.success === false) {
+                throw new Error(
+                    result.error || result.message || "Failed to send email.",
+                );
+            }
+
+            showSuccess(
+                attachExcel
+                    ? "Email sent successfully with the Excel attachment."
+                    : "Email sent successfully.",
+                "production-email",
+            );
+
+            setEmailDialogOpen(false);
+        } catch (error) {
+            console.error("PRODUCTION EMAIL ERROR:", error);
+            showError(error.message);
+        } finally {
+            setEmailSending(false);
+        }
+    }, [
+        selectedRecipientEmails,
+        emailSubject,
+        emailMessage,
+        attachExcel,
+        selectedIds,
+        exportColumns,
+        searchQuery,
+        createdFrom,
+        createdTo,
+        updatedFrom,
+        updatedTo,
+        createdByFilter,
+        updatedByFilter,
+        productionFrom,
+        productionTo,
+        shiftFilter,
+        itemFilter,
+        machineFilter,
+        departmentFilters,
+        staffFilters,
+        quantityMin,
+        quantityMax,
+    ]);
+
+    const handleExportFile = useCallback(
+        async (format = "xls") => {
+            if (!["pdf", "csv", "xls"].includes(format)) {
+                showError("Invalid export format.");
+                return;
+            }
+
+            if (!exportColumns.length) {
+                showError("Please select at least one column to export.");
+                return;
+            }
+
+            if (format === "pdf") {
+                await handlePrintProductions();
+                return;
+            }
+
+            try {
+                toast.loading("Preparing export...", {
+                    id: "production-export",
+                });
+
+                const items = await getProductionReportRows();
+
+                if (!items.length) {
+                    showError("No production records to export.", "production-export");
+                    return;
+                }
+
+                const workbook = buildProductionExcel(items);
+
+                if (format === "csv") {
+                    XLSX.writeFile(workbook, "Production.csv", {
+                        bookType: "csv",
+                    });
+                } else {
+                    XLSX.writeFile(workbook, "Production.xls", {
+                        bookType: "biff8",
+                    });
+                }
+
+                showSuccess(
+                    `${items.length} production record(s) exported successfully.`,
+                    "production-export",
+                );
+            } catch (error) {
+                console.error("PRODUCTION EXPORT ERROR:", error);
+                showError(error.message || "Export failed.", "production-export");
+            }
+        },
+        [
+            exportColumns,
+            handlePrintProductions,
+            getProductionReportRows,
+            buildProductionExcel,
+        ],
+    );
+    // ===================================================
+    // REPORT BUTTON EVENTS
+    // ===================================================
+
+    useEffect(() => {
+        const handleReportButtonClick = (event) => {
+            if (!(event.target instanceof Element)) return;
+
+            const button = event.target.closest("#Print, #Export, #Email");
+
+            if (!button) return;
+
+            if (!window.location.pathname.includes("/production")) return;
+
+            switch (button.id) {
+                case "Print":
+                    event.preventDefault();
+                    void handlePrintProductions();
+                    break;
+
+                case "Export":
+                    event.preventDefault();
+                    void handleExportFile("xls");
+                    break;
+
+                case "Email":
+                    event.preventDefault();
+                    handleOpenEmailDialog();
+                    break;
+
+                default:
+                    break;
+            }
+        };
+
+        document.addEventListener("click", handleReportButtonClick);
+
+        return () => {
+            document.removeEventListener("click", handleReportButtonClick);
+        };
+    }, [handlePrintProductions, handleExportFile, handleOpenEmailDialog]);
+
+    useEffect(() => {
+        const handleProductionExport = (event) => {
+            const format = event.detail?.format;
+
+            if (["pdf", "csv", "xls"].includes(format)) {
+                void handleExportFile(format);
+            }
+        };
+
+        window.addEventListener("export", handleProductionExport);
+
+        return () => {
+            window.removeEventListener("export", handleProductionExport);
+        };
+    }, [handleExportFile]);
+
+    const reportFilterLabels = useMemo(() => {
+        const toMap = (list, getLabel) =>
+            Object.fromEntries(list.map((entry) => [String(entry.id), getLabel(entry)]));
+
+        return {
+            shift: toMap(shifts, (s) => s.name || s.shiftName || s.id),
+            item: toMap(items, (i) => i.ItemName || i.id),
+            machine: toMap(machines, (m) =>
+                m.machineNumber
+                    ? `${m.machineName} (${m.machineNumber})`
+                    : m.machineName || m.id,
+            ),
+            departments: toMap(departments, (d) => d.departmentName || d.name || d.id),
+            staff: toMap(staff, (s) => s.name || s.id),
+        };
+    }, [shifts, items, machines, departments, staff]);
+
+    const applyReportTemplate = useCallback(
+        (template, options = {}) => {
+            if (!template) return;
+
+            const filters = template.filterOptions || {};
+
+            setSearchInput(filters.search || "");
+            setSearchQuery(filters.search || "");
+
+            setProductionFrom(filters.productionFrom || "");
+            setProductionTo(filters.productionTo || "");
+
+            setShiftFilter(normalizeFilterValues(filters.shift));
+            setItemFilter(normalizeFilterValues(filters.item));
+            setMachineFilter(normalizeFilterValues(filters.machine));
+
+            setDepartmentFilters(
+                normalizeFilterValues(filters.departments),
+            );
+
+            setStaffFilters(
+                normalizeFilterValues(filters.staff),
+            );
+
+            setQuantityMin(filters.quantityMin ?? "");
+            setQuantityMax(filters.quantityMax ?? "");
+
+            setCreatedFrom(filters.createdFrom || "");
+            setCreatedTo(filters.createdTo || "");
+
+            setCreatedByFilter(
+                normalizeFilterValues(filters.createdBy),
+            );
+
+            setUpdatedFrom(filters.updatedFrom || "");
+            setUpdatedTo(filters.updatedTo || "");
+
+            setUpdatedByFilter(
+                normalizeFilterValues(filters.updatedBy),
+            );
+
+            if (Array.isArray(template.columns)) {
+                const visibility = {};
+
+                columns.forEach((column) => {
+                    if (
+                        column.id &&
+                        column.id !== "select" &&
+                        column.id !== "actions"
+                    ) {
+                        visibility[column.id] =
+                            template.columns.includes(column.id);
+                    }
+                });
+
+                setColumnVisibility(visibility);
+            }
+
+            if (template.sortBy) {
+                const savedSorting = Array.isArray(template.sortBy)
+                    ? template.sortBy
+                    : [template.sortBy];
+
+                setSorting(
+                    savedSorting
+                        .filter((item) => item?.id)
+                        .map((item) => ({
+                            id: item.id,
+                            desc: Boolean(item.desc),
+                        })),
+                );
+            }
+
+            setActiveReportTemplate(template);
+
+            setPagination((prev) => ({
+                ...prev,
+                pageIndex: 0,
+            }));
+
+            if (!options.silent) {
+                showSuccess(`Report template "${template.name}" applied.`);
+            }
+        },
+        [columns],
+    );
+    // ===================================================
+    // ACTIVE FILTER BADGES
+    // ===================================================
+
+    const activeFilterBadges = useMemo(() => {
+        const badges = [];
+
+        const rangeLabel = (from, to) =>
+            `${from ? formatDate(from) : "Any"} - ${to ? formatDate(to) : "Any"}`;
+
+        const idsToLabel = (ids, list, getLabel) =>
+            ids
+                .map((id) => {
+                    const found = list.find((entry) => String(entry.id) === String(id));
+                    return found ? getLabel(found) : String(id);
+                })
+                .join(", ");
+
+        if (searchQuery) {
+            badges.push({ key: "search", label: `Search: ${searchQuery}` });
+        }
+
+        if (productionFrom || productionTo) {
+            badges.push({
+                key: "production",
+                label: `Production Date: ${rangeLabel(productionFrom, productionTo)}`,
+            });
+        }
+
+        if (quantityMin !== "" || quantityMax !== "") {
+            badges.push({
+                key: "quantity",
+                label: `Quantity: ${quantityMin !== "" ? quantityMin : "Any"} - ${quantityMax !== "" ? quantityMax : "Any"}`,
+            });
+        }
+
+        if (shiftFilter.length) {
+            badges.push({
+                key: "shift",
+                label: `Shift: ${idsToLabel(shiftFilter, shifts, (s) => s.name || s.shiftName || s.id)}`,
+            });
+        }
+
+        if (itemFilter.length) {
+            badges.push({
+                key: "item",
+                label: `Item: ${idsToLabel(itemFilter, items, (i) => i.ItemName || i.id)}`,
+            });
+        }
+
+        if (machineFilter.length) {
+            badges.push({
+                key: "machine",
+                label: `Machine: ${idsToLabel(machineFilter, machines, (m) =>
+                    m.machineNumber
+                        ? `${m.machineName} (${m.machineNumber})`
+                        : m.machineName || m.id,
+                )}`,
+            });
+        }
+
+        if (departmentFilters.length) {
+            badges.push({
+                key: "departments",
+                label: `Department: ${idsToLabel(departmentFilters, departments, (d) => d.departmentName || d.name || d.id)}`,
+            });
+        }
+
+        if (staffFilters.length) {
+            badges.push({
+                key: "staff",
+                label: `Staff: ${idsToLabel(staffFilters, staff, (s) => s.name || s.id)}`,
+            });
+        }
+
+        if (createdFrom || createdTo) {
+            badges.push({
+                key: "created",
+                label: `Created: ${rangeLabel(createdFrom, createdTo)}`,
+            });
+        }
+
+        if (updatedFrom || updatedTo) {
+            badges.push({
+                key: "updated",
+                label: `Updated: ${rangeLabel(updatedFrom, updatedTo)}`,
+            });
+        }
+
+        if (createdByFilter.length) {
+            badges.push({
+                key: "createdBy",
+                label: `Created By: ${createdByFilter
+                    .map((id) => filterUserLabels[String(id)] || id)
+                    .join(", ")}`,
+            });
+        }
+
+        if (updatedByFilter.length) {
+            badges.push({
+                key: "updatedBy",
+                label: `Updated By: ${updatedByFilter
+                    .map((id) => filterUserLabels[String(id)] || id)
+                    .join(", ")}`,
+            });
+        }
+
+        return badges;
+    }, [
+        searchQuery,
+        productionFrom,
+        productionTo,
+        quantityMin,
+        quantityMax,
+        shiftFilter,
+        itemFilter,
+        machineFilter,
+        departmentFilters,
+        staffFilters,
+        createdFrom,
+        createdTo,
+        updatedFrom,
+        updatedTo,
+        createdByFilter,
+        updatedByFilter,
+        shifts,
+        items,
+        machines,
+        departments,
+        staff,
+        filterUserLabels,
+    ]);
+
+    const activeFilterCount = activeFilterBadges.length;
+
+    const handleRemoveSingleFilter = useCallback((key) => {
+        switch (key) {
+            case "search":
+                setSearchInput("");
+                setSearchQuery("");
+                break;
+            case "production":
+                setProductionFrom("");
+                setProductionTo("");
+                break;
+            case "quantity":
+                setQuantityMin("");
+                setQuantityMax("");
+                break;
+            case "shift":
+                setShiftFilter([]);
+                break;
+            case "item":
+                setItemFilter([]);
+                break;
+            case "machine":
+                setMachineFilter([]);
+                break;
+            case "departments":
+                setDepartmentFilters([]);
+                break;
+            case "staff":
+                setStaffFilters([]);
+                break;
+            case "created":
+                setCreatedFrom("");
+                setCreatedTo("");
+                break;
+            case "updated":
+                setUpdatedFrom("");
+                setUpdatedTo("");
+                break;
+            case "createdBy":
+                setCreatedByFilter([]);
+                break;
+            case "updatedBy":
+                setUpdatedByFilter([]);
+                break;
+            default:
+                break;
+        }
+
+        setActiveReportTemplate(null);
+    }, []);
+
+    const handleClearAllFilters = useCallback(() => {
+        setSearchInput("");
+        setSearchQuery("");
+
+        setProductionFrom("");
+        setProductionTo("");
+
+        setQuantityMin("");
+        setQuantityMax("");
+
+        setShiftFilter([]);
+        setItemFilter([]);
+        setMachineFilter([]);
+        setDepartmentFilters([]);
+        setStaffFilters([]);
+
+        setCreatedFrom("");
+        setCreatedTo("");
+        setUpdatedFrom("");
+        setUpdatedTo("");
+        setCreatedByFilter([]);
+        setUpdatedByFilter([]);
+
+        setColumnVisibility({});
+        setActiveReportTemplate(null);
+
+        setPagination((prev) =>
+            prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+        );
+    }, []);
+    // ===================================================
+    // APPLY DEFAULT REPORT TEMPLATE
+    // ===================================================
+
+    useEffect(() => {
+        if (
+            defaultTemplateAppliedRef.current ||
+            !reportTemplates.length
+        ) {
+            return;
+        }
+
+        const defaultTemplate = reportTemplates.find(
+            (template) => template.isDefault,
+        );
+
+        defaultTemplateAppliedRef.current = true;
+
+        if (defaultTemplate) {
+            applyReportTemplate(defaultTemplate, { silent: true });
+        }
+    }, [reportTemplates, applyReportTemplate]);
     // ===================================================
     // TABLE
     // ===================================================
@@ -2196,11 +2851,12 @@ const ProductionList = () => {
         state: {
             pagination,
             sorting,
+            columnVisibility,
         },
 
         onPaginationChange: setPagination,
         onSortingChange: setSorting,
-
+        onColumnVisibilityChange: setColumnVisibility,
         getCoreRowModel: getCoreRowModel(),
 
         manualPagination: true,
@@ -2274,7 +2930,8 @@ const ProductionList = () => {
                     </TooltipTrigger>
 
                     <TooltipContent>
-                        <p>Search by remarks or custom fields.</p>
+                        <p>Search by shift, item, machine, machine number, department,
+                            <br />staff, quantity, remarks or custom fields.</p>
                     </TooltipContent>
                 </Tooltip>
             </div>
@@ -2355,9 +3012,19 @@ const ProductionList = () => {
 
                 <ProductionClientFiltersSheet
                     trigger={
-                        <Button type="button" variant="outline">
-                            <Funnel className="mr-2 size-4" />
-                            Filter
+                        <Button type="button" variant="outline" className="gap-1.5">
+                            <Funnel className="size-4" />
+                            <span>Filter</span>
+                            {activeFilterCount > 0 && (
+                                <Badge
+                                    variant="primary"
+                                    size="xs"
+                                    shape="circle"
+                                    className="px-1.5"
+                                >
+                                    {activeFilterCount}
+                                </Badge>
+                            )}
                         </Button>
                     }
                     createdFrom={createdFrom}
@@ -2390,7 +3057,8 @@ const ProductionList = () => {
 
                     machines={machines.map((item) => ({
                         id: item.id,
-                        name: item.machineName || "-",
+                        machineName: item.machineName || "-",
+                        machineNumber: item.machineNumber,
                     }))}
 
                     departments={departments.map((item) => ({
@@ -2425,9 +3093,69 @@ const ProductionList = () => {
 
                     quantityMax={quantityMax}
                     setQuantityMax={setQuantityMax}
+                    onSaveReportTemplate={(draftFilters) => {
+                        setReportDraftFilters(draftFilters);
+                        setReportDialogOpen(true);
+                    }}
                 />
 
             </div>
+            {(activeReportTemplate || activeFilterBadges.length > 0) && (
+                <div className="w-full space-y-1.5 rounded-md border border-border/80 bg-muted/30 px-3 py-2">
+                    <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                            <Funnel className="size-3.5" />
+                            <span>Filter Options</span>
+
+                            {activeReportTemplate && (
+                                <span className="ml-2 inline-flex items-center gap-1 text-foreground">
+                                    <Bookmark className="size-3.5 text-primary" />
+                                    Template: {activeReportTemplate.name}
+                                </span>
+                            )}
+                        </div>
+
+                        {activeFilterBadges.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={handleClearAllFilters}
+                                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-destructive"
+                            >
+                                <X className="size-3.5" />
+                                Clear all
+                            </button>
+                        )}
+                    </div>
+
+                    {activeFilterBadges.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                            {activeFilterBadges.map(({ key, label }) => (
+                                <Badge
+                                    key={key}
+                                    variant="outline"
+                                    size="sm"
+                                    className="gap-1.5 bg-background font-normal"
+                                >
+                                    {label}
+                                    <button
+                                        type="button"
+                                        aria-label={`Remove filter: ${label}`}
+                                        title="Remove filter"
+                                        onClick={() => handleRemoveSingleFilter(key)}
+                                        className="text-muted-foreground hover:text-destructive"
+                                    >
+                                        <X className="size-3" />
+                                    </button>
+                                </Badge>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="text-xs text-muted-foreground">
+                            All records (no active filters applied)
+                        </p>
+                    )}
+                </div>
+            )}
             <div className="w-full">
                 {selectedIds.length > 0 && (
                     <div className="flex flex-wrap gap-2">
@@ -2681,7 +3409,7 @@ const ProductionList = () => {
                                                     new Date(`${copyProductionDate}T00:00:00`),
                                                     "dd MMM yyyy",
                                                 )
-                                                : "Pick a date"}
+                                                : "Select date"}
 
                                             <CalendarIcon className="size-4 text-muted-foreground" />
                                         </Button>
@@ -3013,6 +3741,38 @@ const ProductionList = () => {
                     </form>
                 </DialogContent>
             </Dialog>
+            {/* REPORT TEMPLATE DIALOG */}
+
+            <ReportTemplateDialog
+                open={reportDialogOpen}
+                onOpenChange={(open) => {
+                    setReportDialogOpen(open);
+
+                    if (!open) {
+                        setReportDraftFilters(null);
+                    }
+                }}
+                moduleName="Production Data"
+                isProduction={true}
+                filterOptions={reportDraftFilters || currentFilterOptions}
+                columns={visibleColumnIds}
+                columnLabels={columnLabels}
+                sortBy={sorting}
+                activeTemplate={activeReportTemplate}
+                userLabels={filterUserLabels}
+                filterLabels={reportFilterLabels}
+                onSaved={async (savedTemplate) => {
+                    if (reportDraftFilters && savedTemplate) {
+                        applyReportTemplate(savedTemplate, { silent: true });
+                    } else if (savedTemplate) {
+                        setActiveReportTemplate(savedTemplate);
+                    }
+
+                    await queryClient.invalidateQueries({
+                        queryKey: ["report-templates", "Production Data"],
+                    });
+                }}
+            />
         </>
     );
 };

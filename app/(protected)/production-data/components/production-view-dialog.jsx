@@ -53,6 +53,14 @@ const formatValue = (value) => {
   return String(value);
 };
 
+const getDisplayUnitLabel = (unit) => {
+  const name = unit?.unitName || "";
+  const abbreviation = unit?.abbreviation || "";
+
+  if (name && abbreviation) return `${name} (${abbreviation})`;
+  return name || abbreviation || "Unit";
+};
+
 const parseCustomFields = (value) => {
   if (!value) return {};
 
@@ -125,11 +133,34 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
     item.unit?.abbreviation || item.unitAbbreviation || "";
 
   const quantity = formatValue(item.productionQuantity);
+  const displayQuantities =
+    item.displayQuantities &&
+      typeof item.displayQuantities === "object" &&
+      !Array.isArray(item.displayQuantities)
+      ? item.displayQuantities
+      : {};
 
+  const displayUnits = Array.isArray(item.displayUnits)
+    ? item.displayUnits
+    : Array.isArray(item.item?.displayUnits)
+      ? item.item.displayUnits
+      : [];
+
+  const availableDisplayQuantities = displayUnits
+    .map((unit) => ({
+      ...unit,
+      quantity: displayQuantities[String(unit.id)],
+    }))
+    .filter(
+      (unit) =>
+        unit.quantity !== undefined &&
+        unit.quantity !== null &&
+        unit.quantity !== "",
+    );
   return (
     <Dialog open={open} onOpenChange={closeDialog}>
       <DialogContent
-        className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden px-4 sm:px-6 md:px-10"
+        className="mx-auto flex w-[calc(100%-2rem)] max-w-[700px] max-h-[90vh] flex-col gap-0 overflow-y-auto px-4 sm:px-6 md:px-10"
         variant="fullscreen"
       >
         <DialogHeader>
@@ -140,8 +171,9 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7">
-          <DialogBody className="space-y-6">
+        {/* <ScrollArea className="min-h-0 flex-1 py-0 mb-5 ps-0 pe-3 -me-7"> */}
+        <DialogBody className="space-y-6">
+          <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
             {/* PRODUCTION DATE */}
             <div className="rounded-lg border p-4">
               <div className="mb-2 flex items-center gap-2 font-semibold">
@@ -198,7 +230,7 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
             <div className="rounded-lg border p-4">
               <div className="mb-2 flex items-center gap-2 font-semibold">
                 <Package className="h-4 w-4" />
-                Production Quantity
+                Quantity
               </div>
 
               <p className="text-sm">
@@ -208,7 +240,36 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
                   : ""}
               </p>
             </div>
+            {/* DISPLAY QUANTITIES */}
+            <div className="rounded-lg border p-4 col-span-1 sm:col-span-2">
+              <div className="mb-3 flex items-center gap-2 font-semibold">
+                <Package className="h-4 w-4" />
+                Display Quantities
+              </div>
 
+              {availableDisplayQuantities.length > 0 ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {availableDisplayQuantities.map((unit) => (
+                    <div
+                      key={unit.id}
+                      className="rounded-md border bg-muted/30 p-3"
+                    >
+                      <p className="mb-1 text-xs font-medium text-muted-foreground">
+                        {getDisplayUnitLabel(unit)}
+                      </p>
+
+                      <p className="text-sm font-semibold">
+                        {formatValue(unit.quantity)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  No display quantities available.
+                </p>
+              )}
+            </div>
             {/* DEPARTMENT */}
             <div className="rounded-lg border p-4">
               <div className="mb-2 flex items-center gap-2 font-semibold">
@@ -260,7 +321,7 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
             </div>
 
             {hasCustomFields && (
-              <div className="rounded-lg border mt-3 mb-3">
+              <div className="rounded-lg border mt-3 mb-3 col-span-1 sm:col-span-2">
                 <div className="flex items-center gap-2 border-b p-4 font-semibold">
                   <Settings2 className="h-4 w-4" />
                   Custom Fields
@@ -281,7 +342,7 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
             )}
 
             {!hasCustomFields && (
-              <div className="rounded-lg border p-4">
+              <div className="rounded-lg border p-4 col-span-1 sm:col-span-2">
                 <div className="mb-2 flex items-center gap-2 font-semibold">
                   <Settings2 className="h-4 w-4" />
                   Custom Fields
@@ -294,7 +355,7 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
             )}
 
             {/* CREATED AND UPDATED DATES */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4">
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex items-center gap-2 font-semibold">
                   <Calendar className="h-4 w-4" />
@@ -315,7 +376,7 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
             </div>
 
             {/* CREATED BY AND UPDATED BY */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4">
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex items-center gap-2 font-semibold">
                   <User className="h-4 w-4" />
@@ -347,8 +408,9 @@ export default function ProductionViewDialog({ open, closeDialog, item }) {
                 {item.id || "-"}
               </p>
             </div>
-          </DialogBody>
-        </ScrollArea>
+          </div>
+        </DialogBody>
+        {/* </ScrollArea> */}
 
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" onClick={closeDialog}>

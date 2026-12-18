@@ -30,7 +30,7 @@ const ProductionItemActiveDialog = ({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CheckCircle className="size-5 text-green-600" />
-            Mark Item Masters Active
+            Mark Production Item Active
           </DialogTitle>
 
           <DialogDescription>

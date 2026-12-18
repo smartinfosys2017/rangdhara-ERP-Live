@@ -221,7 +221,12 @@ export default function DocumentGroupEditDialog({
   const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
   const [customFields, setCustomFields] = useState({});
   const [customFieldsReady, setCustomFieldsReady] = useState(false);
-
+  const handleCustomFieldsLoaded = useCallback((_moduleKey, loadedFields) => {
+    setCustomFieldDefinitions(
+      Array.isArray(loadedFields) ? loadedFields : []
+    );
+    setCustomFieldsReady(true);
+  }, []);
   // =======================================================
   // PAGINATION REFS
   // =======================================================
@@ -294,7 +299,7 @@ export default function DocumentGroupEditDialog({
         if (requestId !== requestIdRef.current) return;
 
         if (!response.ok || !result.success) {
-          throw new Error(result.message || "Failed to load item groups.");
+          throw new Error(result.message || "Failed to load document groups.");
         }
 
         const newCategories = Array.isArray(result.data) ? result.data : [];
@@ -329,7 +334,7 @@ export default function DocumentGroupEditDialog({
         setHasMoreCategories(moreAvailable);
       } catch (error) {
         if (requestId === requestIdRef.current) {
-          console.error("ITEM GROUP FETCH ERROR:", error);
+          console.error("DOCUMENT GROUP FETCH ERROR:", error);
 
           showErrorToast(error.message || "Failed to load parent categories.");
         }
@@ -524,16 +529,20 @@ export default function DocumentGroupEditDialog({
   const handleSave = async () => {
     if (!validate()) return;
 
+    if (!customFieldsReady) {
+      showErrorToast("Custom fields are still loading. Please try again.");
+      return;
+    }
+
     const missingCustomFields = validateRequiredCustomFields(
       customFieldDefinitions,
-      customFields,
+      customFields
     );
 
     if (missingCustomFields.length > 0) {
       showErrorToast(
-        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
+        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`
       );
-
       return;
     }
 
@@ -560,20 +569,20 @@ export default function DocumentGroupEditDialog({
       const result = await response.json();
 
       if (!response.ok || !result.success) {
-        throw new Error(result.message || "Failed to update item group.");
+        throw new Error(result.message || "Failed to update document group.");
       }
 
-      console.log("Updated Item Group:", result.data);
+      console.log("Updated Document Group:", result.data);
 
-      showSuccessToast("Item group updated successfully.");
+      showSuccessToast("Document group updated successfully.");
 
       onSuccess?.(result.data);
 
       handleClose();
     } catch (error) {
-      console.error("ITEM GROUP UPDATE ERROR:", error);
+      console.error("DOCUMENT GROUP UPDATE ERROR:", error);
 
-      showErrorToast(error.message || "Failed to update item group.");
+      showErrorToast(error.message || "Failed to update document group.");
     }
   };
 
@@ -617,10 +626,10 @@ export default function DocumentGroupEditDialog({
       <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
-          <DialogTitle>Edit Item Group</DialogTitle>
+          <DialogTitle>Edit Document Group</DialogTitle>
 
           <DialogDescription>
-            Update item group information.
+            Update document group information.
           </DialogDescription>
         </DialogHeader>
 
@@ -677,11 +686,11 @@ export default function DocumentGroupEditDialog({
               </p>
             )}
 
-            {!hasMoreCategories && categories.length > 0 && (
+            {/* {!hasMoreCategories && categories.length > 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
                 All categories loaded.
               </p>
-            )}
+            )} */}
 
             {!categoriesLoading && categories.length === 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
@@ -695,10 +704,10 @@ export default function DocumentGroupEditDialog({
               </p>
             )}
 
-            <p className="mt-1 text-xs text-muted-foreground">
+            {/* <p className="mt-1 text-xs text-muted-foreground">
               Search and select a parent category, or select Root if this
               category should not have a parent.
-            </p>
+            </p> */}
           </div>
 
           {/* IS PRODUCTION */}
@@ -785,18 +794,15 @@ export default function DocumentGroupEditDialog({
               <h3 className="text-base font-semibold">Custom Fields</h3>
 
               <p className="text-sm text-muted-foreground">
-                Additional item group information.
+                Additional document group information.
               </p>
             </div>
 
             <ItemGroupCustomFields
-              moduleKey="item_group"
+              moduleKeys={["item_group", "documents"]}
               values={customFields}
               onChange={setCustomFields}
-              onFieldsLoaded={(loadedFields) => {
-                setCustomFieldDefinitions(loadedFields);
-                setCustomFieldsReady(true);
-              }}
+              onFieldsLoaded={handleCustomFieldsLoaded}
             />
           </div>
         </DialogBody>

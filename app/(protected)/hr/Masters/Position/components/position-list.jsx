@@ -1007,7 +1007,7 @@ const PositionList = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           positionName: finalName,
-          departmentId: Number(copyDepartmentId),
+          departmentId: String(copyDepartmentId),
           description: copyDescription.trim() || null,
           status: isActiveStatus(copySourceItem.status),
           isDefault: false,

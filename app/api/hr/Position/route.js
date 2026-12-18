@@ -35,13 +35,13 @@ const getDateRange = (from, to) => {
     range:
       start || end
         ? {
-            ...(start ? { gte: start } : {}),
-            ...(end
-              ? {
-                  lt: new Date(end.getTime() + 24 * 60 * 60 * 1000),
-                }
-              : {}),
-          }
+          ...(start ? { gte: start } : {}),
+          ...(end
+            ? {
+              lt: new Date(end.getTime() + 24 * 60 * 60 * 1000),
+            }
+            : {}),
+        }
         : undefined,
   };
 };
@@ -86,8 +86,9 @@ const getPositionWhere = (searchParams) => {
     };
   }
 
-  const departmentId = parseDepartmentId(rawDepartmentId);
-  if (rawDepartmentId && Number.isNaN(departmentId)) {
+  const departmentId = typeof rawDepartmentId === "string" ? rawDepartmentId.trim() : "";
+
+  if (rawDepartmentId && !departmentId) {
     return { error: "Invalid department filter." };
   }
 
@@ -97,29 +98,29 @@ const getPositionWhere = (searchParams) => {
 
       ...(query
         ? {
-            OR: [
-              {
-                positionName: {
+          OR: [
+            {
+              positionName: {
+                contains: query,
+                mode: "insensitive",
+              },
+            },
+            {
+              description: {
+                contains: query,
+                mode: "insensitive",
+              },
+            },
+            {
+              department: {
+                name: {
                   contains: query,
                   mode: "insensitive",
                 },
               },
-              {
-                description: {
-                  contains: query,
-                  mode: "insensitive",
-                },
-              },
-              {
-                department: {
-                  name: {
-                    contains: query,
-                    mode: "insensitive",
-                  },
-                },
-              },
-            ],
-          }
+            },
+          ],
+        }
         : {}),
 
       ...(departmentId ? { departmentId } : {}),
@@ -145,13 +146,12 @@ const logPosition = async ({ request, event, Position, user }) => {
     userId: String(user.id),
     entityId: String(Position.id),
     entityType: "hr.position",
-    description: `Job Position/Designation ${
-      event === "create"
-        ? "created"
-        : event === "update"
-          ? "updated"
-          : "deleted"
-    }: ${Position.positionName}`,
+    description: `Job Position/Designation ${event === "create"
+      ? "created"
+      : event === "update"
+        ? "updated"
+        : "deleted"
+      }: ${Position.positionName}`,
     ipAddress: getClientIp(request),
   });
 };
@@ -165,9 +165,9 @@ const attachMetadata = async (items) => {
 
   const users = userIds.length
     ? await prisma.user.findMany({
-        where: { id: { in: userIds } },
-        select: { id: true, name: true },
-      })
+      where: { id: { in: userIds } },
+      select: { id: true, name: true },
+    })
     : [];
 
   const userMap = new Map(users.map((user) => [user.id, user.name]));
@@ -302,12 +302,12 @@ export async function GET(request) {
         },
         ...(customFieldIds.length
           ? [
-              {
-                id: {
-                  in: customFieldIds,
-                },
+            {
+              id: {
+                in: customFieldIds,
               },
-            ]
+            },
+          ]
           : []),
       ];
     }
@@ -391,8 +391,9 @@ export async function POST(request) {
       );
     }
 
-    const departmentId = parseDepartmentId(body.departmentId);
-    if (!departmentId || Number.isNaN(departmentId)) {
+    const departmentId = typeof body?.departmentId === "string" ? body.departmentId.trim() : "";
+
+    if (!departmentId) {
       return NextResponse.json(
         {
           success: false,
@@ -624,8 +625,9 @@ export async function PUT(request) {
       }
     }
 
-    const departmentId = parseDepartmentId(body.departmentId);
-    if (!departmentId || Number.isNaN(departmentId)) {
+    const departmentId = typeof body?.departmentId === "string" ? body.departmentId.trim() : "";
+
+    if (!departmentId) {
       return NextResponse.json(
         {
           success: false,
@@ -924,18 +926,16 @@ export async function PATCH(request) {
         userId: String(user.id),
         entityId: String(item.id),
         entityType: "hr.position",
-        description: `Job Position/Designation marked ${
-          body.status ? "active" : "inactive"
-        }: ${item.positionName}`,
+        description: `Job Position/Designation marked ${body.status ? "active" : "inactive"
+          }: ${item.positionName}`,
         ipAddress: getClientIp(request),
       });
     }
 
     return NextResponse.json({
       success: true,
-      message: `Job Position/Designation(s) marked ${
-        body.status ? "active" : "inactive"
-      }.`,
+      message: `Job Position/Designation(s) marked ${body.status ? "active" : "inactive"
+        }.`,
       count: updateResult.count,
       sync: true,
     });

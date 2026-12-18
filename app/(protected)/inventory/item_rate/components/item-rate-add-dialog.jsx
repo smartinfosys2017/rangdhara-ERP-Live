@@ -234,7 +234,7 @@ export default function ItemRateAddDialog({
   function ItemRateDatePicker({
     value,
     onChange,
-    placeholder = "Pick a date",
+    placeholder = "Select date",
     disabled = false,
     minDate,
     error = false,

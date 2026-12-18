@@ -43,7 +43,7 @@ const ProductionItemsDeleteDialog = ({
             <span className="flex size-9 items-center justify-center rounded-full bg-destructive/10">
               <Trash2 className="size-5 text-destructive" />
             </span>
-            Delete Items
+            Delete Production Items
           </DialogTitle>
 
           <DialogDescription>

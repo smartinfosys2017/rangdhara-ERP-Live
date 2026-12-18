@@ -143,7 +143,13 @@ const SYNC_MODELS = [
     parent: { field: "machineId", model: "machineMaster", optional: true },
   },
 ];
-
+// Fields that really exist on each model (accessor name -> Set of field names)
+const MODEL_FIELDS = Object.fromEntries(
+  Prisma.dmmf.datamodel.models.map((m) => [
+    m.name.charAt(0).toLowerCase() + m.name.slice(1),
+    new Set(m.fields.map((f) => f.name)),
+  ]),
+);
 const CHUNK_SIZE = 200;
 const MAX_ERRORS_PER_MODEL = 50;
 
@@ -160,7 +166,8 @@ function chunk(arr, size) {
 }
 
 function toData(record, cfg, now, { withId }) {
-  const data = { ...record, lastSyncAt: now };
+  const data = { ...record };
+  if (MODEL_FIELDS[cfg.model]?.has("lastSyncAt")) data.lastSyncAt = now;
   if (!withId) delete data.id;
   for (const f of cfg.json ?? []) {
     if (data[f] === null) data[f] = Prisma.DbNull;
@@ -204,14 +211,25 @@ function pushError(stats, record, error, sourceName, targetName, label) {
 async function syncModel(cfg, { sourceDb, targetDb, sourceName, targetName }) {
   const src = sourceDb[cfg.model];
   const tgt = targetDb[cfg.model];
+  const fields = MODEL_FIELDS[cfg.model];
 
-  if (!src || !tgt) {
+  if (!src || !tgt || !fields) {
     throw new Error(`Prisma model "${cfg.model}" missing in source or target client.`);
   }
 
+  const hasUpdatedAt = fields.has("updatedAt");
+  const hasDeletedAt = fields.has("deletedAt");
+  const required = (cfg.required ?? []).filter((f) => fields.has(f));
+
+  const select = {
+    id: true,
+    ...(hasUpdatedAt ? { updatedAt: true } : {}),
+    ...(hasDeletedAt ? { deletedAt: true } : {}),
+  };
+
   const [records, targetRows, parentRows] = await Promise.all([
-    src.findMany({ orderBy: { updatedAt: "asc" } }),
-    tgt.findMany({ select: { id: true, updatedAt: true, deletedAt: true } }),
+    src.findMany(hasUpdatedAt ? { orderBy: { updatedAt: "asc" } } : undefined),
+    tgt.findMany({ select }),
     cfg.parent
       ? targetDb[cfg.parent.model].findMany({ select: { id: true } })
       : Promise.resolve(null),
@@ -231,9 +249,11 @@ async function syncModel(cfg, { sourceDb, targetDb, sourceName, targetName }) {
   for (const rec of records) {
     try {
       if (isMissing(rec.id)) throw new Error(`${cfg.label} ID missing`);
-      if (isMissing(rec.updatedAt)) throw new Error(`${cfg.label} updatedAt missing`);
+      if (hasUpdatedAt && isMissing(rec.updatedAt)) {
+        throw new Error(`${cfg.label} updatedAt missing`);
+      }
 
-      for (const f of cfg.required ?? []) {
+      for (const f of required) {
         if (isMissing(rec[f])) throw new Error(`${cfg.label}: "${f}" missing`);
       }
 
@@ -252,7 +272,11 @@ async function syncModel(cfg, { sourceDb, targetDb, sourceName, targetName }) {
         toCreate.push(rec);
         continue;
       }
-
+      // Models without updatedAt are insert-only
+      if (!hasUpdatedAt) {
+        stats.skipped++;
+        continue;
+      }
       // Newer side wins
       if (new Date(rec.updatedAt).getTime() <= new Date(current.updatedAt).getTime()) {
         stats.skipped++;
@@ -321,7 +345,21 @@ async function syncModel(cfg, { sourceDb, targetDb, sourceName, targetName }) {
 async function runDirection(sourceDb, targetDb, sourceName, targetName) {
   const result = {};
   for (const cfg of SYNC_MODELS) {
-    result[cfg.key] = await syncModel(cfg, { sourceDb, targetDb, sourceName, targetName });
+    try {
+      result[cfg.key] = await syncModel(cfg, { sourceDb, targetDb, sourceName, targetName });
+    } catch (err) {
+      console.error(`SYNC ${sourceName} -> ${targetName} (${cfg.label}) FAILED`, err);
+      const stats = emptyStats(0);
+      stats.failed = 1;
+      stats.errors.push({
+        id: null,
+        model: cfg.label,
+        source: sourceName,
+        target: targetName,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      result[cfg.key] = stats;
+    }
   }
   return result;
 }

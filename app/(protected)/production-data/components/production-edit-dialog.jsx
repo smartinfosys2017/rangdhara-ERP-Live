@@ -58,6 +58,7 @@ const getDefaultForm = () => ({
   machineId: "",
   itemId: "",
   productionQuantity: "",
+  displayQuantities: {},
   remarks: "",
 });
 
@@ -156,7 +157,7 @@ const getItemUnitLabel = (item, units = []) => {
     item?.abbreviation ||
     "";
 
-  if (unitName && abbreviation) return `${unitName} (${abbreviation})`;
+  if (unitName && abbreviation) return `(${abbreviation})`;
 
   return unitName || abbreviation || "";
 };
@@ -358,14 +359,35 @@ export default function ProductionEditDialog({
     const result = await fetchJson(API.dropdowns, "production dropdowns");
     setMachines(Array.isArray(result?.data?.machines) ? result.data.machines : []);
   };
+  const loadAllDropdowns = async () => {
+    const [dropdownResult, departmentResult, positionResult] =
+      await Promise.all([
+        fetchJson(API.dropdowns, "production dropdowns"),
+        fetchJson(API.departments, "departments"),
+        fetchJson(API.positions, "positions"),
+      ]);
 
+    const data = dropdownResult?.data || {};
+
+    setShifts(Array.isArray(data.shifts) ? data.shifts : []);
+    setMachines(Array.isArray(data.machines) ? data.machines : []);
+    setItems(Array.isArray(data.items) ? data.items : []);
+    setUnits(Array.isArray(data.units) ? data.units : []);
+
+    setDepartments(getResponseList(departmentResult));
+    setPositions(getResponseList(positionResult));
+  };
   const RefreshButton = ({ dropdownKey, loadFunction }) => (
     <Button
       type="button"
       variant="ghost"
       size="icon"
       className="size-8 shrink-0"
-      disabled={loadingDropdowns || refreshing[dropdownKey]}
+      disabled={
+        loadingDropdowns ||
+        refreshing[dropdownKey] ||
+        (dropdownKey === "all" && Object.values(refreshing).some(Boolean))
+      }
       onClick={() => refreshDropdown(dropdownKey, loadFunction)}
       title="Refresh options"
     >
@@ -465,6 +487,7 @@ export default function ProductionEditDialog({
           item?.itemId || item?.item?.id || item?.ItemMasterid || "",
         ),
         productionQuantity: item?.productionQuantity ?? "",
+        displayQuantities: item?.displayQuantities ?? {},
         remarks: item?.remarks || "",
         departmentIds: (
           item?.departmentIds ||
@@ -640,6 +663,38 @@ export default function ProductionEditDialog({
     ? getItemUnitLabel(selectedItem, units)
     : "";
 
+  const displayUnits = useMemo(() => {
+    const displayUnitIds = Array.isArray(selectedItem?.DisplayUnitids)
+      ? selectedItem.DisplayUnitids
+      : [];
+
+    return displayUnitIds
+      .map((id) =>
+        units.find((unit) => String(unit.id) === String(id))
+      )
+      .filter(Boolean);
+  }, [selectedItem, units]);
+
+  const getDisplayUnitLabel = (unit) => {
+    const name = unit?.unitName || "";
+    const abbreviation = unit?.abbreviation || "";
+
+    if (name && abbreviation) {
+      return `(${abbreviation})`;
+    }
+
+    return name || abbreviation;
+  };
+
+  const updateDisplayQuantity = (unitId, value) => {
+    setForm((prev) => ({
+      ...prev,
+      displayQuantities: {
+        ...(prev.displayQuantities || {}),
+        [String(unitId)]: value,
+      },
+    }));
+  };
   // ======================================================
   // CHANGE FIELD
   // ======================================================
@@ -667,6 +722,7 @@ export default function ProductionEditDialog({
         itemId: "",
         machineId: "",
         departmentIds: [],
+        displayQuantities: {},
         staffIds: [],
       }));
 
@@ -701,6 +757,7 @@ export default function ProductionEditDialog({
       machineId: matchedMachine ? String(matchedMachine.id) : "",
       departmentIds: getMachineDepartmentIds(matchedMachine),
       staffIds: getMachineStaffIds(matchedMachine),
+      displayQuantities: {},
     }));
 
     setErrors((prev) => ({
@@ -869,6 +926,14 @@ export default function ProductionEditDialog({
       itemId: String(form.itemId),
       productionQuantity:
         form.productionQuantity === "" ? 0 : Number(form.productionQuantity),
+      displayQuantities: Object.fromEntries(
+        Object.entries(form.displayQuantities || {})
+          .filter(
+            ([, value]) =>
+              value !== "" && value !== null && value !== undefined
+          )
+          .map(([unitId, value]) => [unitId, Number(value)])
+      ),
       remarks: form.remarks.trim(),
       departmentIds: form.departmentIds,
       staffIds: form.staffIds,
@@ -939,7 +1004,12 @@ export default function ProductionEditDialog({
         variant="fullscreen"
       >
         <DialogHeader>
-          <DialogTitle>Edit Production</DialogTitle>
+          <DialogTitle>Edit Production
+            <RefreshButton
+              dropdownKey="all"
+              loadFunction={loadAllDropdowns}
+            />
+          </DialogTitle>
           <DialogDescription>Update production information.</DialogDescription>
         </DialogHeader>
 
@@ -968,7 +1038,7 @@ export default function ProductionEditDialog({
                         new Date(`${form.productionDate.slice(0, 10)}T00:00:00`),
                         "dd MMM yyyy",
                       )
-                      : "Pick a Date"}
+                      : "Select date"}
 
                   </Button>
                 </PopoverTrigger>
@@ -1004,16 +1074,11 @@ export default function ProductionEditDialog({
             </div>
 
             {/* SHIFT */}
-            <div className="">
+            <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <Label>
                   Select Shift <span className="text-destructive">*</span>
                 </Label>
-
-                <RefreshButton
-                  dropdownKey="shifts"
-                  loadFunction={loadShifts}
-                />
               </div>
 
               <SelectSearch
@@ -1033,16 +1098,11 @@ export default function ProductionEditDialog({
             </div>
 
             {/* ITEM */}
-            <div className="">
+            <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <Label>
                   Item <span className="text-destructive">*</span>
                 </Label>
-
-                <RefreshButton
-                  dropdownKey="items"
-                  loadFunction={loadItems}
-                />
               </div>
 
               <SelectSearch
@@ -1062,16 +1122,11 @@ export default function ProductionEditDialog({
             </div>
 
             {/* MACHINE */}
-            <div className="">
+            <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <Label>
                   Select Machine <span className="text-destructive">*</span>
                 </Label>
-
-                <RefreshButton
-                  dropdownKey="machines"
-                  loadFunction={loadMachines}
-                />
               </div>
 
               <SelectSearch
@@ -1147,42 +1202,84 @@ export default function ProductionEditDialog({
               )}
             </div>
 
-            {/* PRODUCTION QUANTITY WITH UNIT LABEL INSIDE INPUT */}
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Production Quantity{" "}
-                <span className="text-destructive">*</span>
-              </label>
+            {/* PRIMARY AND DISPLAY QUANTITIES */}
+            <div className="col-span-1 space-y-3 sm:col-span-2">
+              <div
+                className={`grid grid-cols-1 gap-4 ${displayUnits.length > 0
+                  ? "sm:grid-cols-2 lg:grid-cols-2"
+                  : "sm:grid-cols-2"
+                  }`}
+              >
+                {/* PRIMARY QUANTITY */}
+                <div>
+                  <label className="mb-2 block text-sm font-medium">
+                    Quantity{" "}
+                    <span className="text-destructive">*</span>
+                  </label>
 
-              <div className="relative">
-                <Input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={form.productionQuantity}
-                  placeholder="Enter production quantity"
-                  onChange={(event) =>
-                    handleChange("productionQuantity", event.target.value)
-                  }
-                  className={`${unitLabel ? "pr-36" : ""
-                    } ${errors.productionQuantity
-                      ? "!border-destructive"
-                      : ""
-                    }`}
-                />
+                  <div className="relative">
+                    <Input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={form.productionQuantity}
+                      placeholder="Enter quantity"
+                      onChange={(event) =>
+                        handleChange("productionQuantity", event.target.value)
+                      }
+                      className={`${unitLabel ? "pr-36" : ""} ${errors.productionQuantity ? "!border-destructive" : ""
+                        }`}
+                    />
 
-                {unitLabel && (
-                  <span className="pointer-events-none absolute right-3 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-sm text-muted-foreground">
-                    {unitLabel}
-                  </span>
-                )}
+                    {unitLabel && (
+                      <span className="pointer-events-none absolute right-3 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-sm text-muted-foreground">
+                        {unitLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  {errors.productionQuantity && (
+                    <p className="mt-1 text-xs text-destructive">
+                      {errors.productionQuantity}
+                    </p>
+                  )}
+                </div>
+
+                {/* OPTIONAL DISPLAY QUANTITIES */}
+                {displayUnits.map((unit) => {
+                  const label = getDisplayUnitLabel(unit);
+
+                  return (
+                    <div key={unit.id}>
+                      <label className="mb-2 block text-sm font-medium">
+                        Display Quantity
+                      </label>
+
+                      <div className="relative">
+                        <Input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={
+                            form.displayQuantities?.[String(unit.id)] ?? ""
+                          }
+                          placeholder="Enter display quantity"
+                          onChange={(event) =>
+                            updateDisplayQuantity(unit.id, event.target.value)
+                          }
+                          className={label ? "pr-36" : ""}
+                        />
+
+                        {label && (
+                          <span className="pointer-events-none absolute right-3 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-sm text-muted-foreground">
+                            {label}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-
-              {errors.productionQuantity && (
-                <p className="mt-1 text-xs text-destructive">
-                  {errors.productionQuantity}
-                </p>
-              )}
             </div>
 
             {/* REMARKS */}

@@ -301,13 +301,14 @@ export default function ItemMasterList() {
   const [activeDialogOpen, setActiveDialogOpen] = useState(false);
   const [inactiveDialogOpen, setInactiveDialogOpen] = useState(false);
   const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
-
+  const [unitsLoaded, setUnitsLoaded] = useState(false);
   const [selectedGroupNames, setSelectedGroupNames] = useState([]);
   const [groupNames, setGroupNames] = useState([]);
   const [groups, setGroups] = useState([]);
   const [selectedGroupIds, setSelectedGroupIds] = useState([]);
   const [restockFilter, setRestockFilter] = useState("all");
   const [groupFilterOpen, setGroupFilterOpen] = useState(false);
+  const [units, setUnits] = useState([]);
   // ===================================================
   // REPORT TEMPLATES
   // ===================================================
@@ -380,7 +381,10 @@ export default function ItemMasterList() {
       if (!response.ok || !result.success) {
         throw new Error(result?.message || "Inventory sync failed");
       }
-
+      if (result.totalFailed > 0) {
+        console.warn("INVENTORY SYNC FAILURES", result.localToLive, result.liveToLocal);
+        showErrorToast(`${result.totalFailed} record(s) failed to sync. See the browser console.`);
+      }
       window.dispatchEvent(new CustomEvent("notifications-refresh"));
       return result;
     } catch (error) {
@@ -421,7 +425,26 @@ export default function ItemMasterList() {
       setCheckingDb(false);
     }
   }, []);
+  useEffect(() => {
+    const loadUnits = async () => {
+      try {
+        const response = await apiFetch("/api/inventory/unit?limit=10000");
+        const result = await response.json();
 
+        if (!response.ok || !result.success) {
+          throw new Error(result.message || "Failed to load units.");
+        }
+
+        setUnits(result.data || []);
+      } catch (error) {
+        console.error("LOAD UNITS ERROR:", error);
+      } finally {
+        setUnitsLoaded(true);
+      }
+    };
+
+    loadUnits();
+  }, []);
   // Build the same filter params for the table and reports so both use
   // the currently selected filters.
   const buildListParams = useCallback(
@@ -635,6 +658,34 @@ export default function ItemMasterList() {
     return result.data || [];
   }, [selectedIds, itemMasters, buildListParams]);
 
+  const getUnitName = useCallback(
+    (id) => {
+      const unit = units.find(
+        (item) => String(item.id) === String(id),
+      );
+
+      if (!unit) return null;
+
+      return unit.abbreviation
+        ? `${unit.unitName || unit.name} (${unit.abbreviation})`
+        : unit.unitName || unit.name || null;
+    },
+    [units],
+  );
+
+  const getDisplayUnitName = useCallback(
+    (ids) => {
+      if (!Array.isArray(ids) || !ids.length) return "-";
+
+      return (
+        ids
+          .map(getUnitName)
+          .filter(Boolean)
+          .join(", ") || "-"
+      );
+    },
+    [getUnitName],
+  );
 
   const buildItemMasterExcel = useCallback((items) => {
     const rows = items.map((item) => ({
@@ -642,8 +693,9 @@ export default function ItemMasterList() {
       "Item Name": item.ItemName || "-",
       SKU: item.SKU || "-",
       Barcode: item.Barcode || "-",
-      "Unit (Abbreviation)":
+      "Unit":
         item.UnitName || item.unitName || "-",
+      "Display Unit": getDisplayUnitName(item.DisplayUnitids),
       "Item Group": item.GroupName || "-",
       "Opening Balance": item.openingBalance ?? 0,
       Warehouse: item.WarehouseName || "-",
@@ -678,6 +730,7 @@ export default function ItemMasterList() {
       { wch: 18 }, // SKU
       { wch: 18 }, // Barcode
       { wch: 22 }, // Unit
+      { wch: 30 }, // Display Unit
       { wch: 24 }, // Item Group
       { wch: 18 }, // Opening Balance
       { wch: 22 }, // Warehouse
@@ -709,10 +762,14 @@ export default function ItemMasterList() {
     );
 
     return workbook;
-  }, []);
+  }, [getDisplayUnitName]);
 
 
   const handleExportExcel = useCallback(async () => {
+    if (!unitsLoaded) {
+      showErrorToast("Please wait. Units are still loading.");
+      return;
+    }
     try {
       toast.loading("Preparing Excel export...", { id: "item-master-export" });
 
@@ -737,6 +794,10 @@ export default function ItemMasterList() {
 
 
   const handlePrintItemMasters = useCallback(async () => {
+    if (!unitsLoaded) {
+      showErrorToast("Please wait. Units are still loading.");
+      return;
+    }
     const printWindow = window.open("", "_blank", "width=1200,height=800");
 
     if (!printWindow) {
@@ -779,6 +840,7 @@ export default function ItemMasterList() {
             <td>${escapeHtml(item.SKU || "-")}</td>
             <td>${escapeHtml(item.Barcode || "-")}</td>
             <td>${escapeHtml(item.UnitName || item.unitName || "-")}</td>
+            <td>${escapeHtml(getDisplayUnitName(item.DisplayUnitids))}</td>
             <td>${escapeHtml(item.GroupName || "-")}</td>
             <td>${escapeHtml(item.openingBalance ?? 0)}</td>
             <td>${escapeHtml(item.WarehouseName || "-")}</td>
@@ -813,7 +875,8 @@ export default function ItemMasterList() {
         "Item Name",
         "SKU",
         "Barcode",
-        "Unit (Abbreviation)",
+        "Unit",
+        "Display Unit",
         "Item Group",
         "Opening Balance",
         "Warehouse",
@@ -945,7 +1008,7 @@ export default function ItemMasterList() {
       console.error("ITEM PRINT ERROR", error);
       showErrorToast(error.message || "Unable to prepare print report");
     }
-  }, [getItemMasterReportRows]);
+  }, [getItemMasterReportRows, getDisplayUnitName]);
 
   // Clear selected rows when the result set or page changes.
   useEffect(() => {
@@ -1765,7 +1828,7 @@ export default function ItemMasterList() {
         accessorKey: "UnitName",
         id: "UnitName",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Unit (Abbreviation)" column={column} visibility />
+          <DataGridColumnHeader title="Unit" column={column} visibility />
         ),
         cell: ({ row }) => (
           <span>{row.original.UnitName || row.original.unitName || "-"}</span>
@@ -1774,8 +1837,56 @@ export default function ItemMasterList() {
         enableSorting: true,
         enableHiding: true,
         meta: {
-          headerTitle: "Unit (Abbreviation)",
+          headerTitle: "Unit",
           skeleton: <Skeleton className="h-7 w-24" />,
+        },
+      },
+      {
+        accessorKey: "DisplayUnitids",
+        id: "DisplayUnitids",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Display Unit"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) => {
+          const displayUnits = Array.isArray(row.original.DisplayUnitids)
+            ? row.original.DisplayUnitids
+              .map(getUnitName)
+              .filter(Boolean)
+            : [];
+
+          const visibleUnits = displayUnits.slice(0, 3);
+          const remainingCount = displayUnits.length - 3;
+
+          return (
+            <span className="block max-w-[260px] whitespace-normal">
+              {displayUnits.length ? (
+                <>
+                  {visibleUnits.join(", ")}
+                  {remainingCount > 0 && (
+                    <span
+                      className="ml-1 cursor-pointer text-primary font-medium"
+                      title={displayUnits.slice(3).join(", ")}
+                    >
+                      {remainingCount} more
+                    </span>
+                  )}
+                </>
+              ) : (
+                "-"
+              )}
+            </span>
+          );
+        },
+        size: 220,
+        enableSorting: false,
+        enableHiding: true,
+        meta: {
+          headerTitle: "Display Unit",
+          skeleton: <Skeleton className="h-7 w-32" />,
         },
       },
       {
@@ -2174,6 +2285,7 @@ export default function ItemMasterList() {
       toggleRowSelection,
       customFieldKeys,
       renderRowActionItems,
+      getUnitName,
     ],
   );
   const columnLabels = useMemo(() => {

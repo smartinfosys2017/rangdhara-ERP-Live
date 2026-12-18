@@ -2,8 +2,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { format, parseISO } from "date-fns";
-import { CalendarDays, ChevronDown, Info, Search, X, } from "lucide-react";
+import {
+  format,
+  parseISO,
+  startOfDay,
+  startOfMonth,
+  endOfMonth,
+  subDays,
+  subMonths,
+} from "date-fns";
+import { BookmarkPlus, CalendarDays, Info, Search, X, ChevronDown } from 'lucide-react';
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -64,19 +72,159 @@ const toDateRange = (from, to) => ({
   to: toDate(to),
 });
 
-const toDateString = (date) =>
-  date ? format(date, "yyyy-MM-dd") : "";
+const toDateString = (date) => date ? format(date, "yyyy-MM-dd") : "";
 
-// ======================================================
-// DATE RANGE FILTER
-// ======================================================
+const getPresetDateRange = (presetKey) => {
+  const today = startOfDay(new Date());
 
-function DateRangeFilter({ label, date, setDate }) {
+  switch (presetKey) {
+    case "today":
+      return { from: today, to: today };
+
+    case "yesterday": {
+      const yesterday = subDays(today, 1);
+      return { from: yesterday, to: yesterday };
+    }
+
+    case "7d":
+      return { from: subDays(today, 7), to: today };
+
+    case "30d":
+      return { from: subDays(today, 29), to: today };
+
+    case "thisMonth":
+      return { from: startOfMonth(today), to: today };
+
+    case "previousMonth": {
+      const previousMonth = subMonths(today, 1);
+      return {
+        from: startOfMonth(previousMonth),
+        to: endOfMonth(previousMonth),
+      };
+    }
+
+    case "12m":
+      return { from: subMonths(today, 12), to: today };
+
+    default:
+      return { from: undefined, to: undefined };
+  }
+};
+
+const detectDatePreset = (dateRange) => {
+  const fromStr = toDateString(dateRange?.from);
+  const toStr = toDateString(dateRange?.to);
+
+  if (!fromStr && !toStr) return "any";
+
+  const presets = [
+    "today",
+    "yesterday",
+    "7d",
+    "30d",
+    "thisMonth",
+    "previousMonth",
+    "12m",
+  ];
+
+  for (const presetKey of presets) {
+    const range = getPresetDateRange(presetKey);
+
+    if (
+      fromStr === toDateString(range.from) &&
+      toStr === toDateString(range.to)
+    ) {
+      return presetKey;
+    }
+  }
+
+  return "custom";
+};
+
+const DateRangeFilter = ({ label, date, setDate }) => {
+  const [preset, setPreset] = useState(() => detectDatePreset(date));
+  const [calendarOpen, setCalendarOpen] = useState(false);
+
+  const today = startOfDay(new Date());
+  const previousMonth = subMonths(today, 1);
+
+  useEffect(() => {
+    setPreset(detectDatePreset(date));
+  }, [date?.from, date?.to]);
+
+  const handlePresetChange = (nextPreset) => {
+    if (!nextPreset) return;
+
+    setPreset(nextPreset);
+
+    if (nextPreset === "any") {
+      setDate({ from: undefined, to: undefined });
+      setCalendarOpen(false);
+      return;
+    }
+
+    if (nextPreset === "custom") {
+      setCalendarOpen(true);
+      return;
+    }
+
+    setDate(getPresetDateRange(nextPreset));
+    setCalendarOpen(false);
+  };
+
   return (
     <div className="flex flex-col gap-2.5 px-5">
-      <span className="text-sm font-medium">{label}</span>
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-medium text-mono">
+          {label}
+        </span>
 
-      <Popover>
+        {(date?.from || date?.to) && (
+          <button
+            type="button"
+            onClick={() => {
+              setPreset("any");
+              setDate({ from: undefined, to: undefined });
+              setCalendarOpen(false);
+            }}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
+      {/* Date Preset Dropdown */}
+      <Select
+        value={preset || "any"}
+        onValueChange={handlePresetChange}
+      >
+        <SelectTrigger className="w-full">
+          <SelectValue placeholder="Select date range" />
+        </SelectTrigger>
+
+        <SelectContent>
+          <SelectItem value="any">Any Time</SelectItem>
+          <SelectItem value="today">Today</SelectItem>
+          <SelectItem value="yesterday">Yesterday</SelectItem>
+          <SelectItem value="7d">Last 7 Days</SelectItem>
+          <SelectItem value="30d">Last 30 Days</SelectItem>
+
+          <SelectItem value="thisMonth">
+            This Month - {format(today, "MMM")}
+          </SelectItem>
+
+          <SelectItem value="previousMonth">
+            Previous Month - {format(previousMonth, "MMM")}
+          </SelectItem>
+
+          <SelectItem value="12m">Last 12 Months</SelectItem>
+          <SelectItem value="custom">Custom</SelectItem>
+        </SelectContent>
+      </Select>
+
+      {/* Custom Calendar */}
+      <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
         <PopoverTrigger asChild>
           <Button
             type="button"
@@ -86,16 +234,20 @@ function DateRangeFilter({ label, date, setDate }) {
             <CalendarDays className="size-4 shrink-0" />
 
             {date?.from ? (
-              date.to ? (
-                <span>
+              date?.to ? (
+                <span className="truncate">
                   {format(date.from, "LLL dd, y")} -{" "}
                   {format(date.to, "LLL dd, y")}
                 </span>
               ) : (
-                format(date.from, "LLL dd, y")
+                <span className="truncate">
+                  {format(date.from, "LLL dd, y")}
+                </span>
               )
             ) : (
-              <span>Select date range</span>
+              <span className="text-muted-foreground">
+                Select custom date range
+              </span>
             )}
           </Button>
         </PopoverTrigger>
@@ -105,14 +257,29 @@ function DateRangeFilter({ label, date, setDate }) {
             mode="range"
             defaultMonth={date?.from}
             selected={date}
-            onSelect={setDate}
+            onSelect={(nextRange) => {
+              setDate(
+                nextRange || {
+                  from: undefined,
+                  to: undefined,
+                }
+              );
+
+              setPreset(
+                detectDatePreset(nextRange) || "custom"
+              );
+
+              if (nextRange?.from && nextRange?.to) {
+                setCalendarOpen(false);
+              }
+            }}
             numberOfMonths={2}
           />
         </PopoverContent>
       </Popover>
     </div>
   );
-}
+};
 
 // ======================================================
 // NUMBER RANGE FILTER
@@ -165,46 +332,27 @@ function NumberRangeFilter({
     </div>
   );
 }
+const UserFilter = ({ label, value, onChange, users }) => (
+  <div className="flex flex-col gap-2.5 px-5">
+    <span className="text-sm font-medium text-mono">{label}</span>
 
-// ======================================================
-// USER FILTER
-// ======================================================
+    <Select value={value || "all"} onValueChange={onChange}>
+      <SelectTrigger className="w-full">
+        <SelectValue placeholder={`Select ${label}`} />
+      </SelectTrigger>
 
-function UserFilter({
-  id,
-  label,
-  placeholder,
-  value,
-  onChange,
-  users,
-}) {
-  return (
-    <div className="space-y-2 px-5 pb-5">
-      <Label htmlFor={id}>{label}</Label>
+      <SelectContent>
+        <SelectItem value="all">All</SelectItem>
 
-      <Select
-        value={value || "all"}
-        onValueChange={(selectedValue) =>
-          onChange(selectedValue === "all" ? "" : selectedValue)
-        }
-      >
-        <SelectTrigger id={id}>
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-
-        <SelectContent>
-          <SelectItem value="all">All</SelectItem>
-
-          {users.map((user) => (
-            <SelectItem key={String(user.id)} value={String(user.id)}>
-              {user.name || user.email || `User ${user.id}`}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-}
+        {users.map((user) => (
+          <SelectItem key={user.id} value={user.id}>
+            {user.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  </div>
+);
 
 // ======================================================
 // MAIN FILTER SHEET
@@ -254,6 +402,8 @@ export function ProductionItemClientFiltersSheet({
   searchInput,
   setSearchInput,
   handleSearch,
+  setSearchQuery,
+  onSaveReportTemplate,
 }) {
   const [open, setOpen] = useState(false);
 
@@ -264,49 +414,25 @@ export function ProductionItemClientFiltersSheet({
   const [users, setUsers] = useState([]);
 
   useEffect(() => {
-    let cancelled = false;
+    if (!open) return;
 
     const fetchUsers = async () => {
       try {
-        const response = await fetch(
-          "/api/inventory/filter-users",
-          {
-            method: "GET",
-            credentials: "same-origin",
-            headers: {
-              Accept: "application/json",
-            },
-          }
-        );
-
+        const response = await fetch("/api/inventory/filter-users");
         const result = await response.json();
 
-        if (!response.ok || !result.success) {
-          throw new Error(
-            result.message || "Failed to fetch administrator users"
-          );
-        }
-
-        if (!cancelled) {
-          setUsers(
-            Array.isArray(result.data) ? result.data : []
-          );
+        if (response.ok && result.success) {
+          setUsers(result.data || []);
+        } else {
+          console.error("Failed to fetch filter users:", result.message);
         }
       } catch (error) {
-        console.error("FETCH FILTER USERS ERROR:", error);
-
-        if (!cancelled) {
-          setUsers([]);
-        }
+        console.error("Error fetching filter users:", error);
       }
     };
 
     fetchUsers();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  }, [open]);
 
   // ======================================================
   // GROUP DATA
@@ -370,7 +496,7 @@ export function ProductionItemClientFiltersSheet({
 
       try {
         const response = await fetch(
-          "/api/inventory/item-groups?limit=10000&status=active",
+          "/api/inventory/item-groups?limit=10000",
           {
             method: "GET",
             credentials: "same-origin",
@@ -396,70 +522,56 @@ export function ProductionItemClientFiltersSheet({
               ? result.groups
               : [];
 
-        const isTrue = (value) =>
-          value === true ||
-          value === 1 ||
-          value === "1" ||
-          value === "true";
-
-        // Only production parent groups
-        const productionParents = groupList
-          .filter((group) => {
-            const parentId = group.parentId ?? null;
-
-            return isTrue(group.isProduction) && !parentId;
-          })
-          .sort((a, b) =>
-            (a.groupName || "").localeCompare(b.groupName || "")
-          );
-
-        // Parent first, followed by its direct children
-        const filteredGroups = [];
-
-        productionParents.forEach((parent) => {
-          const parentId = String(
-            parent.id ?? parent._id ?? parent.groupId
-          );
-
-          filteredGroups.push({
-            id: parent.id ?? parent._id ?? parent.groupId,
-            groupName: parent.groupName,
-            parentId: null,
-            isChild: false,
-          });
-
-          const children = groupList
-            .filter((group) => {
-              const groupParentId = group.parentId ?? null;
-              const groupId = group.id ?? group._id ?? group.groupId;
-
-              return (
-                groupParentId != null &&
-                String(groupParentId) === parentId &&
-                groupId != null &&
-                typeof group.groupName === "string" &&
-                group.groupName.trim().length > 0
-              );
-            })
-            .sort((a, b) =>
-              (a.groupName || "").localeCompare(b.groupName || "")
-            );
-
-          children.forEach((child) => {
-            filteredGroups.push({
-              id: child.id ?? child._id ?? child.groupId,
-              groupName: child.groupName,
-              parentId,
-              isChild: true,
-            });
-          });
+        const cleanGroups = groupList.filter((group) => {
+          const id = group.id ?? group._id ?? group.groupId;
+          const name =
+            typeof group.groupName === "string" ? group.groupName.trim() : "";
+          return id != null && name.length > 0;
         });
 
+        // Production groups + all of their descendants
+        const productionIds = new Set(
+          cleanGroups
+            .filter((group) => group.isProduction)
+            .map((group) => String(group.id ?? group._id ?? group.groupId))
+        );
+
+        let foundMore = true;
+        while (foundMore) {
+          foundMore = false;
+          for (const group of cleanGroups) {
+            const id = String(group.id ?? group._id ?? group.groupId);
+            if (
+              group.parentId &&
+              productionIds.has(String(group.parentId)) &&
+              !productionIds.has(id)
+            ) {
+              productionIds.add(id);
+              foundMore = true;
+            }
+          }
+        }
+
+        const uniqueGroups = [
+          ...new Map(
+            cleanGroups
+              .filter((group) =>
+                productionIds.has(String(group.id ?? group._id ?? group.groupId))
+              )
+              .map((group) => {
+                const id = group.id ?? group._id ?? group.groupId;
+                return [String(id), { id, groupName: group.groupName.trim() }];
+              })
+          ).values(),
+        ].sort((a, b) => a.groupName.localeCompare(b.groupName));
+
+        if (!cancelled) setGroups(uniqueGroups);
+
         if (!cancelled) {
-          setGroups(filteredGroups);
+          setGroups(uniqueGroups);
         }
       } catch (error) {
-        console.error("LOAD PRODUCTION GROUP NAMES ERROR:", error);
+        console.error("LOAD GROUP NAMES ERROR:", error);
 
         if (!cancelled) {
           setGroups([]);
@@ -634,7 +746,28 @@ export function ProductionItemClientFiltersSheet({
     resetPagination();
     setOpen(false);
   };
+  const handleReportTemplate = () => {
+    const draftFilters = {
+      search: searchInput?.trim() || "",
+      query: searchInput?.trim() || "",
+      status: draftStatus || "all",
+      createdFrom: toDateString(draftCreatedDate?.from),
+      createdTo: toDateString(draftCreatedDate?.to),
+      updatedFrom: toDateString(draftUpdatedDate?.from),
+      updatedTo: toDateString(draftUpdatedDate?.to),
+      createdBy: draftCreatedBy === "all" ? "" : draftCreatedBy,
+      updatedBy: draftUpdatedBy === "all" ? "" : draftUpdatedBy,
+      groupIds: draftGroupIds,
+      restockFilter: draftRestockFilter || "all",
+      restockLevelMin: draftRestockLevelMin,
+      restockLevelMax: draftRestockLevelMax,
+      closingBalanceFrom: draftClosingBalanceFrom,
+      closingBalanceTo: draftClosingBalanceTo,
+    };
 
+    setOpen(false);
+    onSaveReportTemplate?.(draftFilters);
+  };
   // ======================================================
   // GROUP SELECTION
   // ======================================================
@@ -663,13 +796,13 @@ export function ProductionItemClientFiltersSheet({
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>{trigger}</SheetTrigger>
 
-      <SheetContent className="sm:w-[320px] sm:max-w-none inset-5 start-auto h-auto rounded-lg p-0 [&_[data-slot=sheet-close]]:top-4.5 [&_[data-slot=sheet-close]]:end-5">
-        <SheetHeader className="border-b border-border px-5 py-3.5">
-          <SheetTitle>Filter Item </SheetTitle>
+      <SheetContent className="flex flex-col gap-0 overflow-hidden sm:w-[340px] sm:max-w-none inset-5 start-auto h-[calc(100dvh-2.5rem)] rounded-lg p-0 [&_[data-slot=sheet-close]]:top-4.5 [&_[data-slot=sheet-close]]:end-5">
+        <SheetHeader className="shrink-0 border-b border-border px-5 py-3.5">
+          <SheetTitle>Filter Production Item </SheetTitle>
         </SheetHeader>
 
-        <SheetBody className="min-h-0 flex-1 py-0">
-          <ScrollArea className="h-[calc(100dvh-12rem)]">
+        <SheetBody className="flex-1 min-h-0 overflow-hidden py-0">
+          <ScrollArea className="h-full">
             {/* SEARCH */}
             <div className="px-5 pt-5">
               <div className="relative">
@@ -685,7 +818,7 @@ export function ProductionItemClientFiltersSheet({
                       setOpen(false);
                     }
                   }}
-                  placeholder="Search item"
+                  placeholder="Search production item"
                   className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-9 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   autoComplete="off"
                 />
@@ -722,7 +855,7 @@ export function ProductionItemClientFiltersSheet({
                   </TooltipTrigger>
 
                   <TooltipContent>
-                    <p>Filter item by status.</p>
+                    <p>Filter production item by status.</p>
                   </TooltipContent>
                 </Tooltip>
               </div>
@@ -764,7 +897,7 @@ export function ProductionItemClientFiltersSheet({
 
                   <TooltipContent>
                     <p>
-                      Filter item by restock level applicability.
+                      Filter production item by restock level applicability.
                     </p>
                   </TooltipContent>
                 </Tooltip>
@@ -842,20 +975,19 @@ export function ProductionItemClientFiltersSheet({
                           >
                             <Checkbox
                               checked={draftGroupIds.some(
-                                (id) => String(id) === String(group.id)
+                                (id) =>
+                                  String(id) === String(group.id)
                               )}
                               onCheckedChange={(checked) =>
-                                toggleGroup(group.id, checked === true)
+                                toggleGroup(
+                                  group.id,
+                                  checked === true
+                                )
                               }
                             />
 
-                            <span
-                              className={`min-w-0 break-words ${group.isChild
-                                  ? "pl-5"
-                                  : "font-medium"
-                                }`}
-                            >
-                              {group.isChild ? `— ${group.groupName}` : group.groupName}
+                            <span className="min-w-0 break-words">
+                              {group.groupName}
                             </span>
                           </label>
                         ))}
@@ -934,22 +1066,30 @@ export function ProductionItemClientFiltersSheet({
         </SheetBody>
 
         {/* FOOTER */}
-        <SheetFooter className="flex flex-row gap-3 border-t border-border px-5 py-3.5">
-          <Button
-            type="button"
-            variant="outline"
-            className="basis-1/2"
-            onClick={handleReset}
-          >
-            Reset
-          </Button>
+        <SheetFooter className="shrink-0 !flex !flex-col !items-stretch !justify-start gap-2.5 border-t border-border bg-background px-5 py-4 !space-x-0">
+          <div className="grid w-full grid-cols-2 gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={handleReset}
+            >
+              Reset
+            </Button>
+
+            <Button type="button" className="w-full" onClick={handleApply}>
+              Apply
+            </Button>
+          </div>
 
           <Button
             type="button"
-            className="basis-1/2"
-            onClick={handleApply}
+            variant="outline"
+            className="w-full justify-center gap-2 border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary"
+            onClick={handleReportTemplate}
           >
-            Apply
+            <BookmarkPlus className="size-4" />
+            <span>Save as Report Template</span>
           </Button>
         </SheetFooter>
       </SheetContent>

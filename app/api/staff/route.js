@@ -2233,7 +2233,30 @@ export async function DELETE(request) {
         { status: 404 }
       );
     }
+    // Production.staffIds is a String[], so match with hasSome
+    const usedInProduction = await prisma.production.findFirst({
+      where: {
+        deletedAt: null,
+        staffIds: {
+          hasSome: [staffId, ...(existing.userId ? [String(existing.userId)] : [])],
+        },
+      },
+      select: { id: true },
+    });
 
+    if (usedInProduction) {
+      const staffName =
+        [existing.firstName, existing.lastName].filter(Boolean).join(" ") ||
+        existing.email;
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Cannot delete staff "${staffName}". They are already used in Production.`,
+        },
+        { status: 409 },
+      );
+    }
     // Delete StaffUser and linked User
     await prisma.$transaction(async (tx) => {
       // Delete StaffUser first

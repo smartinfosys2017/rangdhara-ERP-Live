@@ -118,8 +118,8 @@ const getMachineWhere = (searchParams) => {
   const updatedBy = searchParams.get("updatedBy") || "";
   const departmentIds = (searchParams.get("departmentIds") || "")
     .split(",")
-    .map(Number)
-    .filter((id) => Number.isInteger(id) && id > 0);
+    .map((id) => id.trim())
+    .filter(Boolean);
 
   const staffIds = (searchParams.get("staffIds") || "")
     .split(",")
@@ -257,15 +257,11 @@ const parseDepartmentIds = (value) => {
     throw new Error("Department IDs must be an array.");
   }
 
-  const ids = value.map((id) => {
-    const parsed = Number(id);
+  const ids = value.map((id) => String(id).trim());
 
-    if (!Number.isInteger(parsed) || parsed <= 0) {
-      throw new Error("Invalid department ID.");
-    }
-
-    return parsed;
-  });
+  if (ids.some((id) => !id)) {
+    throw new Error("Invalid department ID.");
+  }
 
   return [...new Set(ids)];
 };
@@ -609,7 +605,9 @@ export async function GET(request) {
     const allDepartmentIds = [
       ...new Set(
         machines.flatMap((machine) =>
-          (machine.departmentIds || []).map(Number)
+          (machine.departmentIds || [])
+            .map((id) => String(id).trim())
+            .filter(Boolean)
         )
       ),
     ];
@@ -651,7 +649,7 @@ export async function GET(request) {
 
     const departmentMap = new Map(
       departmentRecords.map((department) => [
-        Number(department.id),
+        String(department.id),
         department.name,
       ])
     );
@@ -667,7 +665,7 @@ export async function GET(request) {
       ...machine,
 
       departmentNames: (machine.departmentIds || [])
-        .map((id) => departmentMap.get(Number(id)))
+        .map((id) => departmentMap.get(String(id)))
         .filter(Boolean),
 
       staffNames: (machine.staffIds || [])
@@ -1572,7 +1570,61 @@ export async function DELETE(request) {
         { status: 404 }
       );
     }
+    const machineIds = existingMachines.map((machine) => machine.id);
 
+    // Machines used in Production (via the Production relation)
+    const usedInProduction = await prisma.machineMaster.findMany({
+      where: {
+        id: { in: machineIds },
+        Production: { some: { deletedAt: null } },
+      },
+      select: { id: true },
+    });
+
+    // ItemMaster stores Machineid as a plain string (no relation), so query it directly
+    const usedInItems = await prisma.itemMaster.findMany({
+      where: { Machineid: { in: machineIds }, deletedAt: null },
+      select: { Machineid: true },
+      distinct: ["Machineid"],
+    });
+
+    const usageMap = new Map(); // machine id -> modules using it
+
+    usedInProduction.forEach((row) =>
+      usageMap.set(row.id, [...(usageMap.get(row.id) || []), "Production"]),
+    );
+    usedInItems.forEach((row) =>
+      usageMap.set(row.Machineid, [
+        ...(usageMap.get(row.Machineid) || []),
+        "Item Master",
+      ]),
+    );
+
+    if (usageMap.size > 0) {
+      const usedMachines = existingMachines
+        .filter((machine) => usageMap.has(machine.id))
+        .map((machine) => ({
+          id: machine.id,
+          name: machine.machineName || machine.machineNumber,
+          usedIn: usageMap.get(machine.id),
+        }));
+
+      const details = usedMachines
+        .map((machine) => `"${machine.name}" (${machine.usedIn.join(", ")})`)
+        .join(", ");
+
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            usedMachines.length === 1
+              ? `Cannot delete machines ${details} because it is already used in ${usedMachines[0].usedIn.join(" and ")}. Please remove or update the associated ${usedMachines[0].usedIn.join(" and ")}.`
+              : `Cannot delete machines that are already in use: ${details}.`,
+          usedMachines,
+        },
+        { status: 409 },
+      );
+    }
     const now = new Date();
 
     const deleteResult = await prisma.machineMaster.updateMany({

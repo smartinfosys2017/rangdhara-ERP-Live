@@ -1297,7 +1297,7 @@ const QuestionnaireCategoryList = () => {
                 accessorKey: "createdAt",
                 id: "createdAt",
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="Added Date" column={column} visibility />
+                    <DataGridColumnHeader title="Create Date" column={column} visibility />
                 ),
                 cell: ({ row }) => {
                     const value = row.original?.createdAt;
@@ -1309,7 +1309,27 @@ const QuestionnaireCategoryList = () => {
                 size: 150,
                 enableSorting: true,
                 meta: {
-                    headerTitle: "Added Date",
+                    headerTitle: "Create Date",
+                    skeleton: <Skeleton className="h-7 w-24" />,
+                },
+            },
+            {
+                accessorKey: "createby",
+                id: "createby",
+                header: ({ column }) => (
+                    <DataGridColumnHeader title="Create By" column={column} visibility />
+                ),
+                cell: ({ row }) => {
+                    const value = row.original?.createby;
+                    if (!value) return "-";
+
+                    const date = new Date(value);
+                    return Number.isNaN(date.getTime()) ? "-" : date.toLocaleDateString();
+                },
+                size: 150,
+                enableSorting: true,
+                meta: {
+                    headerTitle: "Create By",
                     skeleton: <Skeleton className="h-7 w-24" />,
                 },
             },
@@ -1334,6 +1354,26 @@ const QuestionnaireCategoryList = () => {
                 enableSorting: true,
                 meta: {
                     headerTitle: "Updated Date",
+                    skeleton: <Skeleton className="h-7 w-24" />,
+                },
+            },
+            {
+                accessorKey: "updateby",
+                id: "updateby",
+                header: ({ column }) => (
+                    <DataGridColumnHeader title="Update By" column={column} visibility />
+                ),
+                cell: ({ row }) => {
+                    const value = row.original?.updateby;
+                    if (!value) return "-";
+
+                    const date = new Date(value);
+                    return Number.isNaN(date.getTime()) ? "-" : date.toLocaleDateString();
+                },
+                size: 150,
+                enableSorting: true,
+                meta: {
+                    headerTitle: "Update By",
                     skeleton: <Skeleton className="h-7 w-24" />,
                 },
             },

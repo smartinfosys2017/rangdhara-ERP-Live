@@ -69,12 +69,9 @@ export async function GET(request) {
     // =======================================================
 
     if (id) {
-      const serviceId = Number(id);
+      const serviceId = String(id);
 
-      if (
-        !Number.isInteger(serviceId) ||
-        serviceId <= 0
-      ) {
+      if (!(serviceId)) {
         return NextResponse.json(
           {
             success: false,
@@ -311,14 +308,14 @@ export async function PUT(request) {
     }
     const body = await request.json();
 
-    const id = Number(body.id);
+    const id = String(body.id);
 
     const name =
       typeof body.name === "string"
         ? body.name.trim()
         : "";
 
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!(id)) {
       return NextResponse.json(
         {
           success: false,
@@ -432,9 +429,9 @@ export async function DELETE(request) {
       return accessError;
     }
     const { searchParams } = new URL(request.url);
-    const id = Number(searchParams.get("id"));
+    const id = String(searchParams.get("id"));
 
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!(id)) {
       return NextResponse.json(
         {
           success: false,

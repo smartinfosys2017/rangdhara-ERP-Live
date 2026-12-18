@@ -780,6 +780,19 @@ const CustomerViewDialog = ({
     customerData.custom_field_values ||
     {};
 
+  const profile =
+    customerData.profile ||
+    customerData.customFields?._customerProfile ||
+    null;
+
+  const formatPhoneList = (list) =>
+    Array.isArray(list) && list.length > 0
+      ? list
+          .map((item) => `${item.countryCode || ''} ${item.number || ''}`.trim())
+          .filter(Boolean)
+          .join(', ')
+      : '-';
+
   return (
     <Dialog
       open={open}
@@ -933,10 +946,88 @@ const CustomerViewDialog = ({
               <InfoItem
                 label="Country"
                 value={
-                  customerData.country
+                  customerData.countryName && customerData.countryName !== '-'
+                    ? customerData.countryName
+                    : customerData.country
                 }
               />
             </Section>
+
+            {profile && (
+              <>
+                <Section
+                  title="Additional Contact Numbers"
+                  description="Company mobile, WhatsApp, landline, and source."
+                >
+                  <InfoItem label="Landline" value={profile.landline} />
+                  <InfoItem label="Source" value={profile.source} />
+                  <InfoItem label="Mobile Numbers" value={formatPhoneList(profile.mobileNumbers)} />
+                  <InfoItem label="WhatsApp Numbers" value={formatPhoneList(profile.whatsappNumbers)} />
+                </Section>
+
+                {profile.contact && (
+                  <Section
+                    title="Primary Contact"
+                    description="Primary contact person details."
+                  >
+                    <InfoItem
+                      label="Name"
+                      value={[profile.contact.firstName, profile.contact.lastName]
+                        .filter(Boolean)
+                        .join(' ')}
+                    />
+                    <InfoItem label="Email" value={profile.contact.email} />
+                    <InfoItem label="Landline" value={profile.contact.landline} />
+                    <InfoItem
+                      label="Mobile"
+                      value={
+                        profile.contact.mobile
+                          ? `${profile.contact.mobileCountryCode || ''} ${profile.contact.mobile}`.trim()
+                          : '-'
+                      }
+                    />
+                    <InfoItem
+                      label="WhatsApp"
+                      value={
+                        profile.contact.whatsapp
+                          ? `${profile.contact.whatsappCountryCode || ''} ${profile.contact.whatsapp}`.trim()
+                          : '-'
+                      }
+                    />
+                  </Section>
+                )}
+
+                {Array.isArray(profile.addresses) && profile.addresses.length > 0 && (
+                  <div className="space-y-4">
+                    <div>
+                      <h3 className="text-base font-semibold">Buy / Supply Addresses</h3>
+                      <p className="text-sm text-muted-foreground">Additional buy and supply addresses.</p>
+                    </div>
+                    <div className="grid gap-4 md:grid-cols-2">
+                      {profile.addresses.map((addr, idx) => (
+                        <div key={idx} className="rounded-lg border p-4 space-y-2 text-sm">
+                          <div className="font-semibold">
+                            Address #{idx + 1} ({addr.type || 'BUY'})
+                          </div>
+                          <div>{[addr.address, addr.city, addr.state, addr.zip].filter(Boolean).join(', ') || '-'}</div>
+                          {addr.email && <div className="text-muted-foreground">Email: {addr.email}</div>}
+                          {addr.mobile && (
+                            <div className="text-muted-foreground">
+                              Mobile: {`${addr.mobileCountryCode || ''} ${addr.mobile}`.trim()}
+                            </div>
+                          )}
+                          {addr.whatsapp && (
+                            <div className="text-muted-foreground">
+                              WhatsApp: {`${addr.whatsappCountryCode || ''} ${addr.whatsapp}`.trim()}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
 
             {/* ======================================================
                 BILLING ADDRESS

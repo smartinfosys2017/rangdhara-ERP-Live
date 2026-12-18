@@ -1,61 +1,58 @@
 'use client';
 
-import { useMemo, useRef } from 'react';
+import { useRef } from 'react';
 import { Building2, Trash2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { SOURCE_OPTIONS } from '../constants';
+import { MultiSelect } from '@/components/ui/multi-select';
+import { SelectSearch } from '@/components/ui/select-search';
+import { Switch } from '@/components/ui/switch';
 import { useCustomerForm } from '../use-customer-form';
-import { useCountries, useRoles } from '../use-form-options';
+import { useFormOptions } from '../use-form-options';
 import { FormRow } from './form-row';
 import { PhoneRows } from './phone-rows';
-import { SelectField } from './select-field';
 
-const stripProtocol = (url) => url.replace(/^https?:\/\//i, '');
+const stripProtocol = (url) => String(url || '').replace(/^https?:\/\//i, '');
 
 const CompanyBasic = () => {
   const { values, errors, bind, setField } = useCustomerForm();
   const fileRef = useRef(null);
 
-  // Dynamic dropdown data (same endpoints as the company-info settings page)
-  const { roles, loading: rolesLoading } = useRoles();
-  const { countries } = useCountries();
-
-  const roleOptions = useMemo(
-    () => roles.map((r) => ({ value: String(r.id), label: r.name })),
-    [roles]
-  );
-
-  const codeOptions = useMemo(
-    () =>
-      countries
-        .filter((c) => c.phoneCode)
-        .map((c) => ({ label: `${c.phoneCode} (${c.name})`, value: String(c.phoneCode) })),
-    [countries]
-  );
+  const {
+    roleOptions,
+    customerGroupOptions,
+    sourceOptions,
+    phoneCodeOptions,
+    loading,
+  } = useFormOptions();
 
   const onLogoChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (values.logoPreview) URL.revokeObjectURL(values.logoPreview);
+    if (values.logoPreview && values.logoPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(values.logoPreview);
+    }
     setField('logoFile', file);
     setField('logoPreview', URL.createObjectURL(file));
+    setField('removeLogo', false);
   };
 
   const removeLogo = () => {
-    if (values.logoPreview) URL.revokeObjectURL(values.logoPreview);
+    if (values.logoPreview && values.logoPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(values.logoPreview);
+    }
     setField('logoFile', null);
     setField('logoPreview', '');
+    setField('removeLogo', true);
     if (fileRef.current) fileRef.current.value = '';
   };
 
   const onWhatsappSameChange = (checked) => {
     const same = Boolean(checked);
     setField('whatsappSameAsMobile', same);
-    // keep a copy so unticking leaves the last mirrored numbers editable
     if (same) setField('whatsappNumbers', values.mobileNumbers.map((r) => ({ ...r })));
   };
 
@@ -96,14 +93,27 @@ const CompanyBasic = () => {
         </FormRow>
 
         <FormRow label="Role" required error={errors.roleId}>
-          <SelectField
+          <SelectSearch
             value={values.roleId}
-            onChange={(v) => setField('roleId', v)}
+            onValueChange={(v) => setField('roleId', v)}
             options={roleOptions}
-            disabled={rolesLoading}
-            placeholder={rolesLoading ? 'Loading roles...' : 'Select role'}
+            disabled={loading && roleOptions.length === 0}
+            placeholder={loading && roleOptions.length === 0 ? 'Loading roles...' : 'Select role'}
+            searchPlaceholder="Search roles..."
           />
         </FormRow>
+
+        {customerGroupOptions.length > 0 && (
+          <FormRow label="Customer Groups">
+            <MultiSelect
+              options={customerGroupOptions}
+              value={values.groups || []}
+              onValueChange={(v) => setField('groups', v)}
+              placeholder="Select customer groups"
+              searchPlaceholder="Search customer groups..."
+            />
+          </FormRow>
+        )}
 
         <FormRow label="GST Number" error={errors.vatNumber}>
           <Input
@@ -116,11 +126,12 @@ const CompanyBasic = () => {
         </FormRow>
 
         <FormRow label="Customer Source">
-          <SelectField
+          <SelectSearch
             value={values.source}
-            onChange={(v) => setField('source', v)}
-            options={SOURCE_OPTIONS}
+            onValueChange={(v) => setField('source', v)}
+            options={sourceOptions}
             placeholder="Select source"
+            searchPlaceholder="Search source..."
           />
         </FormRow>
 
@@ -151,11 +162,11 @@ const CompanyBasic = () => {
           <Input type="tel" placeholder="079 1234 5678" {...bind('landline')} />
         </FormRow>
 
-        <FormRow label="Mobile" hint="Select the radio button to mark the default number">
+        <FormRow label="Mobile">
           <PhoneRows
             rows={values.mobileNumbers}
             onChange={(rows) => setField('mobileNumbers', rows)}
-            codeOptions={codeOptions}
+            codeOptions={phoneCodeOptions}
             idPrefix="company-mobile"
             placeholder="Mobile Number"
           />
@@ -166,7 +177,7 @@ const CompanyBasic = () => {
             <PhoneRows
               rows={values.whatsappSameAsMobile ? values.mobileNumbers : values.whatsappNumbers}
               onChange={(rows) => setField('whatsappNumbers', rows)}
-              codeOptions={codeOptions}
+              codeOptions={phoneCodeOptions}
               idPrefix="company-whatsapp"
               placeholder="WhatsApp Number"
               readOnly={values.whatsappSameAsMobile}
@@ -183,6 +194,20 @@ const CompanyBasic = () => {
             </div>
           </div>
         </FormRow>
+
+        <div className="flex items-center flex-wrap gap-2.5">
+          <Label className="flex w-full max-w-56">Status</Label>
+          <div className="flex items-center gap-2">
+            <Switch
+              size="sm"
+              checked={Boolean(values.active)}
+              onCheckedChange={(c) => setField('active', Boolean(c))}
+            />
+            <Label className="text-sm text-foreground">
+              {values.active ? 'Active' : 'Inactive'}
+            </Label>
+          </div>
+        </div>
       </CardContent>
     </Card>
   );

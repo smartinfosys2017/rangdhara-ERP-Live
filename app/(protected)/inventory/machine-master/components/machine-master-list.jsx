@@ -329,6 +329,49 @@ const formatCustomFieldValue = (value) => {
 
     return String(value);
 };
+
+const getMachineMasterColumnValue = (item, columnId) => {
+    switch (columnId) {
+        case "id":
+            return item?.id ? `#${String(item.id).substring(0, 8)}` : "-";
+        case "machineName":
+            return item?.machineName || "-";
+        case "machineNumber":
+            return item?.machineNumber || "-";
+        case "machineCode":
+            return item?.machineCode || "-";
+        case "departmentNames":
+            return Array.isArray(item?.departmentNames)
+                ? item.departmentNames.join(", ") || "-"
+                : item?.departmentNames || "-";
+        case "staffNames":
+            return Array.isArray(item?.staffNames)
+                ? item.staffNames.join(", ") || "-"
+                : item?.staffNames || "-";
+        case "comment":
+            return item?.comment || "-";
+        case "specifications":
+            return getItemDetailsSummary(item);
+        case "status":
+            return item?.status ? "Yes" : "No";
+        case "createdAt":
+            return formatDate(item?.createdAt);
+        case "createdByName":
+            return getCreatedByName(item);
+        case "updatedAt":
+            return formatDate(item?.updatedAt);
+        case "updatedByName":
+            return getUpdatedByName(item);
+        default:
+            if (columnId?.startsWith("customFields.")) {
+                const key = columnId.slice("customFields.".length);
+                return formatCustomFieldValue(
+                    parseCustomFields(item?.customFields)[key],
+                );
+            }
+            return "-";
+    }
+};
 // ======================================================
 // COMPONENT
 // ======================================================
@@ -358,6 +401,7 @@ const MachineMasterList = () => {
     const [sorting, setSorting] = useState([{ id: "machineName", desc: false, },]);
 
     const [columnVisibility, setColumnVisibility] = useState({});
+    const exportColumnsRef = useRef([]);
 
     // ==================================================
     // SEARCH AND FILTERS
@@ -935,209 +979,89 @@ const MachineMasterList = () => {
         sorting,
     ]);
 
+    // Include custom fields found anywhere in the exported records.
+    // Fields already present in the table use the user's column visibility setting.
+    const getMachineMasterExportColumns = useCallback((items = []) => {
+        const selectedColumns = [...exportColumnsRef.current];
+        const tableCustomKeys = new Set(customFieldKeys);
+
+        const exportCustomKeys = new Set();
+        items.forEach((item) => {
+            Object.keys(parseCustomFields(item?.customFields)).forEach((key) => {
+                exportCustomKeys.add(key);
+            });
+        });
+
+        const additionalCustomColumns = [...exportCustomKeys]
+            .filter((key) => !tableCustomKeys.has(key))
+            .sort((a, b) => a.localeCompare(b))
+            .map((key) => ({
+                id: `customFields.${key}`,
+                label: formatCustomFieldLabel(key),
+            }));
+
+        return [...selectedColumns, ...additionalCustomColumns];
+    }, [customFieldKeys]);
+
     const buildMachineMasterExcel = useCallback((items) => {
-        const rows = items.map((item) => ({
-            "Machine Number": item.machineNumber || "",
-            "Machine Name": item.machineName || "",
-            "Machine Code": item.machineCode || "",
-            Department: (item.departmentNames || []).join(", "),
-            Staff: (item.staffNames || []).join(", "),
-            Comment: item.comment || "",
-            Specifications: getItemDetailsSummary(item),
-            Operational: item.status ? "Yes" : "No",
-            "Created Date": formatDate(item.createdAt),
-            "Created By": item.createdByName || "-",
-            "Updated Date": formatDate(item.updatedAt),
-            "Updated By": item.updatedByName || "-",
-        }));
-
-        const worksheet = XLSX.utils.json_to_sheet(rows);
-
-        worksheet["!cols"] = [
-            { wch: 20 },
-            { wch: 25 },
-            { wch: 18 },
-            { wch: 22 },
-            { wch: 30 },
-            { wch: 65 },
-            { wch: 22 },
-            { wch: 25 },
-            { wch: 22 },
-            { wch: 25 },
-        ];
-
-        const workbook = XLSX.utils.book_new();
-
-        XLSX.utils.book_append_sheet(
-            workbook,
-            worksheet,
-            "Machine",
+        const selectedColumns = getMachineMasterExportColumns(items);
+        const headers = selectedColumns.map((column) => column.label);
+        const rows = items.map((item) =>
+            selectedColumns.map((column) =>
+                getMachineMasterColumnValue(item, column.id),
+            ),
         );
 
+        const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+        worksheet["!cols"] = selectedColumns.map((column) => ({
+            wch: Math.min(
+                Math.max(String(column.label).length + 4, 16),
+                45,
+            ),
+        }));
+
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Machine");
+
         return workbook;
-    }, []);
+    }, [getMachineMasterExportColumns]);
 
     const downloadMachineMasterExcel = useCallback(
-        (items, filename = "machine.xlsx") => {
-            if (!items.length) {
-                toast.custom(
-                    () => (
-                        <Alert variant="mono" icon="error" close={false}>
-                            <AlertIcon>
-                                <RiCheckboxCircleFill />
-                            </AlertIcon>
-                            <AlertTitle>No machine to export</AlertTitle>
-                        </Alert>
-                    ),
-                    {
-                        position: "top-center",
-                    },
-                );
-                return false;
-            }
+        (items, filename = "machine.xlsx", format = "xlsx") => {
+            if (!items.length) return false;
 
-            XLSX.writeFile(
-                buildMachineMasterExcel(items),
-                filename,
-            );
-
+            const workbook = buildMachineMasterExcel(items);
+            XLSX.writeFile(workbook, filename, {
+                bookType: format === "xls" ? "biff8" : format,
+            });
             return true;
         },
         [buildMachineMasterExcel],
     );
 
-    const handleExportExcel = useCallback(async () => {
-        try {
-            toast.loading("Preparing Excel export", {
-                id: "machine-export",
-            });
-
-            const items = await getMachineMasterReportRows();
-
-            if (!items.length) {
-                toast.custom(
-                    () => (
-                        <Alert variant="mono" icon="error" close={false}>
-                            <AlertIcon>
-                                <RiCheckboxCircleFill />
-                            </AlertIcon>
-                            <AlertTitle>No machine to export</AlertTitle>
-                        </Alert>
-                    ),
-                    {
-                        id: "machine-export",
-                        position: "top-center",
-                    },
-                );
-
-                return;
-            }
-
-            downloadMachineMasterExcel(items);
-
-            toast.custom(
-                () => (
-                    <Alert variant="mono" icon="success" close={false}>
-                        <AlertIcon>
-                            <RiCheckboxCircleFill />
-                        </AlertIcon>
-                        <AlertTitle>
-                            {items.length} machine exported.
-                        </AlertTitle>
-                    </Alert>
-                ),
-                {
-                    id: "machine-export",
-                    position: "top-center",
-                },
-            );
-        } catch (error) {
-            console.error("MACHINE EXPORT ERROR", error);
-
-            toast.custom(
-                () => (
-                    <Alert variant="mono" icon="error" close={false}>
-                        <AlertIcon>
-                            <RiCheckboxCircleFill />
-                        </AlertIcon>
-                        <AlertTitle>
-                            {error.message || "Export failed"}
-                        </AlertTitle>
-                    </Alert>
-                ),
-                {
-                    id: "machine-export",
-                    position: "top-center",
-                },
-            );
-        }
-    }, [
-        getMachineMasterReportRows,
-        downloadMachineMasterExcel,
-    ]);
-
-    // ==================================================
-    // PRINT
-    // ==================================================
-
     const handlePrintMachineMasters = useCallback(async () => {
         try {
             const items = await getMachineMasterReportRows();
-
             if (!items.length) {
-                toast.custom(
-                    () => (
-                        <Alert variant="mono" icon="error" close={false}>
-                            <AlertIcon>
-                                <RiCheckboxCircleFill />
-                            </AlertIcon>
-                            <AlertTitle>No machine to print</AlertTitle>
-                        </Alert>
-                    ),
-                    {
-                        position: "top-center",
-                    },
-                );
+                toast.error("No machine to print", { position: "top-center" });
                 return;
             }
 
+            const selectedColumns = getMachineMasterExportColumns(items);
+            const headers = selectedColumns
+                .map((column) => `<th>${escapeHtml(column.label)}</th>`)
+                .join("");
             const rows = items.map((item) => `
-                <tr>
-                    <td>${escapeHtml(item.machineNumber)}</td>
-                    <td>${escapeHtml(item.machineName)}</td>
-                    <td>${escapeHtml(item.machineCode)}</td>
-                    <td>${escapeHtml(item.comment || "-")}</td>                   
-                    <td>${escapeHtml(getItemDetailsSummary(item))}</td>
-                    <td>${item.status ? "Yes" : "No"}</td> 
-                    <td>${escapeHtml(formatDate(item.createdAt))}</td>
-                    <td>${escapeHtml(item.createdByName || "-")}</td>
-                    <td>${escapeHtml(formatDate(item.updatedAt))}</td>              
-                    <td>${escapeHtml(item.updatedByName || "-")}</td>
-                </tr>
+                <tr>${selectedColumns
+                    .map((column) => `<td>${escapeHtml(getMachineMasterColumnValue(item, column.id))}</td>`)
+                    .join("")}</tr>
             `).join("");
 
-            const printWindow = window.open(
-                "",
-                "_blank",
-                "width=1400,height=850",
-            );
-
+            const printWindow = window.open("", "_blank", "width=1400,height=850");
             if (!printWindow) {
-                toast.custom(
-                    () => (
-                        <Alert variant="mono" icon="error" close={false}>
-                            <AlertIcon>
-                                <RiCheckboxCircleFill />
-                            </AlertIcon>
-                            <AlertTitle>
-                                Please allow pop-ups to print the report
-                            </AlertTitle>
-                        </Alert>
-                    ),
-                    {
-                        position: "top-center",
-                    },
-                );
+                toast.error("Please allow pop-ups to print the report", {
+                    position: "top-center",
+                });
                 return;
             }
 
@@ -1148,83 +1072,24 @@ const MachineMasterList = () => {
                         <title>Machine Report</title>
                         <meta charset="utf-8">
                         <style>
-                            body {
-                                font-family: Arial, sans-serif;
-                                padding: 24px;
-                                color: #222;
-                            }
-
-                            h1 {
-                                font-size: 22px;
-                                margin-bottom: 6px;
-                            }
-
-                            p {
-                                color: #555;
-                                font-size: 12px;
-                            }
-
-                            table {
-                                width: 100%;
-                                border-collapse: collapse;
-                                margin-top: 20px;
-                            }
-
-                            th, td {
-                                border: 1px solid #ccc;
-                                padding: 8px;
-                                text-align: left;
-                                vertical-align: top;
-                                font-size: 10px;
-                            }
-
-                            th {
-                                background: #f2f2f2;
-                            }
-
-                            tr {
-                                break-inside: avoid;
-                            }
-
-                            @media print {
-                                body {
-                                    padding: 0;
-                                }
-                            }
+                            body { font-family: Arial, sans-serif; padding: 24px; color: #222; }
+                            h1 { font-size: 22px; margin-bottom: 6px; }
+                            p { color: #555; font-size: 12px; }
+                            table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+                            th, td { border: 1px solid #ccc; padding: 8px; text-align: left; vertical-align: top; font-size: 10px; }
+                            th { background: #f2f2f2; }
+                            tr { break-inside: avoid; }
+                            @media print { body { padding: 0; } }
                         </style>
                     </head>
-
                     <body>
                         <h1>Machine Report</h1>
-
-                        <p>
-                            Generated: ${escapeHtml(
-                new Date().toLocaleString(),
-            )}
-                        </p>
-
+                        <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
                         <p>Total records: ${items.length}</p>
-
                         <table>
-                            <thead>
-                                <tr>
-                                    <th>Machine Number</th>
-                                    <th>Machine Name</th>
-                                    <th>Machine Code</th>                                
-                                    <th>Comment</th>                                    
-                                    <th>Specifications</th>
-                                    <th>Operational</th>
-                                    <th>Created Date</th>
-                                    <th>Created By</th>
-                                    <th>Updated Date</th>
-                                    <th>Updated By</th>
-                                    
-                                </tr>
-                            </thead>
-
+                            <thead><tr>${headers}</tr></thead>
                             <tbody>${rows}</tbody>
                         </table>
-
                         <script>
                             window.onload = function () {
                                 window.focus();
@@ -1234,27 +1099,60 @@ const MachineMasterList = () => {
                     </body>
                 </html>
             `);
-
             printWindow.document.close();
         } catch (error) {
             console.error("MACHINE PRINT ERROR", error);
-            toast.custom(
-                () => (
-                    <Alert variant="mono" icon="error" close={false}>
-                        <AlertIcon>
-                            <RiCheckboxCircleFill />
-                        </AlertIcon>
-                        <AlertTitle>
-                            {error.message || "Print failed"}
-                        </AlertTitle>
-                    </Alert>
-                ),
-                {
-                    position: "top-center",
-                },
-            );
+            toast.error(error.message || "Print failed", { position: "top-center" });
         }
-    }, [getMachineMasterReportRows]);
+    }, [getMachineMasterReportRows, getMachineMasterExportColumns]);
+
+    const handleExportFile = useCallback(async (format = "xlsx") => {
+        const normalizedFormat = String(format || "xlsx").toLowerCase();
+        if (normalizedFormat === "pdf") {
+            await handlePrintMachineMasters();
+            return;
+        }
+        if (!["csv", "xls", "xlsx"].includes(normalizedFormat)) {
+            toast.error("Unsupported export format", { position: "top-center" });
+            return;
+        }
+
+        try {
+            toast.loading("Preparing export", { id: "machine-export" });
+            const items = await getMachineMasterReportRows();
+            if (!items.length) {
+                toast.error("No machine to export", {
+                    id: "machine-export",
+                    position: "top-center",
+                });
+                return;
+            }
+
+            const extension = normalizedFormat;
+            const filename = `machine-master-${new Date().toISOString().slice(0, 10)}.${extension}`;
+            downloadMachineMasterExcel(items, filename, normalizedFormat);
+            toast.success(`${items.length} machine exported.`, {
+                id: "machine-export",
+                position: "top-center",
+            });
+        } catch (error) {
+            console.error("MACHINE EXPORT ERROR", error);
+            toast.error(error.message || "Export failed", {
+                id: "machine-export",
+                position: "top-center",
+            });
+        }
+    }, [
+        getMachineMasterReportRows,
+        downloadMachineMasterExcel,
+        handlePrintMachineMasters,
+    ]);
+
+    const handleExportExcel = useCallback(
+        () => handleExportFile("xlsx"),
+        [handleExportFile],
+    );
+
     // ===================================================
     // EMAIL DIALOG
     // ===================================================
@@ -1721,6 +1619,19 @@ const MachineMasterList = () => {
         handleOpenEmailDialog,
     ]);
 
+    // Shared export menu can dispatch: new CustomEvent("export", { detail: { format: "pdf" | "csv" | "xls" | "xlsx" } }).
+    useEffect(() => {
+        const handleMachineExport = (event) => {
+            const format = String(event.detail?.format || "").toLowerCase();
+            if (["pdf", "csv", "xls", "xlsx"].includes(format)) {
+                void handleExportFile(format);
+            }
+        };
+
+        window.addEventListener("export", handleMachineExport);
+        return () => window.removeEventListener("export", handleMachineExport);
+    }, [handleExportFile]);
+
     // ===================================================
     // SEND EMAIL
     // ===================================================
@@ -1753,6 +1664,10 @@ const MachineMasterList = () => {
                         message: emailMessage.trim(),
                         attachExcel,
                         selectedIds,
+                        visibleColumns: exportColumnsRef.current.map((column) => column.id),
+                        columnLabels: Object.fromEntries(
+                            exportColumnsRef.current.map((column) => [column.id, column.label]),
+                        ),
                         filters: {
                             query: searchQuery,
                             status: statusFilter,
@@ -2125,21 +2040,43 @@ const MachineMasterList = () => {
             },
             {
                 accessorKey: "departmentNames",
-                header: "Department",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Department"
+                        column={column}
+                        visibility
+                    />
+                ),
+                meta: {
+                    headerTitle: "Department",
+                },
                 cell: ({ row }) => {
                     const names = row.original.departmentNames || [];
 
                     return names.length ? names.join(", ") : "-";
                 },
+                enableSorting: true,
+                enableHiding: true,
             },
             {
                 accessorKey: "staffNames",
-                header: "Staff",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Staff"
+                        column={column}
+                        visibility
+                    />
+                ),
+                 meta: {
+                    headerTitle: "Staff",
+                },
                 cell: ({ row }) => {
                     const names = row.original.staffNames || [];
 
                     return names.length ? names.join(", ") : "-";
                 },
+                enableSorting: true,
+                enableHiding: true,
             },
             {
                 accessorKey: "comment",
@@ -2160,13 +2097,22 @@ const MachineMasterList = () => {
                 ),
 
                 size: 200,
+                enableSorting: true,
             },
 
             {
+                accessorKey: "specifications",
                 id: "specifications",
-
-                header: "Specifications",
-
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Specifications"
+                        column={column}
+                        visibility
+                    />
+                ),
+                 meta: {
+                    headerTitle: "Specifications",
+                },
                 cell: ({ row }) => {
                     const summary = getItemDetailsSummary(
                         row.original,
@@ -2183,7 +2129,8 @@ const MachineMasterList = () => {
                 },
 
                 size: 350,
-                enableSorting: false,
+                enableSorting: true,
+                enableHiding: true,
             },
 
             {
@@ -2250,7 +2197,8 @@ const MachineMasterList = () => {
                     );
                 },
                 size: 180,
-                enableSorting: false,
+                enableSorting: true,
+                enableHiding: true,
             })),
             {
                 accessorKey: "createdAt",
@@ -2261,7 +2209,7 @@ const MachineMasterList = () => {
                 cell: ({ row }) => (<span>{formatDate(row.original.createdAt)}</span>),
                 size: 140,
                 enableSorting: true,
-
+                enableHiding: true,
                 meta: {
                     headerTitle: "Created Date",
                     skeleton: <Skeleton className="h-7 w-24" />,
@@ -2280,8 +2228,8 @@ const MachineMasterList = () => {
                 ),
 
                 size: 160,
-                enableSorting: false,
-
+                enableSorting: true,
+                enableHiding: true,
                 meta: {
                     headerTitle: "Created By",
                     skeleton: <Skeleton className="h-7 w-24" />,
@@ -2303,7 +2251,7 @@ const MachineMasterList = () => {
 
                 size: 165,
                 enableSorting: true,
-
+                enableHiding: true,
                 meta: {
                     headerTitle: "Updated Date",
                     skeleton: <Skeleton className="h-7 w-24" />,
@@ -2329,8 +2277,8 @@ const MachineMasterList = () => {
                 ),
 
                 size: 170,
-                enableSorting: false,
-
+                enableSorting: true,
+                enableHiding: true,
                 meta: {
                     headerTitle: "Updated By",
                     skeleton: <Skeleton className="h-7 w-24" />,
@@ -2378,11 +2326,32 @@ const MachineMasterList = () => {
         ],
     );
     const columnLabels = useMemo(() => {
+        const fallbackLabels = {
+            id: "ID",
+            machineName: "Machine Name",
+            machineNumber: "Machine Number",
+            machineCode: "Machine Code",
+            departmentNames: "Department",
+            staffNames: "Staff",
+            comment: "Comment",
+            specifications: "Specifications",
+            status: "Operational",
+            createdAt: "Created Date",
+            createdByName: "Created By",
+            updatedAt: "Updated Date",
+            updatedByName: "Updated By",
+        };
         const labels = {};
+
         columns.forEach((col) => {
             const id = col.id || col.accessorKey;
             if (!id || id === "select" || id === "actions") return;
-            labels[id] = col.meta?.headerTitle || id;
+            labels[id] =
+                col.meta?.headerTitle ||
+                fallbackLabels[id] ||
+                (id.startsWith("customFields.")
+                    ? formatCustomFieldLabel(id.slice("customFields.".length))
+                    : formatCustomFieldLabel(id));
         });
         return labels;
     }, [columns]);
@@ -2398,6 +2367,13 @@ const MachineMasterList = () => {
                     columnVisibility[id] !== false,
             );
     }, [columns, columnVisibility]);
+
+    useEffect(() => {
+        exportColumnsRef.current = visibleColumnIds.map((id) => ({
+            id,
+            label: columnLabels[id] || formatCustomFieldLabel(id),
+        }));
+    }, [visibleColumnIds, columnLabels]);
 
     const applyReportTemplate = useCallback(
         (template, { silent = false } = {}) => {
@@ -2707,10 +2683,12 @@ const MachineMasterList = () => {
         state: {
             pagination,
             sorting,
+            columnVisibility,
         },
 
         onPaginationChange: setPagination,
         onSortingChange: setSorting,
+        onColumnVisibilityChange: setColumnVisibility,
 
         getCoreRowModel: getCoreRowModel(),
 

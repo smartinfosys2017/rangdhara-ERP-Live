@@ -459,6 +459,11 @@ export const MENU_SIDEBAR = [
         path: "/production-item",
         permission: "production_item.list",
       },
+      {
+        title: "Production Reports",
+        path: "/production-report",
+        permission: "production_item.list",
+      },
     ],
     permission: "production.list",
   },
@@ -1326,6 +1331,11 @@ export const MENU_SIDEBAR_COMPACT = [
       {
         title: "Production Item",
         path: "/production-item",
+        permission: "production_item.list",
+      },
+      {
+        title: "Production Reports",
+        path: "/production-report",
         permission: "production_item.list",
       },
     ],

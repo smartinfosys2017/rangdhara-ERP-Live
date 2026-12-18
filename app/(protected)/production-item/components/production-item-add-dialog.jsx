@@ -65,6 +65,7 @@ const initialForm = {
   Description: "",
   openingBalance: "0",
   Unitid: "",
+  DisplayUnitids: [],
   rather: "0",
   Tax1: "",
   Tax2: "",
@@ -109,11 +110,12 @@ export default function ProductionItemAddDialog({
 
   const [brandOptions, setBrandOptions] = useState([]);
   const [brandOptionsLoading, setBrandOptionsLoading] = useState(false);
-  const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
+  // const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
   const [customFields, setCustomFields] = useState({});
   const [errors, setErrors] = useState({});
   const [refreshing, setRefreshing] = useState({});
   const [form, setForm] = useState(createInitialForm);
+  const [unitsLoading, setUnitsLoading] = useState(false);
   // ====================================================
   // TOAST HELPERS
   // ====================================================
@@ -397,15 +399,22 @@ export default function ProductionItemAddDialog({
 
   const loadUnits = async () => {
     try {
-      const res = await apiFetch(
-        "/api/inventory/unit?limit=100",
-      );
+      setUnitsLoading(true);
 
+      const res = await apiFetch("/api/inventory/unit?limit=100");
       const json = await res.json();
+
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || "Failed to load units.");
+      }
 
       setUnits(json.data || []);
     } catch (error) {
       console.error("LOAD UNITS ERROR", error);
+      showErrorToast(error.message || "Failed to load units.");
+      setUnits([]);
+    } finally {
+      setUnitsLoading(false);
     }
   };
 
@@ -753,6 +762,7 @@ export default function ProductionItemAddDialog({
 
   const handleSubmit = async () => {
     if (!validate()) return;
+
     const missingCustomFields = validateRequiredCustomFields(
       customFieldDefinitions,
       customFields,
@@ -789,7 +799,7 @@ export default function ProductionItemAddDialog({
             Barcode: form.Barcode.trim() || null,
 
             Description: form.Description.trim(),
-
+            DisplayUnitids: form.DisplayUnitids || [],
             openingBalance: String(
               form.openingBalance ?? "0",
             ),
@@ -832,7 +842,7 @@ export default function ProductionItemAddDialog({
         );
       }
 
-      showSuccessToast("Item created successfully.");
+      // showSuccessToast("Item created successfully.");
 
       onSuccess?.(result.data);
 
@@ -850,17 +860,13 @@ export default function ProductionItemAddDialog({
       setLoading(false);
     }
   };
+  const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
+
   const handleCustomFieldsLoaded = useCallback(
     (moduleKey, loadedFields) => {
-      if (moduleKey === "__combined__") {
-        setCustomFieldDefinitions((prev) => {
-          if (JSON.stringify(prev) === JSON.stringify(loadedFields)) {
-            return prev;
-          }
-
-          return loadedFields;
-        });
-      }
+      setCustomFieldDefinitions(
+        Array.isArray(loadedFields) ? loadedFields : []
+      );
     },
     []
   );
@@ -905,10 +911,10 @@ export default function ProductionItemAddDialog({
                 Item Group{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="itemGroups"
                 loadFunction={loadItemGroups}
-              />
+              /> */}
               <SelectSearch
                 options={itemGroups.map((item) => ({
                   value: String(item.id),
@@ -1025,13 +1031,13 @@ export default function ProductionItemAddDialog({
 
             <div>
               <Label>
-                Unit (Abbreviation){" "}
+                Unit{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="units"
                 loadFunction={loadUnits}
-              />
+              /> */}
               <SelectSearch
                 options={units.map((unit) => ({
                   value: String(unit.id),
@@ -1049,6 +1055,33 @@ export default function ProductionItemAddDialog({
                   {errors.Unitid}
                 </p>
               )}
+            </div>
+
+            {/* DISPLAY UNIT */}
+
+            <div>
+              <Label>
+                Display Units
+              </Label>
+
+              {/* <RefreshButton
+                dropdownKey="units"
+                loadFunction={loadUnits}
+              /> */}
+
+              <MultiSelect
+                options={units.map((unit) => ({
+                  value: String(unit.id),
+                  label: `${unit.unitName} (${unit.abbreviation})`,
+                }))}
+                value={form.DisplayUnitids}
+                onValueChange={(value) => updateField("DisplayUnitids", value)}
+                disabled={loading || unitsLoading || units.length === 0}
+                placeholder="Select display units"
+                searchPlaceholder="Search display units..."
+                emptyMessage="No display units found."
+                maxDisplay={2}
+              />
             </div>
 
             {/* OPENING BALANCE */}
@@ -1087,10 +1120,10 @@ export default function ProductionItemAddDialog({
                   <span className="text-destructive"> *</span>
                 )}
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="locations"
                 loadFunction={loadLocations}
-              />
+              /> */}
               <SelectSearch
                 options={[
                   { value: "none", label: "No Location" },
@@ -1134,10 +1167,10 @@ export default function ProductionItemAddDialog({
                   <span className="text-destructive"> *</span>
                 )}
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="machines"
                 loadFunction={loadMachines}
-              />
+              /> */}
               <SelectSearch
                 options={[
                   { value: "none", label: "No Machine" },
@@ -1179,10 +1212,10 @@ export default function ProductionItemAddDialog({
                 Item Condition{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="itemCondition"
                 loadFunction={loadItemCondition}
-              />
+              /> */}
               <SelectSearch
                 options={itemCondition.map((item) => ({
                   value: String(item.id),
@@ -1211,10 +1244,10 @@ export default function ProductionItemAddDialog({
 
             <div className="">
               <Label>Brand / Manufacturer</Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="brands"
                 loadFunction={loadBrandOptions}
-              />
+              /> */}
               <MultiSelect
                 options={brandOptions}
                 value={form.BrandManufacturerids}
@@ -1311,10 +1344,10 @@ export default function ProductionItemAddDialog({
 
             <div>
               <Label>Tax 1</Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="taxes"
                 loadFunction={loadTaxes}
-              />
+              /> */}
               <SelectSearch
                 options={taxes
                   .filter(
@@ -1337,10 +1370,10 @@ export default function ProductionItemAddDialog({
 
             <div>
               <Label>Tax 2</Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="taxes"
                 loadFunction={loadTaxes}
-              />
+              /> */}
               <SelectSearch
                 options={taxes
                   .filter(

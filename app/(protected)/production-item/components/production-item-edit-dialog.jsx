@@ -66,6 +66,7 @@ const initialForm = {
   Description: "",
   openingBalance: "0",
   Unitid: "",
+  DisplayUnitids: [],
   rather: "0",
   Tax1: "",
   Tax2: "",
@@ -591,7 +592,44 @@ export default function ProductionItemEditDialog({
       setBrandOptionsLoading(false);
     }
   }, [getBrandLabel, showErrorToast]);
+  const refreshAllDropdowns = async () => {
+    const dropdowns = [
+      ["itemGroups", loadItemGroups],
+      ["brands", loadBrandOptions],
+      ["units", loadUnits],
+      ["taxes", loadTaxes],
+      ["locations", loadLocations],
+      ["machines", loadMachines],
+      ["itemCondition", loadItemCondition],
+    ];
 
+    try {
+      setRefreshing((prev) => ({
+        ...prev,
+        all: true,
+        ...Object.fromEntries(
+          dropdowns.map(([key]) => [key, true])
+        ),
+      }));
+
+      await Promise.all(
+        dropdowns.map(([, loadFunction]) => loadFunction())
+      );
+
+      showSuccessToast("All dropdowns refreshed successfully.");
+    } catch (error) {
+      console.error("REFRESH ALL DROPDOWNS ERROR:", error);
+      showErrorToast("Failed to refresh dropdowns.");
+    } finally {
+      setRefreshing((prev) => ({
+        ...prev,
+        all: false,
+        ...Object.fromEntries(
+          dropdowns.map(([key]) => [key, false])
+        ),
+      }));
+    }
+  };
   // ====================================================
   // PREFILL ITEM
   // ====================================================
@@ -652,8 +690,8 @@ export default function ProductionItemEditDialog({
 
       openingBalance: String(ItemMaster.openingBalance ?? "0"),
       Unitid: String(ItemMaster.Unitid || ""),
+      DisplayUnitids: normalizeIds(ItemMaster.DisplayUnitids || []),
       rather: String(ItemMaster.rather ?? "0"),
-
       Tax1: String(ItemMaster.Tax1 || ""),
       Tax2: String(ItemMaster.Tax2 || ""),
 
@@ -1135,17 +1173,24 @@ export default function ProductionItemEditDialog({
 
   const handleSubmit = async () => {
     if (!validate()) return;
+
+    if (!customFieldsReady) {
+      showErrorToast("Custom fields are still loading. Please try again.");
+      return;
+    }
+
     const missingCustomFields = validateRequiredCustomFields(
       customFieldDefinitions,
-      customFields,
+      customFields
     );
 
     if (missingCustomFields.length > 0) {
       showErrorToast(
-        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
+        `Please fill required custom fields: ${missingCustomFields.join(", ")}`
       );
       return;
     }
+
     try {
       setLoading(true);
 
@@ -1178,7 +1223,7 @@ export default function ProductionItemEditDialog({
           form.RestockLevelType === "BRAND"
             ? form.BrandRestockLevels
             : {},
-
+        DisplayUnitids: normalizeIds(form.DisplayUnitids),
         Tax1: String(form.Tax1 || ""),
         Tax2: String(form.Tax2 || ""),
 
@@ -1198,7 +1243,7 @@ export default function ProductionItemEditDialog({
       );
 
       const response = await apiFetch(
-        "/api/production-item",
+        "/api/inventory/item-master",
         {
           method: "PUT",
 
@@ -1226,9 +1271,9 @@ export default function ProductionItemEditDialog({
         );
       }
 
-      showSuccessToast(
-        "Item updated successfully.",
-      );
+      // showSuccessToast(
+      //   "Item updated successfully.",
+      // );
 
       onSuccess?.(result.data);
 
@@ -1253,11 +1298,11 @@ export default function ProductionItemEditDialog({
   // ====================================================
   const renderBrandField = () => (
     <div className="space-y-2">
-      <Label>Brand / Manufacturer</Label>
-      <RefreshButton
+      <Label>Brand / Manufacturer <span className="text-destructive">*</span></Label>
+      {/* <RefreshButton
         dropdownKey="brands"
         loadFunction={loadBrandOptions}
-      />
+      /> */}
       <MultiSelect
         options={brandSelectOptions}
         value={normalizeIds(form.BrandManufacturerids)}
@@ -1302,7 +1347,6 @@ export default function ProductionItemEditDialog({
       )}
     </div>
   );
-
   // ====================================================
   // RENDER
   // ====================================================
@@ -1312,7 +1356,21 @@ export default function ProductionItemEditDialog({
       <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[700px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
-          <DialogTitle>Edit Item</DialogTitle>
+          <DialogTitle>Edit Item
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8 shrink-0"
+              disabled={loading || refreshing.all}
+              onClick={refreshAllDropdowns}
+              title="Refresh all dropdowns"
+            >
+              <RiRefreshLine
+                className={`size-4 ${refreshing.all ? "animate-spin" : ""}`}
+              />
+            </Button>
+          </DialogTitle>
 
           <DialogDescription>
             Update Production item details.
@@ -1329,10 +1387,10 @@ export default function ProductionItemEditDialog({
                 Item Group{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="itemGroups"
                 loadFunction={loadItemGroups}
-              />
+              /> */}
               <SelectSearch
                 options={itemGroupOptions}
                 value={form.ItemGroupid}
@@ -1443,13 +1501,13 @@ export default function ProductionItemEditDialog({
 
             <div>
               <Label>
-                Unit (Abbreviation){" "}
+                Unit{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="units"
                 loadFunction={loadUnits}
-              />
+              /> */}
               <SelectSearch
                 options={units.map((unit) => ({
                   value: String(unit.id),
@@ -1468,7 +1526,29 @@ export default function ProductionItemEditDialog({
                 </p>
               )}
             </div>
+            {/* DISPLAY UNITS */}
 
+            <div>
+              <Label>Display Units</Label>
+              {/* <RefreshButton
+                dropdownKey="units"
+                loadFunction={loadUnits}
+              /> */}
+              <MultiSelect
+                options={units.map((unit) => ({
+                  value: String(unit.id),
+                  label: `${unit.unitName} (${unit.abbreviation})`,
+                }))}
+                value={normalizeIds(form.DisplayUnitids)}
+                onValueChange={(value) =>
+                  updateField("DisplayUnitids", normalizeIds(value))
+                }
+                placeholder="Select display units"
+                searchPlaceholder="Search display units..."
+                className="w-full"
+                disabled={loading}
+              />
+            </div>
             {/* OPENING BALANCE */}
 
             <div>
@@ -1525,10 +1605,10 @@ export default function ProductionItemEditDialog({
                   <span className="text-destructive"> *</span>
                 )}
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="locations"
                 loadFunction={loadLocations}
-              />
+              /> */}
               <SelectSearch
                 options={locationOptions}
                 value={form.Locationid}
@@ -1563,10 +1643,10 @@ export default function ProductionItemEditDialog({
                   <span className="text-destructive"> *</span>
                 )}
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="machines"
                 loadFunction={loadMachines}
-              />
+              /> */}
               <SelectSearch
                 options={[
                   { value: "none", label: "No Machine" },
@@ -1605,10 +1685,10 @@ export default function ProductionItemEditDialog({
                 Item Condition{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="itemCondition"
                 loadFunction={loadItemCondition}
-              />
+              /> */}
               <SelectSearch
                 options={itemCondition.map((item) => ({
                   value: String(item.id),
@@ -1686,10 +1766,10 @@ export default function ProductionItemEditDialog({
 
             <div>
               <Label>Tax 1</Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="taxes"
                 loadFunction={loadTaxes}
-              />
+              /> */}
               <SelectSearch
                 options={[
                   { value: "none", label: "No Tax" },
@@ -1717,10 +1797,10 @@ export default function ProductionItemEditDialog({
 
             <div>
               <Label>Tax 2</Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="taxes"
                 loadFunction={loadTaxes}
-              />
+              /> */}
 
               <SelectSearch
                 options={[
@@ -2068,11 +2148,14 @@ export default function ProductionItemEditDialog({
               </div>
 
               <ItemCustomFields
-                moduleKey="item_master"
+                moduleKeys={["item_master", "production"]}
                 values={customFields}
                 onChange={setCustomFields}
-                onFieldsLoaded={(loadedFields) => {
-                  setCustomFieldDefinitions(loadedFields);
+                onFieldsLoaded={(moduleKey, loadedFields) => {
+                  setCustomFieldDefinitions(
+                    Array.isArray(loadedFields) ? loadedFields : []
+                  );
+                  setCustomFieldsReady(true);
                 }}
               />
             </div>

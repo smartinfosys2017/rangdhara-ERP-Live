@@ -45,7 +45,52 @@ const formatDate = (value) => {
     day: "numeric",
   });
 };
+// =======================================================
+// CUSTOM FIELD HELPERS
+// =======================================================
 
+const parseCustomFields = (value) => {
+  if (!value) return {};
+
+  try {
+    const parsed =
+      typeof value === "string" ? JSON.parse(value) : value;
+
+    return parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed)
+      ? parsed
+      : {};
+  } catch {
+    return {};
+  }
+};
+
+const formatCustomFieldLabel = (key) =>
+  String(key)
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+
+const formatCustomFieldValue = (value) => {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (Array.isArray(value)) {
+    return value.join(", ") || "-";
+  }
+
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
+};
 // =======================================================
 // COMPONENT
 // =======================================================
@@ -116,7 +161,21 @@ export default function ProductionItemViewDialog({
       console.error("Dropdown loading error", error);
     }
   };
+  const normalizeIds = (values = []) => [
+    ...new Set(
+      (Array.isArray(values) ? values : [])
+        .map((value) => {
+          if (value === null || value === undefined) return "";
 
+          if (typeof value === "object") {
+            return String(value.value ?? value.id ?? "");
+          }
+
+          return String(value);
+        })
+        .filter(Boolean)
+    ),
+  ];
   // =======================================================
   // GET NAMES
   // =======================================================
@@ -135,6 +194,16 @@ export default function ProductionItemViewDialog({
     return data.abbreviation
       ? `${data.unitName} (${data.abbreviation})`
       : data.unitName || "-";
+  };
+
+  const getDisplayUnitName = (ids = []) => {
+    const normalizedIds = normalizeIds(ids);
+
+    if (!normalizedIds.length) return "-";
+
+    return normalizedIds
+      .map((id) => getUnitName(id))
+      .join(", ");
   };
 
   const getTaxName = (id) => {
@@ -200,10 +269,10 @@ export default function ProductionItemViewDialog({
   if (!ItemMaster) {
     return null;
   }
-
+  const customFields = parseCustomFields(ItemMaster.customFields);
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value) { closeDialog?.(); } }}>
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[486px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[600px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
           <DialogTitle>Item Details</DialogTitle>
@@ -277,6 +346,14 @@ export default function ProductionItemViewDialog({
             {/* LOCATION + MACHINE + ITEM CONDITION */}
 
             <div className="grid grid-cols-2 gap-4">
+              <div className="rounded-lg border p-4">
+                <div className="mb-2 flex gap-2 font-semibold">
+                  <Ruler className="h-4 w-4" />
+                  Display Unit
+                </div>
+
+                <p className="text-sm">{getDisplayUnitName(ItemMaster.DisplayUnitids)}</p>
+              </div>
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex gap-2 font-semibold">
                   <MapPin className="h-4 w-4" />
@@ -383,7 +460,30 @@ export default function ProductionItemViewDialog({
                 </p>
               )}
             </div>
+            {/* CUSTOM FIELDS */}
 
+            <div className="rounded-lg border p-4">
+              <div className="mb-3 flex items-center gap-2 font-semibold">
+                <FileText className="h-4 w-4" />
+                Custom Fields
+              </div>
+              {Object.keys(customFields).length > 0 && (
+
+                <div className="grid grid-cols-2 gap-4">
+                  {Object.entries(customFields).map(([key, value]) => (
+                    <div key={key} className="rounded-lg border bg-muted/30 p-4">
+                      <div className="mb-2 text-sm font-medium">
+                        {formatCustomFieldLabel(key)}
+                      </div>
+
+                      <div className="break-words text-sm text-muted-foreground">
+                        {formatCustomFieldValue(value)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) || "-"}
+            </div>
             {/* STATUS + DEFAULT */}
 
             <div className="grid grid-cols-2 gap-4">
@@ -426,10 +526,30 @@ export default function ProductionItemViewDialog({
               <div className="rounded-lg border p-4">
                 <div className="mb-2 flex gap-2 font-semibold">
                   <Calendar className="h-4 w-4" />
+                  Created By
+                </div>
+
+                <p className="text-sm">{ItemMaster.createdByName}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="rounded-lg border p-4">
+                <div className="mb-2 flex gap-2 font-semibold">
+                  <Calendar className="h-4 w-4" />
                   Updated Date
                 </div>
 
                 <p className="text-sm">{formatDate(ItemMaster.updatedAt)}</p>
+              </div>
+
+              <div className="rounded-lg border p-4">
+                <div className="mb-2 flex gap-2 font-semibold">
+                  <Calendar className="h-4 w-4" />
+                  Updated By
+                </div>
+
+                <p className="text-sm">{ItemMaster.updatedByName}</p>
               </div>
             </div>
 

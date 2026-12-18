@@ -80,7 +80,10 @@ async function attachUserNames(departments) {
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^\+?[0-9\s\-()]{7,20}$/;
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const isValidUUID = (value) => typeof value === "string" && UUID_REGEX.test(value.trim());
 // Relations returned to the list / edit dialog
 const departmentInclude = {
   roles: { select: { id: true, name: true } },
@@ -312,9 +315,9 @@ export async function GET(request) {
     // ---------------- SINGLE DEPARTMENT ----------------
 
     if (id) {
-      const departmentId = Number(id);
+      const departmentId = id.trim();
 
-      if (!Number.isInteger(departmentId) || departmentId <= 0) {
+      if (!isValidUUID(departmentId)) {
         return NextResponse.json(
           { success: false, message: "Valid department ID is required." },
           { status: 400 },
@@ -611,9 +614,9 @@ export async function PUT(request) {
 
     const body = await request.json();
 
-    const id = Number(body.id);
+    const id = String(body.id || "").trim();
 
-    if (!id || Number.isNaN(id)) {
+    if (!isValidUUID(id)) {
       return NextResponse.json(
         { success: false, message: "Valid department ID is required." },
         { status: 400 },
@@ -765,8 +768,8 @@ export async function PATCH(request) {
     const ids = [
       ...new Set(
         rawIds
-          .map((value) => Number(value))
-          .filter((value) => Number.isInteger(value) && value > 0),
+          .map((value) => String(value).trim())
+          .filter(isValidUUID),
       ),
     ];
 
@@ -891,8 +894,8 @@ export async function DELETE(request) {
     const ids = [
       ...new Set(
         rawIds
-          .map((value) => Number(value))
-          .filter((value) => Number.isInteger(value) && value > 0),
+          .map((value) => String(value).trim())
+          .filter(isValidUUID),
       ),
     ];
 
@@ -923,7 +926,42 @@ export async function DELETE(request) {
         { status: 404 },
       );
     }
+    const departmentIdStrings = existingDepartments.map((department) =>
+      String(department.id),
+    );
 
+    // Production.departmentIds is a String[], so match with hasSome
+    const productions = await prisma.production.findMany({
+      where: {
+        deletedAt: null,
+        departmentIds: { hasSome: departmentIdStrings },
+      },
+      select: { departmentIds: true },
+    });
+
+    if (productions.length > 0) {
+      const usedIds = new Set(
+        productions.flatMap((production) => production.departmentIds),
+      );
+
+      const usedDepartments = existingDepartments
+        .filter((department) => usedIds.has(String(department.id)))
+        .map((department) => department.name);
+
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            usedDepartments.length === 1
+              ? `Cannot delete department because it is already used in Production. Please remove or update the associated Production first.`
+              : `Cannot delete department because it is already used in Production. Please remove or update the associated Production first: ${usedDepartments
+                .map((name) => `"${name}"`)
+                .join(", ")}.`,
+          usedDepartments,
+        },
+        { status: 409 },
+      );
+    }
     const deleteResult = await prisma.department.deleteMany({
       where: { id: { in: existingDepartments.map((item) => item.id) } },
     });

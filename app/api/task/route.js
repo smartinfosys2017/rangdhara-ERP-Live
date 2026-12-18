@@ -141,37 +141,26 @@ function convertIds(value) {
   /*
    * JSON string from FormData.
    */
-  if (typeof value === 'string') {
+  if (typeof value === "string") {
     const trimmed = value.trim();
 
     if (
-      trimmed.startsWith('[') &&
-      trimmed.endsWith(']')
+      trimmed.startsWith("[") &&
+      trimmed.endsWith("]")
     ) {
-      const parsed = safeJsonParse(
-        trimmed,
-        []
-      );
+      const parsed = safeJsonParse(trimmed, []);
 
       if (Array.isArray(parsed)) {
         return parsed
-          .map((item) => Number(item))
-          .filter(
-            (id) =>
-              Number.isInteger(id) &&
-              id > 0
-          );
+          .map((item) => String(item).trim())
+          .filter((id) => id.length > 0);
       }
     }
 
     return trimmed
-      .split(',')
-      .map((item) => Number(item.trim()))
-      .filter(
-        (id) =>
-          Number.isInteger(id) &&
-          id > 0
-      );
+      .split(",")
+      .map((item) => item.trim())
+      .filter((id) => id.length > 0);
   }
 
   /*
@@ -179,12 +168,8 @@ function convertIds(value) {
    */
   if (Array.isArray(value)) {
     return value
-      .map((item) => Number(item))
-      .filter(
-        (id) =>
-          Number.isInteger(id) &&
-          id > 0
-      );
+      .map((item) => String(item).trim())
+      .filter((id) => id.length > 0);
   }
 
   return [];
@@ -457,9 +442,9 @@ export async function GET(request) {
     const idParam = searchParams.get('id');
 
     if (idParam !== null) {
-      const id = Number(idParam);
+      const id = String(idParam);
 
-      if (!Number.isInteger(id) || id <= 0) {
+      if (!(id)) {
         return NextResponse.json(
           {
             success: false,
@@ -517,7 +502,7 @@ export async function GET(request) {
 
       const customValues =
         customData?.values &&
-        typeof customData.values === 'object'
+          typeof customData.values === 'object'
           ? customData.values
           : {};
 
@@ -642,21 +627,21 @@ export async function GET(request) {
 
     const where = search
       ? {
-          OR: [
-            {
-              name: {
-                contains: search,
-                mode: 'insensitive',
-              },
+        OR: [
+          {
+            name: {
+              contains: search,
+              mode: 'insensitive',
             },
-            {
-              description: {
-                contains: search,
-                mode: 'insensitive',
-              },
+          },
+          {
+            description: {
+              contains: search,
+              mode: 'insensitive',
             },
-          ],
-        }
+          },
+        ],
+      }
       : {};
 
     /*
@@ -716,7 +701,7 @@ export async function GET(request) {
 
               custom_field_values:
                 customData?.values &&
-                typeof customData.values ===
+                  typeof customData.values ===
                   'object'
                   ? customData.values
                   : {},
@@ -734,8 +719,8 @@ export async function GET(request) {
     const totalPages =
       total > 0
         ? Math.ceil(
-            total / limit
-          )
+          total / limit
+        )
         : 0;
 
     const hasNextPage =
@@ -1059,7 +1044,7 @@ export async function POST(request) {
 
           description:
             description || '',
-          
+
           /*
           |--------------------------------------------------------------------------
           | Custom Fields JSON
@@ -1252,12 +1237,9 @@ export async function PUT(request) {
     }
 
     const taskId =
-      Number(id);
+      String(id);
 
-    if (
-      !Number.isInteger(taskId) ||
-      taskId <= 0
-    ) {
+    if (!(taskId)) {
       return NextResponse.json(
         {
           success: false,
@@ -1323,7 +1305,7 @@ export async function PUT(request) {
 
     if (
       startDate !==
-        undefined &&
+      undefined &&
       startDate !== ''
     ) {
       parsedStartDate =
@@ -1390,27 +1372,27 @@ export async function PUT(request) {
             isPublic !==
               undefined
               ? parseBoolean(
-                  isPublic,
-                  existing.isPublic
-                )
+                isPublic,
+                existing.isPublic
+              )
               : existing.isPublic,
 
           billable:
             billable !==
               undefined
               ? parseBoolean(
-                  billable,
-                  existing.billable
-                )
+                billable,
+                existing.billable
+              )
               : existing.billable,
 
           visibleToClient:
             visibleToClient !==
               undefined
               ? parseBoolean(
-                  visibleToClient,
-                  existing.visibleToClient
-                )
+                visibleToClient,
+                existing.visibleToClient
+              )
               : existing.visibleToClient,
 
           name:
@@ -1419,11 +1401,11 @@ export async function PUT(request) {
           hourlyRate:
             hourlyRate !==
               undefined &&
-            hourlyRate !== null &&
-            hourlyRate !== ''
+              hourlyRate !== null &&
+              hourlyRate !== ''
               ? Number(
-                  hourlyRate
-                )
+                hourlyRate
+              )
               : existing.hourlyRate,
 
           startDate:
@@ -1435,11 +1417,11 @@ export async function PUT(request) {
           priority:
             priority !==
               undefined &&
-            priority !== null &&
-            priority !== ''
+              priority !== null &&
+              priority !== ''
               ? Number(
-                  priority
-                )
+                priority
+              )
               : existing.priority,
 
           repeatEvery:
@@ -1452,8 +1434,8 @@ export async function PUT(request) {
             repeatEveryCustom !==
               undefined
               ? Number(
-                  repeatEveryCustom || 1
-                )
+                repeatEveryCustom || 1
+              )
               : existing.repeatEveryCustom,
 
           repeatTypeCustom:
@@ -1466,17 +1448,17 @@ export async function PUT(request) {
             cycles !==
               undefined
               ? Number(
-                  cycles || 0
-                )
+                cycles || 0
+              )
               : existing.cycles,
 
           unlimitedCycles:
             unlimitedCycles !==
               undefined
               ? parseBoolean(
-                  unlimitedCycles,
-                  existing.unlimitedCycles
-                )
+                unlimitedCycles,
+                existing.unlimitedCycles
+              )
               : existing.unlimitedCycles,
 
           relType:
@@ -1489,32 +1471,32 @@ export async function PUT(request) {
             relId !==
               undefined
               ? nullableNumber(
-                  relId
-                )
+                relId
+              )
               : existing.relId,
 
           assignees:
             assignees !==
               undefined
               ? convertIds(
-                  assignees
-                )
+                assignees
+              )
               : existing.assignees,
 
           followers:
             followers !==
               undefined
               ? convertIds(
-                  followers
-                )
+                followers
+              )
               : existing.followers,
 
           tags:
             tags !==
               undefined
               ? convertTags(
-                  tags
-                )
+                tags
+              )
               : existing.tags,
 
           description:
@@ -1522,11 +1504,11 @@ export async function PUT(request) {
               undefined
               ? description || ''
               : existing.description,
-           /*
-          |--------------------------------------------------------------------------
-          | Custom Fields JSON
-          |--------------------------------------------------------------------------
-          */
+          /*
+         |--------------------------------------------------------------------------
+         | Custom Fields JSON
+         |--------------------------------------------------------------------------
+         */
 
           customFields:
             finalCustomFields,
@@ -1639,12 +1621,9 @@ export async function DELETE(request) {
     }
 
     const taskId =
-      Number(id);
+      String(id);
 
-    if (
-      !Number.isInteger(taskId) ||
-      taskId <= 0
-    ) {
+    if (!(taskId)) {
       return NextResponse.json(
         {
           success: false,

@@ -458,7 +458,40 @@ const saveFiles = async (files) => {
         throw error;
     }
 };
+// Ids of the Documents root group(s) and every descendant group.
+const getDocumentGroupIds = async (db = prisma) => {
+    const groups = await db.itemGroup.findMany({
+        where: { deletedAt: null },
+        select: { id: true, parentId: true, isDocument: true },
+    });
 
+    const included = new Set(
+        groups
+            .filter((group) => !group.parentId && group.isDocument === true)
+            .map((group) => String(group.id))
+    );
+
+    const queue = [...included];
+
+    while (queue.length > 0) {
+        const parentId = queue.shift();
+
+        for (const group of groups) {
+            const id = String(group.id);
+
+            if (
+                group.parentId &&
+                String(group.parentId) === parentId &&
+                !included.has(id)
+            ) {
+                included.add(id);
+                queue.push(id);
+            }
+        }
+    }
+
+    return [...included];
+};
 /* -------------------------------------------------------------------------- */
 /* ITEM GROUP CATEGORY HELPERS                                                */
 /* -------------------------------------------------------------------------- */
@@ -466,10 +499,14 @@ const saveFiles = async (files) => {
 const getCategoryNames = async (categoryIds) => {
     if (!categoryIds.length) return {};
 
+    const allowedIds = await getDocumentGroupIds();
+    const ids = categoryIds.filter((id) => allowedIds.includes(String(id)));
+
+    if (!ids.length) return {};
+
     const categories = await prisma.itemGroup.findMany({
         where: {
-            id: { in: categoryIds },
-            isDocument: true,
+            id: { in: ids },
             deletedAt: null,
         },
         select: { id: true, groupName: true },
@@ -485,10 +522,17 @@ const validateCategory = async (categoryId) => {
         throw httpError("Document category is required.");
     }
 
+    const allowedIds = await getDocumentGroupIds();
+
+    if (!allowedIds.includes(String(categoryId))) {
+        throw httpError(
+            "Selected document category is not part of the Documents group."
+        );
+    }
+
     const category = await prisma.itemGroup.findFirst({
         where: {
             id: categoryId,
-            isDocument: true,
             deletedAt: null,
             status: true,
         },
@@ -497,7 +541,7 @@ const validateCategory = async (categoryId) => {
 
     if (!category) {
         throw httpError(
-            "Selected document category was not found, is inactive, or is not enabled for documents."
+            "Selected document category was not found or is inactive."
         );
     }
 
@@ -524,7 +568,9 @@ const getDocumentCategories = async (searchParams) => {
     const dir =
         searchParams.get("dir")?.toLowerCase() === "desc" ? "desc" : "asc";
 
-    const where = { deletedAt: null, isDocument: true };
+    const documentGroupIds = await getDocumentGroupIds();
+
+    const where = { deletedAt: null, id: { in: documentGroupIds } };
 
     if (status === "active") where.status = true;
     else if (status === "inactive") where.status = false;

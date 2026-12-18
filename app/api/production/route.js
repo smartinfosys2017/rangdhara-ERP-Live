@@ -101,6 +101,37 @@ const validateQuantity = (value) =>
   Number.isFinite(value) &&
   value > 0;
 
+// Only entered values are stored, keyed by display unit ID.
+const normalizeDisplayQuantities = (value) => {
+  if (value === undefined || value === null) {
+    return {};
+  }
+  if (
+    typeof value !== "object" ||
+    Array.isArray(value)
+  ) {
+    return null;
+  }
+  const normalized = {};
+  for (const [unitId, quantity] of Object.entries(value)) {
+    const key = String(unitId).trim();
+    if (!key) return null;
+    // Empty inputs are optional and are not stored.
+    if (quantity === "" || quantity === null || quantity === undefined) {
+      continue;
+    }
+    const number = Number(quantity);
+    if (!Number.isFinite(number) || number <= 0) {
+      return null;
+    }
+    normalized[key] = number;
+  }
+  return normalized;
+};
+
+const DISPLAY_QUANTITIES_ERROR =
+  "Display quantities must contain valid positive numbers.";
+
 // Same rule as the location route: customFields must be a plain object.
 const isValidCustomFields = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -383,25 +414,31 @@ const findDuplicateProduction = async ({
 // ======================================================
 
 
+
+const getFilterIds = (value) => [
+  ...new Set(
+    String(value || "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean),
+  ),
+];
+
 const getProductionWhere = (searchParams) => {
   const status = searchParams.get("status") || "all";
 
-  const createdBy = searchParams.get("createdBy") || "";
-  const updatedBy = searchParams.get("updatedBy") || "";
+  // Multi-select filters
+  const createdByIds = getFilterIds(searchParams.get("createdBy"));
+  const updatedByIds = getFilterIds(searchParams.get("updatedBy"));
 
-  const shiftId = searchParams.get("shiftId") || "";
-  const machineId = searchParams.get("machineId") || "";
-  const itemId = searchParams.get("itemId") || "";
+  const shiftIds = getFilterIds(searchParams.get("shiftId"));
+  const machineIds = getFilterIds(searchParams.get("machineId"));
+  const machineNumbers = getFilterIds(searchParams.get("machineNumber"));
+  const itemIds = getFilterIds(searchParams.get("itemId"));
 
-  const departmentIds = (searchParams.get("departmentIds") || "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter(Boolean);
-
-  const staffIds = (searchParams.get("staffIds") || "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter(Boolean);
+  // Department and Staff filters
+  const departmentIds = getFilterIds(searchParams.get("departmentIds"));
+  const staffIds = getFilterIds(searchParams.get("staffIds"));
 
   const quantityMin = searchParams.get("quantityMin");
   const quantityMax = searchParams.get("quantityMax");
@@ -439,8 +476,10 @@ const getProductionWhere = (searchParams) => {
       : null;
 
   if (
-    (minQuantity !== null && (!Number.isFinite(minQuantity) || minQuantity < 0)) ||
-    (maxQuantity !== null && (!Number.isFinite(maxQuantity) || maxQuantity < 0))
+    (minQuantity !== null &&
+      (!Number.isFinite(minQuantity) || minQuantity < 0)) ||
+    (maxQuantity !== null &&
+      (!Number.isFinite(maxQuantity) || maxQuantity < 0))
   ) {
     return { error: "Invalid quantity filter." };
   }
@@ -465,10 +504,24 @@ const getProductionWhere = (searchParams) => {
           ? { status: false }
           : {}),
 
-      ...(shiftId ? { shiftId } : {}),
-      ...(machineId ? { machineId } : {}),
-      ...(itemId ? { itemId } : {}),
+      // Multi-select reference filters
+      ...(shiftIds.length
+        ? { shiftId: { in: shiftIds } }
+        : {}),
 
+      ...(machineIds.length
+        ? { machineId: { in: machineIds } }
+        : {}),
+
+      ...(machineNumbers.length
+        ? { machine: { is: { machineNumber: { in: machineNumbers } } } }
+        : {}),
+
+      ...(itemIds.length
+        ? { itemId: { in: itemIds } }
+        : {}),
+
+      // Department and Staff
       ...(departmentIds.length
         ? { departmentIds: { hasSome: departmentIds } }
         : {}),
@@ -477,16 +530,29 @@ const getProductionWhere = (searchParams) => {
         ? { staffIds: { hasSome: staffIds } }
         : {}),
 
+      // Date filters
       ...(productionRange.range
         ? { productionDate: productionRange.range }
         : {}),
 
-      ...(createdRange.range ? { createdAt: createdRange.range } : {}),
-      ...(updatedRange.range ? { updatedAt: updatedRange.range } : {}),
+      ...(createdRange.range
+        ? { createdAt: createdRange.range }
+        : {}),
 
-      ...(createdBy ? { createby: createdBy } : {}),
-      ...(updatedBy ? { updateby: updatedBy } : {}),
+      ...(updatedRange.range
+        ? { updatedAt: updatedRange.range }
+        : {}),
 
+      // Created By / Updated By
+      ...(createdByIds.length
+        ? { createby: { in: createdByIds } }
+        : {}),
+
+      ...(updatedByIds.length
+        ? { updateby: { in: updatedByIds } }
+        : {}),
+
+      // Production quantity
       ...(minQuantity !== null || maxQuantity !== null
         ? {
           productionQuantity: {
@@ -498,7 +564,6 @@ const getProductionWhere = (searchParams) => {
     },
   };
 };
-
 
 // ======================================================
 // SORTING
@@ -549,6 +614,7 @@ const productionSelect = {
   machineId: true,
   itemId: true,
   productionQuantity: true,
+  displayQuantities: true,
   remarks: true,
   customFields: true,
   status: true,
@@ -583,6 +649,7 @@ const productionSelect = {
       ItemName: true,
       SKU: true,
       Unitid: true,
+      DisplayUnitids: true,
     },
   },
 };
@@ -606,7 +673,13 @@ const enrichProductions = async (input) => {
     ...new Set(records.flatMap(getValues).filter(Boolean).map(String)),
   ];
 
-  const unitIds = collect((record) => [record.item?.Unitid]);
+  const unitIds = collect((record) => [
+    record.item?.Unitid,
+    ...(Array.isArray(record.item?.DisplayUnitids)
+      ? record.item.DisplayUnitids
+      : []),
+  ]);
+
   const departmentIds = collect((record) => record.departmentIds || []);
   const staffIds = collect((record) => record.staffIds || []);
   const userIds = collect((record) => [record.createby, record.updateby]);
@@ -676,10 +749,25 @@ const enrichProductions = async (input) => {
       ? unitMap.get(String(record.item.Unitid)) || null
       : null;
 
+    const displayUnits = Array.isArray(record.item?.DisplayUnitids)
+      ? record.item.DisplayUnitids
+        .map((id) => unitMap.get(String(id)))
+        .filter(Boolean)
+      : [];
+
     return {
       ...record,
       unit,
-      ...(record.item ? { item: { ...record.item, unit } } : {}),
+      displayUnits,
+      ...(record.item
+        ? {
+          item: {
+            ...record.item,
+            unit,
+            displayUnits,
+          },
+        }
+        : {}),
       departmentNames: (record.departmentIds || [])
         .map((id) => departmentMap.get(String(id)))
         .filter(Boolean),
@@ -894,6 +982,7 @@ export async function GET(request) {
             ItemName: true,
             SKU: true,
             Unitid: true,
+            DisplayUnitids: true,
             ItemGroupid: true,
             Machineid: true,
           },
@@ -1153,6 +1242,7 @@ export async function GET(request) {
         { item: { is: { ItemName: contains } } },
         { item: { is: { SKU: contains } } },
         { machine: { is: { machineName: contains } } },
+        { machine: { is: { machineNumber: contains } } },
         { shift: { is: { name: contains } } },
         { id: { in: customFieldIds } },
         ...(departmentIds.length ? [{ departmentIds: { hasSome: departmentIds } }] : []),
@@ -1219,6 +1309,13 @@ const createBulkProductions = async ({ request, entries, user }) => {
 
       const productionQuantity = body.productionQuantity;
 
+      const displayQuantities = normalizeDisplayQuantities(
+        body.displayQuantities,
+      );
+
+      if (displayQuantities === null) {
+        throw new Error(DISPLAY_QUANTITIES_ERROR);
+      }
       if (body.status !== undefined && typeof body.status !== "boolean") {
         throw new Error("A valid status (true or false) is required.");
       }
@@ -1291,6 +1388,7 @@ const createBulkProductions = async ({ request, entries, user }) => {
           machineId,
           itemId,
           productionQuantity,
+          displayQuantities,
           remarks: body.remarks
             ? String(body.remarks).trim() || null
             : null,
@@ -1398,6 +1496,14 @@ export async function POST(request) {
 
     const productionQuantity = body.productionQuantity;
 
+    const displayQuantities = normalizeDisplayQuantities(
+      body.displayQuantities,
+    );
+
+    if (displayQuantities === null) {
+      return fail(DISPLAY_QUANTITIES_ERROR);
+    }
+
     const validationError = validateProductionRequiredFields({
       itemId,
       shiftId,
@@ -1469,6 +1575,7 @@ export async function POST(request) {
         machineId,
         itemId,
         productionQuantity,
+        displayQuantities,
         remarks: body.remarks ? String(body.remarks).trim() || null : null,
         status: body.status ?? true,
         lastSyncAt: new Date(),
@@ -1534,6 +1641,7 @@ export async function PUT(request) {
         machineId: true,
         itemId: true,
         productionQuantity: true,
+        displayQuantities: true,
         departmentIds: true,
         staffIds: true,
       },
@@ -1569,6 +1677,18 @@ export async function PUT(request) {
       updateData.productionQuantity = body.productionQuantity;
     }
 
+    // Display Quantities (optional)
+    if (body.displayQuantities !== undefined) {
+      const displayQuantities = normalizeDisplayQuantities(
+        body.displayQuantities,
+      );
+
+      if (displayQuantities === null) {
+        return fail(DISPLAY_QUANTITIES_ERROR);
+      }
+
+      updateData.displayQuantities = displayQuantities;
+    }
     // Remarks
     if (body.remarks !== undefined) {
       updateData.remarks = body.remarks

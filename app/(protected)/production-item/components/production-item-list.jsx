@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import { getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import * as XLSX from "xlsx";
 import {
+    Bookmark,
     CheckCircle,
     Copy,
     Ellipsis,
@@ -31,6 +32,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 import { Card, CardFooter, CardHeader, CardTable } from "@/components/ui/card";
 import { DataGrid } from "@/components/ui/data-grid";
@@ -59,8 +61,7 @@ import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // ---------------------------------------------------------------------------
-// ADJUST THESE PATHS to the folder where your Item Master components live.
-// These dialogs/sheets are reused as-is so no other file has to change.
+// ADJUST THESE PATHS to the folder where your Production Item components live.
 // ---------------------------------------------------------------------------
 import ProductionItemAddDialog from "./production-item-add-dialog";
 import ProductionItemEditDialog from "./production-item-edit-dialog";
@@ -70,14 +71,19 @@ import ProductionItemDeleteDialog from "./production-item-delete-dialog";
 import { ProductionItemClientFiltersSheet } from "./sheet/filters-sheet";
 import ProductionItemActiveDialog from "./production-item-active-dialog";
 import ProductionItemInactiveDialog from "./production-item-inactive-dialog";
+import ReportTemplateDialog from "./report-template-dialog";
 
 // ===========================================================================
 // CONFIG
 // ===========================================================================
 
-const API_URL = "/api/production-item";
+const API_URL = "/api/inventory/item-master";
 const QUERY_KEY = "production-item";
 const PAGE_URL = "/production-item";
+
+// Report templates are stored per module, so production templates stay
+// separate from the Item Master templates ("Item").
+const REPORT_MODULE = "Production Item";
 
 // ===========================================================================
 // HELPERS
@@ -172,11 +178,12 @@ const parseCustomFields = (value) => {
     return typeof value === "object" && !Array.isArray(value) ? value : {};
 };
 
-const formatCustomFieldLabel = (key) =>
-    String(key)
+const formatCustomFieldLabel = (key) => {
+    return String(key)
         .replace(/([A-Z])/g, " $1")
         .replace(/[_-]/g, " ")
         .replace(/\b\w/g, (char) => char.toUpperCase());
+};
 
 const formatCustomFieldValue = (value) => {
     if (value === null || value === undefined || value === "") return "-";
@@ -212,41 +219,43 @@ const getBrandRestockLevels = (item) => {
         .join(" | ");
 };
 
-// One definition drives BOTH the Excel export and the print report
 // One definition drives BOTH Excel export and Print report
-const getReportColumns = (customFieldKeys = []) => [
-    ["ID", (i) => i.id || ""],
-    ["Item Name", (i) => i.ItemName || "-"],
-    ["SKU", (i) => i.SKU || "-"],
-    ["Barcode", (i) => i.Barcode || "-"],
-    ["Unit (Abbreviation)", (i) => i.UnitName || i.unitName || "-"],
-    ["Item Group", (i) => i.GroupName || "-"],
-    ["Opening Balance", (i) => i.openingBalance ?? 0],
-    ["Warehouse", (i) => i.WarehouseName || "-"],
-    ["Machine", (i) => i.MachineName || "-"],
-    ["Item Condition", (i) => i.ItemConditionName || "-"],
-    ["Brand / Manufacturer", getBrandNames],
-    ["Brand Wise Restock Level", getBrandRestockLevels],
-    ["Restock Level Type", (i) => i.RestockLevelType || "-"],
-    ["Applicable for Restock", (i) => getYesNo(i.ApplicableForRelocateLevel)],
-    ["Item Restock Level", (i) => (i.ApplicableForRelocateLevel ? i.RelocateLevel || "-" : "-")],
-    ["Rate (₹)", (i) => i.rather ?? "-"],
-    ["Tax 1", (i) => i.Tax1 ?? "-"],
-    ["Tax 2", (i) => i.Tax2 ?? "-"],
-    ["Description", (i) => i.Description || "-"],
-    ["Default", (i) => getYesNo(i.isDefault)],
+const getReportColumns = (customFieldKeys = [], getDisplayUnitName = () => "-") => [
+    ["id", "ID", (i) => i.id || ""],
+    ["ItemName", "Item Name", (i) => i.ItemName || "-"],
+    ["SKU", "SKU", (i) => i.SKU || "-"],
+    ["Barcode", "Barcode", (i) => i.Barcode || "-"],
+    ["UnitName", "Unit", (i) => i.UnitName || i.unitName || "-"],
+    ["DisplayUnitids", "Display Units", (i) => getDisplayUnitName(i.DisplayUnitids)],
+    ["GroupName", "Item Group", (i) => i.GroupName || "-"],
+    ["openingBalance", "Opening Balance", (i) => i.openingBalance ?? 0],
+    ["WarehouseName", "Warehouse", (i) => i.WarehouseName || "-"],
+    ["MachineName", "Machine", (i) => i.MachineName || "-"],
+    ["ItemConditionName", "Item Condition", (i) => i.ItemConditionName || "-"],
+    ["brands", "Brand / Manufacturer", getBrandNames],
+    ["brandRestockLevels", "Brand Wise Restock Level", getBrandRestockLevels],
+    ["RestockLevelType", "Restock Level Type", (i) => i.RestockLevelType || "-"],
+    ["ApplicableForRelocateLevel", "Applicable for Restock", (i) => getYesNo(i.ApplicableForRelocateLevel)],
+    ["RelocateLevel", "Item Restock Level", (i) => (
+        i.ApplicableForRelocateLevel ? i.RelocateLevel || "-" : "-"
+    )],
+    ["rather", "Rate (₹)", (i) => i.rather ?? "-"],
+    ["Tax1", "Tax 1", (i) => i.Tax1 ?? "-"],
+    ["Tax2", "Tax 2", (i) => i.Tax2 ?? "-"],
+    ["Description", "Description", (i) => i.Description || "-"],
+    ["isDefault", "Default", (i) => getYesNo(i.isDefault)],
 
-    // Dynamic custom fields before Status
     ...customFieldKeys.map((key) => [
+        `customFields.${key}`,
         formatCustomFieldLabel(key),
         (i) => formatCustomFieldValue(parseCustomFields(i.customFields)[key]),
     ]),
 
-    ["Status", (i) => (i.status ? "Active" : "Inactive")],
-    ["Created By", (i) => i.createdByName || i.createby || "-"],
-    ["Created Date", (i) => formatDate(i.createdAt)],
-    ["Updated By", (i) => i.updatedByName || i.updateby || "-"],
-    ["Updated Date", (i) => formatDate(i.updatedAt)],
+    ["status", "Status", (i) => (i.status ? "Active" : "Inactive")],
+    ["createby", "Created By", (i) => i.createdByName || i.createby || "-"],
+    ["createdAt", "Created Date", (i) => formatDate(i.createdAt)],
+    ["updateby", "Updated By", (i) => i.updatedByName || i.updateby || "-"],
+    ["updatedAt", "Updated Date", (i) => formatDate(i.updatedAt)],
 ];
 
 const escapeHtml = (value) =>
@@ -289,6 +298,7 @@ export default function ProductionItemList() {
     const [sorting, setSorting] = useState([{ id: "ItemName", desc: false }]);
 
     // SEARCH AND FILTERS
+    const [columnVisibility, setColumnVisibility] = useState({});
     const [searchInput, setSearchInput] = useState("");
     const [searchQuery, setSearchQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState("all");
@@ -351,9 +361,104 @@ export default function ProductionItemList() {
     const [activeDialogOpen, setActiveDialogOpen] = useState(false);
     const [inactiveDialogOpen, setInactiveDialogOpen] = useState(false);
 
+    // LOOKUPS
+    const [units, setUnits] = useState([]);
+    const [unitsLoaded, setUnitsLoaded] = useState(false);
+    const [groups, setGroups] = useState([]);
+
+    // REPORT TEMPLATES
+    const [reportDialogOpen, setReportDialogOpen] = useState(false);
+    const [reportDraftFilters, setReportDraftFilters] = useState(null);
+    const [activeReportTemplate, setActiveReportTemplate] = useState(null);
+    const [deletingReportId, setDeletingReportId] = useState(null);
+    const defaultTemplateAppliedRef = useRef(false);
+
+    const getUnitName = useCallback((id) => {
+        const unit = units.find(
+            (item) => String(item.id) === String(id)
+        );
+
+        if (!unit) return "-";
+
+        return unit.abbreviation
+            ? `${unit.unitName} (${unit.abbreviation})`
+            : unit.unitName || "-";
+    }, [units]);
+
+    const getDisplayUnitName = useCallback((ids) => {
+        if (!Array.isArray(ids) || !ids.length) return "-";
+
+        return ids
+            .map(getUnitName)
+            .filter((name) => name !== "-")
+            .join(", ") || "-";
+    }, [getUnitName]);
+
     const refreshItems = useCallback(async () => {
         await queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
     }, [queryClient]);
+
+    // -------------------------------------------------------------------------
+    // LOOKUPS: UNITS AND ITEM GROUPS
+    // -------------------------------------------------------------------------
+    useEffect(() => {
+        const loadUnits = async () => {
+            try {
+                const response = await apiFetch("/api/inventory/unit?limit=10000");
+                const result = await response.json();
+
+                if (!response.ok || !result.success) {
+                    throw new Error(result.message || "Failed to load units.");
+                }
+
+                setUnits(result.data || []);
+            } catch (error) {
+                console.error("LOAD UNITS ERROR:", error);
+            } finally {
+                setUnitsLoaded(true);
+            }
+        };
+
+        loadUnits();
+    }, []);
+
+    // Item groups are used for the "Item Group" filter badge label
+    const loadGroupNames = useCallback(async () => {
+        try {
+            const response = await apiFetch("/api/inventory/item-groups?limit=10000");
+            const result = await response.json().catch(() => ({}));
+
+            if (!response.ok || result.success === false) {
+                throw new Error(result.message || "Failed to load item groups");
+            }
+
+            const groupList = Array.isArray(result.data)
+                ? result.data
+                : Array.isArray(result.data?.groups)
+                    ? result.data.groups
+                    : [];
+
+            const uniqueGroups = [
+                ...new Map(
+                    groupList
+                        .filter((group) => group.id && group.groupName?.trim())
+                        .map((group) => [
+                            group.id,
+                            { id: group.id, groupName: group.groupName.trim() },
+                        ]),
+                ).values(),
+            ].sort((a, b) => a.groupName.localeCompare(b.groupName));
+
+            setGroups(uniqueGroups);
+        } catch (error) {
+            console.error("LOAD GROUP NAMES ERROR:", error);
+            setGroups([]);
+        }
+    }, []);
+
+    useEffect(() => {
+        loadGroupNames();
+    }, [loadGroupNames]);
 
     // -------------------------------------------------------------------------
     // SYNC AND CONNECTION
@@ -382,7 +487,10 @@ export default function ProductionItemList() {
             if (!response.ok || !result.success) {
                 throw new Error(result?.message || "Inventory sync failed");
             }
-
+            if (result.totalFailed > 0) {
+                console.warn("INVENTORY SYNC FAILURES", result.localToLive, result.liveToLocal);
+                showErrorToast(`${result.totalFailed} record(s) failed to sync. See the browser console.`);
+            }
             window.dispatchEvent(new CustomEvent("notifications-refresh"));
             return result;
         } catch (error) {
@@ -421,7 +529,9 @@ export default function ProductionItemList() {
     // DATA LOADING
     // -------------------------------------------------------------------------
 
-    // The table and the reports share the same filter parameters
+    // The table and the reports share the same filter parameters.
+    // isProduction=true is the ONLY difference from Item Master: the API then
+    // limits results to Production item groups and their child groups.
     const buildListParams = useCallback(
         ({ page, limit }) => {
             const params = new URLSearchParams({
@@ -435,6 +545,7 @@ export default function ProductionItemList() {
                 updatedTo,
                 sort: sorting?.[0]?.id || "createdAt",
                 dir: sorting?.[0]?.desc ? "desc" : "asc",
+                isProduction: "true",
                 applicableForRestockLevel: restockFilter,
             });
 
@@ -516,19 +627,448 @@ export default function ProductionItemList() {
     const items = useMemo(() => data?.data || [], [data]);
     const totalRecords = Number(data?.pagination?.total || 0);
 
+    // ---------- Saved report templates ----------
+    const { data: reportTemplatesData } = useQuery({
+        queryKey: ["report-templates", REPORT_MODULE],
+        queryFn: async () => {
+            const response = await apiFetch(
+                `/api/inventory/report?moduleName=${encodeURIComponent(REPORT_MODULE)}`,
+            );
+            const result = await response.json();
+
+            if (!response.ok || !result.success) {
+                throw new Error(result.message || "Failed to load report templates.");
+            }
+
+            return result.data || [];
+        },
+        staleTime: 30000,
+    });
+
+    const reportTemplates = useMemo(
+        () => reportTemplatesData || [],
+        [reportTemplatesData],
+    );
+
+    // ---------- Users for Created By / Updated By labels ----------
+    const { data: filterUsersData } = useQuery({
+        queryKey: ["inventory-filter-users"],
+        queryFn: async () => {
+            const response = await apiFetch("/api/inventory/filter-users");
+            const result = await response.json();
+
+            if (!response.ok || !result.success) return [];
+
+            return result.data || [];
+        },
+        enabled: Boolean(reportDialogOpen || createdBy || updatedBy),
+        staleTime: 60000,
+    });
+
+    const filterUserLabels = useMemo(() => {
+        const labels = {};
+        (filterUsersData || []).forEach((user) => {
+            if (user?.id) {
+                labels[String(user.id)] = user.name || user.email || String(user.id);
+            }
+        });
+        return labels;
+    }, [filterUsersData]);
+
+    // -------------------------------------------------------------------------
+    // SELECTION
+    // -------------------------------------------------------------------------
+
+    const toggleRowSelection = useCallback((id) => {
+        const normalizedId = String(id);
+
+        setSelectedIds((prev) =>
+            prev.includes(normalizedId)
+                ? prev.filter((value) => value !== normalizedId)
+                : [...prev, normalizedId],
+        );
+    }, []);
+
+    const currentPageIds = useMemo(
+        () => items.map((item) => String(item.id)),
+        [items],
+    );
+
+    const allCurrentPageSelected =
+        currentPageIds.length > 0 &&
+        currentPageIds.every((id) => selectedIds.includes(id));
+
+    const toggleCurrentPageSelection = useCallback(() => {
+        setSelectedIds((prev) =>
+            allCurrentPageSelected
+                ? prev.filter((id) => !currentPageIds.includes(id))
+                : [...new Set([...prev, ...currentPageIds])],
+        );
+    }, [allCurrentPageSelected, currentPageIds]);
+
     // Custom field columns are built from the keys found on the current page
     const customFieldKeys = useMemo(() => {
         const keys = new Set();
+
         items.forEach((item) => {
-            Object.keys(parseCustomFields(item.customFields)).forEach((key) => keys.add(key));
+            Object.keys(parseCustomFields(item.customFields)).forEach((key) =>
+                keys.add(key),
+            );
         });
+
         return Array.from(keys);
     }, [items]);
 
-    const currentPageIds = useMemo(() => items.map((item) => String(item.id)), [items]);
+    const handleDelete = useCallback((item) => {
+        setSelectedItem(item);
+        setDeleteDialogOpen(true);
+    }, []);
+    const getExistingItemNames = useCallback(async () => {
+        const params = new URLSearchParams({ page: "1", limit: "10000", sort: "createdAt", dir: "desc" });
+        const response = await apiFetch(`${API_URL}?${params.toString()}`);
+        const result = await response.json().catch(() => ({}));
 
-    const allCurrentPageSelected =
-        currentPageIds.length > 0 && currentPageIds.every((id) => selectedIds.includes(id));
+        if (!response.ok || !result.success) {
+            throw new Error(result?.message || "Unable to check existing item names.");
+        }
+
+        return new Set((result.data || []).map((item) => String(item.ItemName || "").trim().toLowerCase()));
+    }, []);
+    const handleCopyItem = useCallback(
+        async (item) => {
+            try {
+                const originalName = String(item.ItemName || "").trim();
+
+                if (!originalName) {
+                    showErrorToast("The original item name is empty.");
+                    return;
+                }
+
+                const existingNames = await getExistingItemNames();
+
+                let copiedName = `${originalName} (Copy)`;
+                let counter = 2;
+
+                while (existingNames.has(copiedName.toLowerCase())) {
+                    copiedName = `${originalName} (Copy ${counter})`;
+                    counter += 1;
+                }
+
+                setCopySourceItem(item);
+                setCopyItemName(copiedName);
+                setCopyDialogOpen(true);
+            } catch (error) {
+                console.error("OPEN COPY DIALOG ERROR", error);
+                showErrorToast(error.message || "Unable to open copy dialog.");
+            }
+        },
+        [getExistingItemNames],
+    );
+
+    const handleToggleStatus = useCallback(
+        async (item) => {
+            const nextStatus = !Boolean(item.status);
+
+            try {
+                const response = await apiFetch(API_URL, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ id: item.id, status: nextStatus }),
+                });
+
+                const result = await response.json().catch(() => ({}));
+
+                if (!response.ok || !result.success) throw new Error(result?.message || "Status update failed");
+
+                showSuccessToast(`${item.ItemName} marked ${nextStatus ? "active" : "inactive"}`);
+                await refreshItems();
+                await syncInventory();
+            } catch (error) {
+                console.error("PRODUCTION ITEM STATUS ERROR", error);
+                showErrorToast(error.message || "Status update failed");
+            }
+        },
+        [refreshItems, syncInventory],
+    );
+
+    // Shared menu items: used by both the "..." button menu and the right-click menu
+    const renderRowActionItems = useCallback(
+        (item) => (
+            <>
+                {canView && (
+                    <DropdownMenuItem
+                        onClick={() => {
+                            setSelectedItem(item);
+                            setViewDialogOpen(true);
+                        }}
+                    >
+                        <Eye className="mr-2 size-4" />
+                        View
+                    </DropdownMenuItem>
+                )}
+
+                {canEdit && (
+                    <DropdownMenuItem
+                        onClick={() => {
+                            setSelectedItem(item);
+                            setEditDialogOpen(true);
+                        }}
+                    >
+                        <Pencil className="mr-2 size-4" />
+                        Edit
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem onClick={() => handleCopyItem(item)}>
+                        <Copy className="mr-2 size-4" />
+                        Copy
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem onClick={() => handleToggleStatus(item)}>
+                        {item.status ? (
+                            <XCircle className="mr-2 size-4" />
+                        ) : (
+                            <CheckCircle className="mr-2 size-4" />
+                        )}
+                        Mark {item.status ? "Inactive" : "Active"}
+                    </DropdownMenuItem>
+                )}
+
+                {canDelete && (
+                    <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" onClick={() => handleDelete(item)}>
+                            <Trash2 className="mr-2 size-4" />
+                            Delete
+                        </DropdownMenuItem>
+                    </>
+                )}
+            </>
+        ),
+        [
+            canView,
+            canEdit,
+            canManage,
+            canDelete,
+            handleDelete,
+            handleCopyItem,
+            handleToggleStatus,
+        ],
+    );
+
+    // -------------------------------------------------------------------------
+    // TABLE COLUMNS
+    // -------------------------------------------------------------------------
+
+    const columns = useMemo(
+        () => [
+            {
+                id: "select",
+                header: () => (
+                    <Checkbox
+                        aria-label="Select all rows on this page"
+                        checked={allCurrentPageSelected}
+                        onClick={(event) => event.stopPropagation()}
+                        onCheckedChange={() => toggleCurrentPageSelection()}
+                        disabled={!items.length || bulkLoading}
+                    />
+                ),
+                cell: ({ row }) => {
+                    const id = String(row.original.id);
+
+                    return (
+                        <Checkbox
+                            aria-label={`Select ${row.original.ItemName}`}
+                            checked={selectedIds.includes(id)}
+                            onClick={(event) => event.stopPropagation()}
+                            onCheckedChange={() => toggleRowSelection(id)}
+                            disabled={bulkLoading}
+                        />
+                    );
+                },
+                size: 48,
+                enableSorting: false,
+                enableHiding: false,
+            },
+            textColumn("id", "ID", 110, (i) => {
+                const id = getDisplayValue(i.id);
+                return <span>#{id.length > 8 ? id.substring(0, 8) : id}</span>;
+            }),
+            textColumn("ItemName", "Item Name", 220, (i) => (
+                <span className="font-medium">{i.ItemName || "-"}</span>
+            )),
+            textColumn("SKU", "SKU", 140, (i) => <span>{getDisplayValue(i.SKU)}</span>),
+            textColumn("Barcode", "Barcode", 150, (i) => <span>{getDisplayValue(i.Barcode)}</span>),
+            textColumn("UnitName", "Unit", 160, (i) => (
+                <span>{i.UnitName || i.unitName || "-"}</span>
+            )),
+            textColumn(
+                "DisplayUnitids",
+                "Display Units",
+                220,
+                (i) => {
+                    const displayUnits = Array.isArray(i.DisplayUnitids)
+                        ? i.DisplayUnitids.map(getUnitName).filter((name) => name !== "-")
+                        : [];
+
+                    const visibleUnits = displayUnits.slice(0, 3);
+                    const remainingCount = displayUnits.length - 3;
+
+                    return (
+                        <span className="block max-w-[260px] whitespace-normal">
+                            {displayUnits.length ? (
+                                <>
+                                    {visibleUnits.join(", ")}
+                                    {remainingCount > 0 && (
+                                        <span
+                                            className="ml-1 cursor-pointer text-primary font-medium"
+                                            title={displayUnits.slice(3).join(", ")}
+                                        >
+                                            {remainingCount} more
+                                        </span>
+                                    )}
+                                </>
+                            ) : (
+                                "-"
+                            )}
+                        </span>
+                    );
+                },
+                { enableSorting: false },
+            ),
+            textColumn("GroupName", "Item Group", 160, (i) => <span>{i.GroupName || "-"}</span>),
+            textColumn("openingBalance", "Opening Balance", 140, (i) => (
+                <span>{i.openingBalance ?? 0}</span>
+            )),
+            textColumn("WarehouseName", "Warehouse", 160, (i) => <span>{i.WarehouseName || "-"}</span>),
+            textColumn("MachineName", "Machine", 160, (i) => <span>{i.MachineName || "-"}</span>),
+            textColumn("ItemConditionName", "Item Condition", 160, (i) => (
+                <span>{i.ItemConditionName || "-"}</span>
+            )),
+            textColumn(
+                "brands",
+                "Brand / Manufacturer",
+                260,
+                (i) => <span className="block max-w-[300px] whitespace-normal">{getBrandNames(i)}</span>,
+                { enableSorting: false },
+            ),
+            textColumn(
+                "brandRestockLevels",
+                "Brand Wise Restock Level",
+                320,
+                (i) => (
+                    <span className="block max-w-[360px] whitespace-normal">{getBrandRestockLevels(i)}</span>
+                ),
+                { enableSorting: false },
+            ),
+            textColumn("RestockLevelType", "Restock Level Type", 160, (i) => (
+                <span>{getDisplayValue(i.RestockLevelType)}</span>
+            )),
+            textColumn("ApplicableForRelocateLevel", "Applicable for Restock", 180, (i) => (
+                <span>{getYesNo(i.ApplicableForRelocateLevel)}</span>
+            )),
+            textColumn("RelocateLevel", "Item Restock Level", 150, (i) => (
+                <span>{i.ApplicableForRelocateLevel ? getDisplayValue(i.RelocateLevel) : "-"}</span>
+            )),
+            textColumn("rather", "Rate (₹)", 120, (i) => (
+                <span className="font-medium">{i.rather ?? "-"}</span>
+            )),
+            textColumn("Tax1", "Tax 1", 100, (i) => <span>{getDisplayValue(i.Tax1)}</span>),
+            textColumn("Tax2", "Tax 2", 100, (i) => <span>{getDisplayValue(i.Tax2)}</span>),
+            textColumn("Description", "Description", 280, (i) => (
+                <span className="block max-w-[350px] truncate" title={i.Description || ""}>
+                    {i.Description || "-"}
+                </span>
+            )),
+            textColumn("isDefault", "Default", 100, (i) => <span>{getYesNo(i.isDefault)}</span>),
+
+            // Dynamic custom field columns
+            ...customFieldKeys.map((key) => ({
+                id: `customFields.${key}`,
+                accessorFn: (row) => parseCustomFields(row.customFields)[key],
+                header: ({ column }) => (
+                    <DataGridColumnHeader title={formatCustomFieldLabel(key)} column={column} visibility />
+                ),
+                meta: { headerTitle: formatCustomFieldLabel(key) },
+                cell: ({ row }) => {
+                    const value = formatCustomFieldValue(parseCustomFields(row.original.customFields)[key]);
+
+                    return (
+                        <span className="block max-w-[220px] truncate" title={value}>
+                            {value}
+                        </span>
+                    );
+                },
+                size: 180,
+                enableSorting: false,
+            })),
+            textColumn("status", "Status", 110, (i) => (
+                <span className={i.status ? "font-medium text-green-600" : "font-medium text-red-600"}>
+                    {i.status ? "Active" : "Inactive"}
+                </span>
+            )),
+            textColumn("createdAt", "Created Date", 150, (i) => formatDate(i.createdAt)),
+            textColumn(
+                "createby",
+                "Created By",
+                170,
+                (i) => <span>{getDisplayValue(i.createdByName || i.createby)}</span>,
+            ),
+            textColumn("updatedAt", "Updated Date", 150, (i) => formatDate(i.updatedAt)),
+            textColumn(
+                "updateby",
+                "Updated By",
+                170,
+                (i) => <span>{getDisplayValue(i.updatedByName || i.updateby)}</span>,
+            ),
+            {
+                id: "actions",
+                header: "Actions",
+                cell: ({ row }) => {
+                    const item = row.original;
+
+                    return (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    type="button"
+                                    mode="icon"
+                                    variant="ghost"
+                                    className="h-7 w-7"
+                                    aria-label={`Actions for ${item.ItemName}`}
+                                >
+                                    <Ellipsis />
+                                </Button>
+                            </DropdownMenuTrigger>
+
+                            <DropdownMenuContent side="bottom" align="end">
+                                {renderRowActionItems(item)}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    );
+                },
+                size: 75,
+                enableSorting: false,
+                enableResizing: false,
+                enableHiding: false,
+                meta: { skeleton: <Skeleton className="size-5" /> },
+            },
+        ],
+        [
+            allCurrentPageSelected,
+            getUnitName,
+            items.length,
+            selectedIds,
+            bulkLoading,
+            toggleCurrentPageSelection,
+            toggleRowSelection,
+            customFieldKeys,
+            renderRowActionItems,
+        ],
+    );
 
     // -------------------------------------------------------------------------
     // REPORTS: EXPORT, PRINT
@@ -551,68 +1091,154 @@ export default function ProductionItemList() {
         return result.data || [];
     }, [selectedIds, items, buildListParams]);
 
-    const getReportCustomFieldKeys = (rows) => [
+    const getReportCustomFieldKeys = useCallback((rows) => [
         ...new Set(
             rows.flatMap((item) =>
                 Object.keys(parseCustomFields(item.customFields))
             )
         ),
-    ];
+    ], []);
 
-    const buildExcel = useCallback((rowsData) => {
-        const reportCustomFieldKeys = getReportCustomFieldKeys(rowsData);
-        const reportColumns = getReportColumns(reportCustomFieldKeys);
+    const visibleColumnIds = useMemo(() => {
+        return columns
+            .map((col) => col.id || col.accessorKey)
+            .filter(
+                (id) =>
+                    id &&
+                    id !== "select" &&
+                    id !== "actions" &&
+                    columnVisibility[id] !== false,
+            );
+    }, [columns, columnVisibility]);
 
-        const rows = rowsData.map((item) =>
-            Object.fromEntries(
-                reportColumns.map(([header, get]) => [
-                    header,
-                    get(item),
-                ])
-            )
-        );
+    const getVisibleReportColumns = useCallback(
+        (rows) => {
+            const customKeys = getReportCustomFieldKeys(rows);
 
-        const worksheet = XLSX.utils.json_to_sheet(rows);
+            const reportColumns = getReportColumns(
+                customKeys,
+                getDisplayUnitName,
+            );
 
-        worksheet["!cols"] = reportColumns.map(([header]) => ({
-            wch: Math.max(14, Math.min(40, header.length + 6)),
-        }));
+            const visibleSet = new Set(visibleColumnIds);
 
-        const workbook = XLSX.utils.book_new();
+            return reportColumns.filter(([columnId]) =>
+                visibleSet.has(columnId)
+            );
+        },
+        [
+            getReportCustomFieldKeys,
+            getDisplayUnitName,
+            visibleColumnIds,
+        ],
+    );
 
-        XLSX.utils.book_append_sheet(
-            workbook,
-            worksheet,
-            "Production Items"
-        );
+    const buildExcel = useCallback(
+        (rowsData) => {
+            const reportColumns = getVisibleReportColumns(rowsData);
 
-        return workbook;
-    }, []);
+            if (!reportColumns.length) {
+                throw new Error("No visible columns available for export.");
+            }
+
+            const headers = reportColumns.map(([, header]) => header);
+
+            const excelRows = rowsData.map((item) =>
+                reportColumns.map(([, , getValue]) => {
+                    const value = getValue(item);
+
+                    return value === null || value === undefined ? "" : value;
+                })
+            );
+
+            // Explicitly create the header row and data rows.
+            const worksheet = XLSX.utils.aoa_to_sheet([
+                headers,
+                ...excelRows,
+            ]);
+
+            worksheet["!cols"] = headers.map((header, index) => {
+                const maxDataLength = Math.max(
+                    String(header).length,
+                    ...excelRows.map((row) =>
+                        String(row[index] ?? "").length
+                    ),
+                );
+
+                return {
+                    wch: Math.max(14, Math.min(40, maxDataLength + 3)),
+                };
+            });
+
+            const workbook = XLSX.utils.book_new();
+
+            XLSX.utils.book_append_sheet(
+                workbook,
+                worksheet,
+                "Production Items",
+            );
+
+            return workbook;
+        },
+        [getVisibleReportColumns],
+    );
 
     const handleExportExcel = useCallback(async () => {
+        if (!unitsLoaded) {
+            showErrorToast("Please wait. Units are still loading.");
+            return;
+        }
+
         try {
-            toast.loading("Preparing Excel export...", { id: "production-item-export" });
+            toast.loading("Preparing Excel export...", {
+                id: "production-item-export",
+            });
 
             const rows = await getReportRows();
 
             if (!rows.length) {
-                toast.dismiss("production-item-export");
-                showErrorToast("No production items to export");
-                return;
+                throw new Error("No production items to export.");
             }
 
-            XLSX.writeFile(buildExcel(rows), "production-item.xlsx");
+            const reportColumns = getVisibleReportColumns(rows);
+
+            if (!reportColumns.length) {
+                throw new Error("Please select at least one column to export.");
+            }
+
+            const workbook = buildExcel(rows);
+
+            XLSX.writeFile(workbook, "production-item.xlsx", {
+                compression: true,
+            });
 
             toast.dismiss("production-item-export");
-            showSuccessToast(`${rows.length} production item(s) exported`);
+
+            showSuccessToast(
+                `${rows.length} production item(s) exported successfully.`,
+            );
         } catch (error) {
-            console.error("PRODUCTION ITEM EXPORT ERROR", error);
+            console.error("PRODUCTION ITEM EXPORT ERROR:", error);
+
             toast.dismiss("production-item-export");
-            showErrorToast(error.message || "Excel export failed");
+
+            showErrorToast(
+                error?.message || "Excel export failed.",
+            );
         }
-    }, [getReportRows, buildExcel]);
+    }, [
+        unitsLoaded,
+        getReportRows,
+        getVisibleReportColumns,
+        buildExcel,
+    ]);
 
     const handlePrint = useCallback(async () => {
+        if (!unitsLoaded) {
+            showErrorToast("Please wait. Units are still loading.");
+            return;
+        }
+
         const printWindow = window.open("", "_blank", "width=1200,height=800");
 
         if (!printWindow) {
@@ -626,70 +1252,134 @@ export default function ProductionItemList() {
 
         try {
             const rows = await getReportRows();
-            const reportCustomFieldKeys = getReportCustomFieldKeys(rows);
-            const reportColumns = getReportColumns(reportCustomFieldKeys);
+
             if (!rows.length) {
                 printWindow.close();
                 showErrorToast("No production items to print");
                 return;
             }
 
+            const reportColumns = getVisibleReportColumns(rows);
+
+            if (!reportColumns.length) {
+                printWindow.close();
+                showErrorToast("Please select at least one column to print");
+                return;
+            }
+
             const headerHtml = reportColumns
-                .map(([header]) => `<th>${escapeHtml(header)}</th>`)
+                .map(([, header]) => `<th>${escapeHtml(header)}</th>`)
                 .join("");
 
             const bodyHtml = rows
                 .map(
                     (item) =>
                         `<tr>${reportColumns
-                            .map(([, get]) => `<td>${escapeHtml(get(item))}</td>`)
-                            .join("")}</tr>`
+                            .map(([, , getValue]) => `<td>${escapeHtml(getValue(item))}</td>`)
+                            .join("")}</tr>`,
                 )
                 .join("");
 
             printWindow.document.open();
+
             printWindow.document.write(`
-      <!doctype html>
-      <html>
-        <head>
-          <title>Production Item Report</title>
-          <meta charset="utf-8">
-          <style>
-            body { font-family: Arial, sans-serif; padding: 24px; color: #222; }
-            h1 { font-size: 22px; margin-bottom: 6px; }
-            p { color: #555; font-size: 12px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-            th, td { border: 1px solid #ccc; padding: 7px; text-align: left; font-size: 10px; vertical-align: top; }
-            th { background: #f2f2f2; font-weight: 600; }
-            tr { break-inside: avoid; }
-            @media print {
-              @page { size: landscape; margin: 10mm; }
-              body { padding: 0; }
-              th, td { font-size: 9px; }
-            }
-          </style>
-        </head>
-        <body>
-          <h1>Production Item Report</h1>
-          <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
-          <p>Total records: ${rows.length}</p>
-          <table>
-            <thead><tr>${headerHtml}</tr></thead>
-            <tbody>${bodyHtml}</tbody>
-          </table>
-          <script>
-            window.onload = function () { window.focus(); window.print(); };
-          </script>
-        </body>
-      </html>
-    `);
+            <!doctype html>
+            <html>
+                <head>
+                    <title>Production Item Report</title>
+                    <meta charset="utf-8">
+                    <style>
+                        body {
+                            font-family: Arial, sans-serif;
+                            padding: 24px;
+                            color: #222;
+                        }
+
+                        h1 {
+                            font-size: 22px;
+                            margin-bottom: 6px;
+                        }
+
+                        p {
+                            color: #555;
+                            font-size: 12px;
+                        }
+
+                        table {
+                            width: 100%;
+                            border-collapse: collapse;
+                            margin-top: 20px;
+                        }
+
+                        th, td {
+                            border: 1px solid #ccc;
+                            padding: 7px;
+                            text-align: left;
+                            font-size: 10px;
+                            vertical-align: top;
+                        }
+
+                        th {
+                            background: #f2f2f2;
+                            font-weight: 600;
+                        }
+
+                        tr {
+                            break-inside: avoid;
+                        }
+
+                        @media print {
+                            @page {
+                                size: landscape;
+                                margin: 10mm;
+                            }
+
+                            body {
+                                padding: 0;
+                            }
+
+                            th, td {
+                                font-size: 9px;
+                            }
+                        }
+                    </style>
+                </head>
+
+                <body>
+                    <h1>Production Item Report</h1>
+                    <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
+                    <p>Total records: ${rows.length}</p>
+
+                    <table>
+                        <thead>
+                            <tr>${headerHtml}</tr>
+                        </thead>
+                        <tbody>
+                            ${bodyHtml}
+                        </tbody>
+                    </table>
+
+                    <script>
+                        window.onload = function () {
+                            window.focus();
+                            window.print();
+                        };
+                    </script>
+                </body>
+            </html>
+        `);
+
             printWindow.document.close();
         } catch (error) {
             printWindow.close();
             console.error("PRODUCTION ITEM PRINT ERROR", error);
             showErrorToast(error.message || "Unable to prepare print report");
         }
-    }, [getReportRows, customFieldKeys]);
+    }, [
+        unitsLoaded,
+        getReportRows,
+        getVisibleReportColumns,
+    ]);
 
     // -------------------------------------------------------------------------
     // SEARCH AND FILTER HANDLERS
@@ -737,11 +1427,6 @@ export default function ProductionItemList() {
     // -------------------------------------------------------------------------
     // CRUD HANDLERS
     // -------------------------------------------------------------------------
-
-    const handleDelete = useCallback((item) => {
-        setSelectedItem(item);
-        setDeleteDialogOpen(true);
-    }, []);
 
     const handleDeleteConfirm = useCallback(async () => {
         if (!selectedItem?.id || deleteLoading) return;
@@ -799,49 +1484,6 @@ export default function ProductionItemList() {
             setDeleteLoading(false);
         }
     }, [selectedItem, deleteLoading, refreshItems, syncInventory]);
-
-    const getExistingItemNames = useCallback(async () => {
-        const params = new URLSearchParams({ page: "1", limit: "10000", sort: "createdAt", dir: "desc" });
-        const response = await apiFetch(`${API_URL}?${params.toString()}`);
-        const result = await response.json().catch(() => ({}));
-
-        if (!response.ok || !result.success) {
-            throw new Error(result?.message || "Unable to check existing item names.");
-        }
-
-        return new Set((result.data || []).map((item) => String(item.ItemName || "").trim().toLowerCase()));
-    }, []);
-
-    const handleCopyItem = useCallback(
-        async (item) => {
-            try {
-                const originalName = String(item.ItemName || "").trim();
-
-                if (!originalName) {
-                    showErrorToast("The original item name is empty.");
-                    return;
-                }
-
-                const existingNames = await getExistingItemNames();
-
-                let copiedName = `${originalName} (Copy)`;
-                let counter = 2;
-
-                while (existingNames.has(copiedName.toLowerCase())) {
-                    copiedName = `${originalName} (Copy ${counter})`;
-                    counter += 1;
-                }
-
-                setCopySourceItem(item);
-                setCopyItemName(copiedName);
-                setCopyDialogOpen(true);
-            } catch (error) {
-                console.error("OPEN COPY DIALOG ERROR", error);
-                showErrorToast(error.message || "Unable to open copy dialog.");
-            }
-        },
-        [getExistingItemNames],
-    );
 
     const handleConfirmCopyItem = useCallback(async () => {
         if (!copySourceItem?.id) {
@@ -917,52 +1559,9 @@ export default function ProductionItemList() {
         }
     }, [copySourceItem, copyItemName, getExistingItemNames, refreshItems, syncInventory]);
 
-    const handleToggleStatus = useCallback(
-        async (item) => {
-            const nextStatus = !Boolean(item.status);
-
-            try {
-                const response = await apiFetch(API_URL, {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ id: item.id, status: nextStatus }),
-                });
-
-                const result = await response.json().catch(() => ({}));
-
-                if (!response.ok || !result.success) throw new Error(result?.message || "Status update failed");
-
-                showSuccessToast(`${item.ItemName} marked ${nextStatus ? "active" : "inactive"}`);
-                await refreshItems();
-                await syncInventory();
-            } catch (error) {
-                console.error("PRODUCTION ITEM STATUS ERROR", error);
-                showErrorToast(error.message || "Status update failed");
-            }
-        },
-        [refreshItems, syncInventory],
-    );
-
     // -------------------------------------------------------------------------
     // SELECTION AND BULK ACTIONS
     // -------------------------------------------------------------------------
-
-    const toggleRowSelection = useCallback((id) => {
-        const normalizedId = String(id);
-        setSelectedIds((prev) =>
-            prev.includes(normalizedId)
-                ? prev.filter((value) => value !== normalizedId)
-                : [...prev, normalizedId],
-        );
-    }, []);
-
-    const toggleCurrentPageSelection = useCallback(() => {
-        setSelectedIds((prev) =>
-            allCurrentPageSelected
-                ? prev.filter((id) => !currentPageIds.includes(id))
-                : [...new Set([...prev, ...currentPageIds])],
-        );
-    }, [allCurrentPageSelected, currentPageIds]);
 
     const handleBulkStatus = useCallback(
         async (status) => {
@@ -1170,8 +1769,8 @@ export default function ProductionItemList() {
         try {
             setEmailSending(true);
 
-            // NOTE: this reuses the Item Master email endpoint. It is not limited to
-            // production groups unless rows are selected (selectedIds).
+            // The endpoint must apply the production-group restriction when
+            // filters.isProduction is true (or when selectedIds is empty).
             const response = await fetch("/api/production-item/email-report", {
                 method: "POST",
                 headers: {
@@ -1184,6 +1783,7 @@ export default function ProductionItemList() {
                     attachExcel,
                     selectedIds,
                     filters: {
+                        isProduction: true,
                         query: searchQuery,
                         status: statusFilter,
                         createdFrom,
@@ -1254,268 +1854,382 @@ export default function ProductionItemList() {
         const interval = setInterval(checkDbStatus, 30000);
         return () => clearInterval(interval);
     }, [checkDbStatus]);
-    // Shared menu items: used by both the "..." button menu and the right-click menu
-    const renderRowActionItems = useCallback(
-        (item) => (
-            <>
-                {canView && (
-                    <DropdownMenuItem
-                        onClick={() => {
-                            setSelectedItem(item);
-                            setViewDialogOpen(true);
-                        }}
-                    >
-                        <Eye className="mr-2 size-4" />
-                        View
-                    </DropdownMenuItem>
-                )}
 
-                {canEdit && (
-                    <DropdownMenuItem
-                        onClick={() => {
-                            setSelectedItem(item);
-                            setEditDialogOpen(true);
-                        }}
-                    >
-                        <Pencil className="mr-2 size-4" />
-                        Edit
-                    </DropdownMenuItem>
-                )}
-
-                {(canManage || canEdit) && (
-                    <DropdownMenuItem onClick={() => handleCopyItem(item)}>
-                        <Copy className="mr-2 size-4" />
-                        Copy
-                    </DropdownMenuItem>
-                )}
-
-                {(canManage || canEdit) && (
-                    <DropdownMenuItem onClick={() => handleToggleStatus(item)}>
-                        {item.status ? (
-                            <XCircle className="mr-2 size-4" />
-                        ) : (
-                            <CheckCircle className="mr-2 size-4" />
-                        )}
-                        Mark {item.status ? "Inactive" : "Active"}
-                    </DropdownMenuItem>
-                )}
-
-                {canDelete && (
-                    <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="destructive" onClick={() => handleDelete(item)}>
-                            <Trash2 className="mr-2 size-4" />
-                            Delete
-                        </DropdownMenuItem>
-                    </>
-                )}
-            </>
-        ),
-        [
-            canView,
-            canEdit,
-            canManage,
-            canDelete,
-            handleDelete,
-            handleCopyItem,
-            handleToggleStatus,
-        ],
-    );
     // -------------------------------------------------------------------------
-    // TABLE COLUMNS
+    // REPORT TEMPLATES: COLUMN LABELS, APPLY, DELETE
     // -------------------------------------------------------------------------
 
-    const columns = useMemo(
-        () => [
-            {
-                id: "select",
-                header: () => (
-                    <Checkbox
-                        aria-label="Select all rows on this page"
-                        checked={allCurrentPageSelected}
-                        onClick={(event) => event.stopPropagation()}
-                        onCheckedChange={() => toggleCurrentPageSelection()}
-                        disabled={!items.length || bulkLoading}
-                    />
-                ),
-                cell: ({ row }) => {
-                    const id = String(row.original.id);
+    const columnLabels = useMemo(() => {
+        const labels = {};
+        columns.forEach((col) => {
+            const id = col.id || col.accessorKey;
+            if (!id || id === "select" || id === "actions") return;
+            labels[id] = col.meta?.headerTitle || id;
+        });
+        return labels;
+    }, [columns]);
 
-                    return (
-                        <Checkbox
-                            aria-label={`Select ${row.original.ItemName}`}
-                            checked={selectedIds.includes(id)}
-                            onClick={(event) => event.stopPropagation()}
-                            onCheckedChange={() => toggleRowSelection(id)}
-                            disabled={bulkLoading}
-                        />
-                    );
-                },
-                size: 48,
-                enableSorting: false,
-                enableHiding: false,
-            },
-            textColumn(
-                "id",
-                "ID",
-                110,
-                (i) => {
-                    const id = getDisplayValue(i.id);
-                    return <span>#{id.length > 8 ? id.substring(0, 8) : id}</span>;
-                },
-                { enableHiding: false },
-            ),
-            textColumn("ItemName", "Item Name", 220, (i) => (
-                <span className="font-medium">{i.ItemName || "-"}</span>
-            )),
-            textColumn("SKU", "SKU", 140, (i) => <span>{getDisplayValue(i.SKU)}</span>),
-            textColumn("Barcode", "Barcode", 150, (i) => <span>{getDisplayValue(i.Barcode)}</span>),
-            textColumn("UnitName", "Unit (Abbreviation)", 160, (i) => (
-                <span>{i.UnitName || i.unitName || "-"}</span>
-            )),
-            textColumn("GroupName", "Item Group", 160, (i) => <span>{i.GroupName || "-"}</span>),
-            textColumn("openingBalance", "Opening Balance", 140, (i) => (
-                <span>{i.openingBalance ?? 0}</span>
-            )),
-            textColumn("WarehouseName", "Warehouse", 160, (i) => <span>{i.WarehouseName || "-"}</span>),
-            textColumn("MachineName", "Machine", 160, (i) => <span>{i.MachineName || "-"}</span>),
-            textColumn("ItemConditionName", "Item Condition", 160, (i) => (
-                <span>{i.ItemConditionName || "-"}</span>
-            )),
-            textColumn(
-                "brands",
-                "Brand / Manufacturer",
-                260,
-                (i) => <span className="block max-w-[300px] whitespace-normal">{getBrandNames(i)}</span>,
-                { enableSorting: false },
-            ),
-            textColumn(
-                "brandRestockLevels",
-                "Brand Wise Restock Level",
-                320,
-                (i) => (
-                    <span className="block max-w-[360px] whitespace-normal">{getBrandRestockLevels(i)}</span>
-                ),
-                { enableSorting: false },
-            ),
-            textColumn("RestockLevelType", "Restock Level Type", 160, (i) => (
-                <span>{getDisplayValue(i.RestockLevelType)}</span>
-            )),
-            textColumn("ApplicableForRelocateLevel", "Applicable for Restock", 180, (i) => (
-                <span>{getYesNo(i.ApplicableForRelocateLevel)}</span>
-            )),
-            textColumn("RelocateLevel", "Item Restock Level", 150, (i) => (
-                <span>{i.ApplicableForRelocateLevel ? getDisplayValue(i.RelocateLevel) : "-"}</span>
-            )),
-            textColumn("rather", "Rate (₹)", 120, (i) => (
-                <span className="font-medium">{i.rather ?? "-"}</span>
-            )),
-            textColumn("Tax1", "Tax 1", 100, (i) => <span>{getDisplayValue(i.Tax1)}</span>),
-            textColumn("Tax2", "Tax 2", 100, (i) => <span>{getDisplayValue(i.Tax2)}</span>),
-            textColumn("Description", "Description", 280, (i) => (
-                <span className="block max-w-[350px] truncate" title={i.Description || ""}>
-                    {i.Description || "-"}
-                </span>
-            )),
-            textColumn("isDefault", "Default", 100, (i) => <span>{getYesNo(i.isDefault)}</span>),
+    const applyReportTemplate = useCallback(
+        (template, { silent = false } = {}) => {
+            if (!template) return;
 
-            // Dynamic custom field columns
-            ...customFieldKeys.map((key) => ({
-                id: `customFields.${key}`,
-                accessorFn: (row) => parseCustomFields(row.customFields)[key],
-                header: ({ column }) => (
-                    <DataGridColumnHeader title={formatCustomFieldLabel(key)} column={column} visibility />
-                ),
-                meta: { headerTitle: formatCustomFieldLabel(key) },
-                cell: ({ row }) => {
-                    const value = formatCustomFieldValue(parseCustomFields(row.original.customFields)[key]);
+            const filters = template.filterOptions || {};
+            const nextSearch = String(filters.search ?? filters.query ?? "").trim();
 
-                    return (
-                        <span className="block max-w-[220px] truncate" title={value}>
-                            {value}
-                        </span>
-                    );
-                },
-                size: 180,
-                enableSorting: false,
-            })),
-            textColumn("status", "Status", 110, (i) => (
-                <span className={i.status ? "font-medium text-green-600" : "font-medium text-red-600"}>
-                    {i.status ? "Active" : "Inactive"}
-                </span>
-            )),
-            textColumn("createdAt", "Created Date", 150, (i) => formatDate(i.createdAt)),
-            textColumn(
-                "createby",
-                "Created By",
-                170,
-                (i) => <span>{getDisplayValue(i.createdByName || i.createby)}</span>,
-            ),
-            textColumn("updatedAt", "Updated Date", 150, (i) => formatDate(i.updatedAt)),
-            textColumn(
-                "updateby",
-                "Updated By",
-                170,
-                (i) => <span>{getDisplayValue(i.updatedByName || i.updateby)}</span>,
-            ),
-            {
-                id: "actions",
-                header: "Actions",
-                cell: ({ row }) => {
-                    const item = row.original;
+            setSearchInput(nextSearch);
+            setSearchQuery(nextSearch);
+            setStatusFilter(filters.status || "all");
+            setCreatedFrom(filters.createdFrom || "");
+            setCreatedTo(filters.createdTo || "");
+            setUpdatedFrom(filters.updatedFrom || "");
+            setUpdatedTo(filters.updatedTo || "");
+            setCreatedBy(filters.createdBy || "");
+            setUpdatedBy(filters.updatedBy || "");
+            setSelectedGroupIds(
+                Array.isArray(filters.groupIds) ? filters.groupIds : [],
+            );
+            setRestockFilter(filters.restockFilter || "all");
+            setRestockLevelMin(filters.restockLevelMin ?? "");
+            setRestockLevelMax(filters.restockLevelMax ?? "");
+            setClosingBalanceFrom(filters.closingBalanceFrom ?? "");
+            setClosingBalanceTo(filters.closingBalanceTo ?? "");
 
-                    return (
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button
-                                    type="button"
-                                    mode="icon"
-                                    variant="ghost"
-                                    className="h-7 w-7"
-                                    aria-label={`Actions for ${item.ItemName}`}
-                                >
-                                    <Ellipsis />
-                                </Button>
-                            </DropdownMenuTrigger>
+            if (Array.isArray(template.columns) && template.columns.length > 0) {
+                const visibleSet = new Set(template.columns);
+                const nextVisibility = {};
 
-                            <DropdownMenuContent side="bottom" align="end">
-                                {renderRowActionItems(item)}
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    );
-                },
-                size: 75,
-                enableSorting: false,
-                enableResizing: false,
-                enableHiding: false,
-                meta: { skeleton: <Skeleton className="size-5" /> },
-            },
-        ],
+                columns.forEach((col) => {
+                    const colId = col.id || col.accessorKey;
+                    if (
+                        !colId ||
+                        colId === "select" ||
+                        colId === "actions" ||
+                        col.enableHiding === false
+                    ) {
+                        return;
+                    }
+                    nextVisibility[colId] = visibleSet.has(colId);
+                });
+
+                setColumnVisibility(nextVisibility);
+            } else {
+                setColumnVisibility({});
+            }
+
+            if (Array.isArray(template.sortBy) && template.sortBy.length > 0) {
+                setSorting(
+                    template.sortBy
+                        .filter((item) => item?.id)
+                        .map((item) => ({ id: item.id, desc: Boolean(item.desc) })),
+                );
+            } else if (
+                template.sortBy &&
+                typeof template.sortBy === "object" &&
+                template.sortBy.field
+            ) {
+                setSorting([
+                    {
+                        id: template.sortBy.field,
+                        desc: template.sortBy.order === "desc",
+                    },
+                ]);
+            }
+
+            setPagination((prev) =>
+                prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+            );
+            setActiveReportTemplate(template);
+
+            if (!silent) {
+                showSuccessToast(`Applied template "${template.name}".`);
+            }
+        },
+        [columns],
+    );
+
+    // Apply the default saved template once, when templates first load
+    useEffect(() => {
+        if (defaultTemplateAppliedRef.current || !reportTemplates.length) {
+            return;
+        }
+
+        const defaultTemplate = reportTemplates.find((tpl) => tpl.isDefault);
+        defaultTemplateAppliedRef.current = true;
+
+        if (defaultTemplate) {
+            applyReportTemplate(defaultTemplate, { silent: true });
+        }
+    }, [reportTemplates, applyReportTemplate]);
+
+    const handleDeleteReportTemplate = useCallback(
+        async (event, template) => {
+            event.preventDefault();
+            event.stopPropagation();
+
+            if (!template?.id || deletingReportId) return;
+
+            try {
+                setDeletingReportId(template.id);
+
+                const response = await apiFetch("/api/inventory/report", {
+                    method: "DELETE",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ id: template.id }),
+                });
+                const result = await response.json();
+
+                if (!response.ok || !result.success) {
+                    throw new Error(result.message || "Failed to delete report template.");
+                }
+
+                if (activeReportTemplate?.id === template.id) {
+                    setActiveReportTemplate(null);
+                }
+
+                await queryClient.invalidateQueries({
+                    queryKey: ["report-templates", REPORT_MODULE],
+                });
+
+                showSuccessToast("Report template deleted successfully.");
+            } catch (error) {
+                console.error("DELETE REPORT TEMPLATE ERROR:", error);
+                showErrorToast(error.message || "Failed to delete report template.");
+            } finally {
+                setDeletingReportId(null);
+            }
+        },
+        [activeReportTemplate?.id, deletingReportId, queryClient],
+    );
+
+    const currentFilterOptions = useMemo(
+        () => ({
+            search: searchQuery || String(searchInput ?? "").trim() || "",
+            query: searchQuery || String(searchInput ?? "").trim() || "",
+            status: statusFilter || "all",
+            createdFrom: createdFrom || "",
+            createdTo: createdTo || "",
+            updatedFrom: updatedFrom || "",
+            updatedTo: updatedTo || "",
+            createdBy: createdBy || "",
+            updatedBy: updatedBy || "",
+            groupIds: selectedGroupIds,
+            restockFilter: restockFilter || "all",
+            restockLevelMin,
+            restockLevelMax,
+            closingBalanceFrom,
+            closingBalanceTo,
+        }),
         [
-            allCurrentPageSelected,
-            items.length,
-            selectedIds,
-            bulkLoading,
-            toggleCurrentPageSelection,
-            toggleRowSelection,
-            customFieldKeys,
-            renderRowActionItems,
+            searchQuery,
+            searchInput,
+            statusFilter,
+            createdFrom,
+            createdTo,
+            updatedFrom,
+            updatedTo,
+            createdBy,
+            updatedBy,
+            selectedGroupIds,
+            restockFilter,
+            restockLevelMin,
+            restockLevelMax,
+            closingBalanceFrom,
+            closingBalanceTo,
         ],
     );
+
+    // -------------------------------------------------------------------------
+    // ACTIVE FILTER BADGES
+    // -------------------------------------------------------------------------
+
+    const handleRemoveSingleFilter = (key) => {
+        switch (key) {
+            case "search":
+                setSearchInput("");
+                setSearchQuery("");
+                break;
+            case "status":
+                setStatusFilter("all");
+                break;
+            case "created":
+                setCreatedFrom("");
+                setCreatedTo("");
+                break;
+            case "updated":
+                setUpdatedFrom("");
+                setUpdatedTo("");
+                break;
+            case "createdBy":
+                setCreatedBy("");
+                break;
+            case "updatedBy":
+                setUpdatedBy("");
+                break;
+            case "groups":
+                setSelectedGroupIds([]);
+                break;
+            case "restock":
+                setRestockFilter("all");
+                break;
+            case "restockLevel":
+                setRestockLevelMin("");
+                setRestockLevelMax("");
+                break;
+            case "closingBalance":
+                setClosingBalanceFrom("");
+                setClosingBalanceTo("");
+                break;
+            default:
+                break;
+        }
+
+        setPagination((prev) =>
+            prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+        );
+        setActiveReportTemplate(null);
+    };
+
+    const activeFilterBadges = useMemo(() => {
+        const badges = [];
+
+        const rangeLabel = (from, to, format = (v) => v) => {
+            const f = from !== "" && from != null ? format(from) : "Any";
+            const t = to !== "" && to != null ? format(to) : "Any";
+            return `${f} - ${t}`;
+        };
+
+        if (searchQuery) {
+            badges.push({ key: "search", label: `Search: ${searchQuery}` });
+        }
+
+        if (statusFilter && statusFilter !== "all") {
+            const text =
+                String(statusFilter).charAt(0).toUpperCase() +
+                String(statusFilter).slice(1);
+            badges.push({ key: "status", label: `Status: ${text}` });
+        }
+
+        if (selectedGroupIds.length > 0) {
+            const names = selectedGroupIds
+                .map((id) => groups.find((g) => String(g.id) === String(id))?.groupName)
+                .filter(Boolean)
+                .join(", ");
+            badges.push({
+                key: "groups",
+                label: `Item Group: ${names || `${selectedGroupIds.length} selected`}`,
+            });
+        }
+
+        if (restockFilter && restockFilter !== "all") {
+            badges.push({ key: "restock", label: `Restock: ${restockFilter}` });
+        }
+
+        if (restockLevelMin !== "" || restockLevelMax !== "") {
+            badges.push({
+                key: "restockLevel",
+                label: `Restock Level: ${rangeLabel(restockLevelMin, restockLevelMax)}`,
+            });
+        }
+
+        if (closingBalanceFrom !== "" || closingBalanceTo !== "") {
+            badges.push({
+                key: "closingBalance",
+                label: `Closing Balance: ${rangeLabel(closingBalanceFrom, closingBalanceTo)}`,
+            });
+        }
+
+        if (createdFrom || createdTo) {
+            badges.push({
+                key: "created",
+                label: `Created: ${rangeLabel(createdFrom, createdTo, formatDate)}`,
+            });
+        }
+
+        if (updatedFrom || updatedTo) {
+            badges.push({
+                key: "updated",
+                label: `Updated: ${rangeLabel(updatedFrom, updatedTo, formatDate)}`,
+            });
+        }
+
+        if (createdBy) {
+            badges.push({
+                key: "createdBy",
+                label: `Created By: ${filterUserLabels[String(createdBy)] || createdBy}`,
+            });
+        }
+
+        if (updatedBy) {
+            badges.push({
+                key: "updatedBy",
+                label: `Updated By: ${filterUserLabels[String(updatedBy)] || updatedBy}`,
+            });
+        }
+
+        return badges;
+    }, [
+        searchQuery,
+        statusFilter,
+        selectedGroupIds,
+        groups,
+        restockFilter,
+        restockLevelMin,
+        restockLevelMax,
+        closingBalanceFrom,
+        closingBalanceTo,
+        createdFrom,
+        createdTo,
+        updatedFrom,
+        updatedTo,
+        createdBy,
+        updatedBy,
+        filterUserLabels,
+    ]);
+
+    const handleClearAllFilters = useCallback(() => {
+        setSearchInput("");
+        setSearchQuery("");
+        setStatusFilter("all");
+        setCreatedFrom("");
+        setCreatedTo("");
+        setUpdatedFrom("");
+        setUpdatedTo("");
+        setCreatedBy("");
+        setUpdatedBy("");
+        setSelectedGroupIds([]);
+        setRestockFilter("all");
+        setRestockLevelMin("");
+        setRestockLevelMax("");
+        setClosingBalanceFrom("");
+        setClosingBalanceTo("");
+        setColumnVisibility({});
+        setActiveReportTemplate(null);
+        setPagination((prev) =>
+            prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+        );
+    }, []);
+
+    // -------------------------------------------------------------------------
+    // TABLE
+    // -------------------------------------------------------------------------
 
     const table = useReactTable({
         columns,
         data: items,
         pageCount: Math.ceil(totalRecords / pagination.pageSize),
         getRowId: (row) => String(row.id),
-        state: { pagination, sorting },
+        // columnVisibility is wired in so the Columns button and saved
+        // report templates both control which columns are shown
+        state: { pagination, sorting, columnVisibility },
         onPaginationChange: setPagination,
         onSortingChange: setSorting,
+        onColumnVisibilityChange: setColumnVisibility,
         getCoreRowModel: getCoreRowModel(),
         manualPagination: true,
         manualSorting: true,
         manualFiltering: true,
     });
+
     // Right-click on a body row -> open the same actions menu at the cursor
     const hasRowActions = canView || canEdit || canManage || canDelete;
 
@@ -1536,6 +2250,7 @@ export default function ProductionItemList() {
         },
         [hasRowActions, items],
     );
+
     // -------------------------------------------------------------------------
     // TOOLBAR
     // -------------------------------------------------------------------------
@@ -1687,8 +2402,69 @@ export default function ProductionItemList() {
                     setSearchInput={setSearchInput}
                     handleSearch={handleSearch}
                     setPagination={setPagination}
+                    onSaveReportTemplate={(draftFilters) => {
+                        setReportDraftFilters(draftFilters);
+                        setReportDialogOpen(true);
+                    }}
                 />
             </div>
+
+            {(activeReportTemplate || activeFilterBadges.length > 0) && (
+                <div className="w-full space-y-1.5 rounded-md border border-border/80 bg-muted/30 px-3 py-2">
+                    <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                            <Funnel className="size-3.5" />
+                            <span>Filter Options</span>
+
+                            {activeReportTemplate && (
+                                <span className="ml-2 inline-flex items-center gap-1 text-foreground">
+                                    <Bookmark className="size-3.5 text-primary" />
+                                    Template: {activeReportTemplate.name}
+                                </span>
+                            )}
+                        </div>
+
+                        {activeFilterBadges.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={handleClearAllFilters}
+                                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-destructive"
+                            >
+                                <X className="size-3.5" />
+                                Clear all
+                            </button>
+                        )}
+                    </div>
+
+                    {activeFilterBadges.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                            {activeFilterBadges.map(({ key, label }) => (
+                                <Badge
+                                    key={key}
+                                    variant="outline"
+                                    size="sm"
+                                    className="gap-1.5 bg-background font-normal"
+                                >
+                                    {label}
+                                    <button
+                                        type="button"
+                                        aria-label={`Remove filter: ${label}`}
+                                        title="Remove filter"
+                                        onClick={() => handleRemoveSingleFilter(key)}
+                                        className="text-muted-foreground hover:text-destructive"
+                                    >
+                                        <X className="size-3" />
+                                    </button>
+                                </Badge>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="text-xs text-muted-foreground">
+                            All records (no active filters applied)
+                        </p>
+                    )}
+                </div>
+            )}
 
             <div className="w-full">
                 {selectedIds.length > 0 && (
@@ -1784,7 +2560,8 @@ export default function ProductionItemList() {
                     </CardFooter>
                 </Card>
             </DataGrid>
-            {/* Right-click row menu*/}
+
+            {/* Right-click row menu */}
             {contextMenu && (
                 <DropdownMenu
                     open
@@ -1812,6 +2589,7 @@ export default function ProductionItemList() {
                     </DropdownMenuContent>
                 </DropdownMenu>
             )}
+
             {/* ADD */}
             <ProductionItemAddDialog
                 open={addDialogOpen}
@@ -2222,6 +3000,36 @@ export default function ProductionItemList() {
                 selectedCount={selectedIds.length}
                 loading={bulkLoading}
                 onConfirm={() => handleBulkStatus(false)}
+            />
+
+            {/* SAVE REPORT TEMPLATE */}
+            <ReportTemplateDialog
+                open={reportDialogOpen}
+                onOpenChange={(open) => {
+                    setReportDialogOpen(open);
+                    if (!open) {
+                        setReportDraftFilters(null);
+                    }
+                }}
+                moduleName={REPORT_MODULE}
+                isProduction={true}
+                filterOptions={reportDraftFilters || currentFilterOptions}
+                columns={visibleColumnIds}
+                columnLabels={columnLabels}
+                sortBy={sorting}
+                activeTemplate={activeReportTemplate}
+                userLabels={filterUserLabels}
+                onSaved={async (savedTemplate) => {
+                    if (reportDraftFilters) {
+                        applyReportTemplate(savedTemplate, { silent: true });
+                    } else if (savedTemplate) {
+                        setActiveReportTemplate(savedTemplate);
+                    }
+
+                    await queryClient.invalidateQueries({
+                        queryKey: ["report-templates", REPORT_MODULE],
+                    });
+                }}
             />
         </>
     );
