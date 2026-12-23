@@ -1112,6 +1112,26 @@ const UserList = () => {
       // COUNTRY
 
       {
+        accessorKey: "companyName",
+        id: "companyName",
+
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Company Name" visibility column={column} />
+        ),
+
+        cell: ({ row }) => (
+          <span className="truncate">{row.original.companyName || "-"}</span>
+        ),
+
+        size: 180,
+        enableSorting: false,
+
+        meta: {
+          headerTitle: "Company Name",
+          skeleton: <Skeleton className="h-7 w-28" />,
+        },
+      },
+      {
         accessorKey: "country",
         id: "country",
 

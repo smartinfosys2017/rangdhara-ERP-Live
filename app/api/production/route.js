@@ -413,38 +413,48 @@ const findDuplicateProduction = async ({
 // it also needs customFields, department and staff matches.
 // ======================================================
 
+const getFilterIds = (searchParams, ...keys) => {
+  const ignoredValues = new Set([
+    "",
+    "all",
+    "undefined",
+    "null",
+    "none",
+  ]);
 
-
-const getFilterIds = (value) => [
-  ...new Set(
-    String(value || "")
-      .split(",")
-      .map((id) => id.trim())
-      .filter(Boolean),
-  ),
-];
+  return [
+    ...new Set(
+      keys
+        .flatMap((key) => searchParams.getAll(key))
+        .flatMap((value) => String(value).split(","))
+        .map((id) => id.trim())
+        .filter((id) => !ignoredValues.has(id.toLowerCase())),
+    ),
+  ];
+};
 
 const getProductionWhere = (searchParams) => {
   const status = searchParams.get("status") || "all";
 
   // Multi-select filters
-  const createdByIds = getFilterIds(searchParams.get("createdBy"));
-  const updatedByIds = getFilterIds(searchParams.get("updatedBy"));
+  const createdByIds = getFilterIds(searchParams, "createdBy");
+  const updatedByIds = getFilterIds(searchParams, "updatedBy");
 
-  const shiftIds = getFilterIds(searchParams.get("shiftId"));
-  const machineIds = getFilterIds(searchParams.get("machineId"));
-  const machineNumbers = getFilterIds(searchParams.get("machineNumber"));
-  const itemIds = getFilterIds(searchParams.get("itemId"));
+  const shiftIds = getFilterIds(searchParams, "shiftId", "shiftIds");
+  const machineIds = getFilterIds(searchParams, "machineId", "machineIds");
+  const machineNumbers = getFilterIds(searchParams, "machineNumber", "machineNumbers");
+  const itemIds = getFilterIds(searchParams, "itemId", "itemIds");
 
-  // Department and Staff filters
-  const departmentIds = getFilterIds(searchParams.get("departmentIds"));
-  const staffIds = getFilterIds(searchParams.get("staffIds"));
+  const departmentIds = getFilterIds(searchParams, "departmentIds");
+  const staffIds = getFilterIds(searchParams, "staffIds");
 
   const quantityMin = searchParams.get("quantityMin");
   const quantityMax = searchParams.get("quantityMax");
 
   const productionRange = getDateRange(
+    searchParams.get("productionDateFrom") ??
     searchParams.get("productionFrom"),
+    searchParams.get("productionDateTo") ??
     searchParams.get("productionTo"),
   );
 
@@ -933,6 +943,9 @@ export async function GET(request) {
           groupName: true,
           parentId: true,
         },
+        orderBy: {
+          groupName: "asc",
+        },
       });
 
       // 2. Fetch direct child groups of Production parents.
@@ -951,6 +964,9 @@ export async function GET(request) {
             id: true,
             groupName: true,
             parentId: true,
+          },
+          orderBy: {
+            groupName: "asc",
           },
         })
         : [];

@@ -308,6 +308,7 @@ export function StoreClientFiltersSheet({
   updatedByFilter,
   setUpdatedByFilter,
   searchInput,
+  setSearchInput,
   setSearchQuery,
   handleSearch,
   onSaveReportTemplate,
@@ -399,7 +400,7 @@ export function StoreClientFiltersSheet({
     setCreatedByFilter(draftCreatedBy === "all" ? "" : draftCreatedBy);
     setUpdatedByFilter(draftUpdatedBy === "all" ? "" : draftUpdatedBy);
 
-    handleSearch?.();
+    setSearchQuery?.((searchInput || "").trim());
     setOpen(false);
   };
   const handleReportTemplate = () => {
@@ -436,11 +437,11 @@ export function StoreClientFiltersSheet({
 
                 <input
                   type="text"
-                  value={searchInput}
+                   value={searchInput ?? ""}
                   onChange={(event) => setSearchInput(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
-                      handleSearch(event);
+                      handleSearch?.(searchInput);
                       setOpen(false);
                     }
                   }}
@@ -455,7 +456,7 @@ export function StoreClientFiltersSheet({
                     aria-label="Clear search"
                     onClick={() => {
                       setSearchInput("");
-                      setOpen(false);
+                      setSearchQuery?.("");
                     }}
                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
                   >

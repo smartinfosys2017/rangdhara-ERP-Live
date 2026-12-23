@@ -138,12 +138,30 @@ export async function GET(request) {
     // =================================================
 
     const search = (
-      searchParams.get("search") || ""
+      searchParams.get("search") ||
+      searchParams.get("query") ||
+      ""
     ).trim();
 
-    const itemIds = getChangeLogParamList(
+    const userIds = getChangeLogParamList(searchParams, "userId").filter(
+      (value) => value.toLowerCase() !== "all"
+    );
+
+    const groupIds = getChangeLogParamList(searchParams, "groupId").filter(
+      (value) => value.toLowerCase() !== "all"
+    );
+
+    const itemIds = getChangeLogParamList(searchParams, "itemId").filter(
+      (value) => value.toLowerCase() !== "all"
+    );
+
+    const itemTypeIds = getChangeLogParamList(
       searchParams,
-      "itemId"
+      "itemTypeId"
+    ).filter((value) => value.toLowerCase() !== "all");
+
+    const actions = getChangeLogParamList(searchParams, "action").filter(
+      (value) => value.toLowerCase() !== "all"
     );
 
     const dateRange = buildChangeLogDateRange(
@@ -162,71 +180,130 @@ export async function GET(request) {
     }
 
     // =================================================
+    // RESOLVE GROUP -> ITEM MASTER IDS
+    // =================================================
+
+    let effectiveItemIds = itemIds;
+
+    if (groupIds.length > 0) {
+      const groupItems = await prisma.itemMaster.findMany({
+        where: {
+          deletedAt: null,
+          ItemGroupid: {
+            in: groupIds,
+          },
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      const groupItemIds = groupItems.map((item) => String(item.id));
+
+      if (itemIds.length > 0) {
+        const groupItemSet = new Set(groupItemIds);
+        effectiveItemIds = itemIds.filter((id) =>
+          groupItemSet.has(String(id))
+        );
+      } else {
+        effectiveItemIds = groupItemIds;
+      }
+    }
+
+    // =================================================
     // BUILD WHERE CONDITION
     // =================================================
 
-    const where = {
-      deletedAt: null,
+    const andConditions = [];
 
-      ...(itemIds.length
-        ? {
-            ItemMasterid: {
-              in: itemIds,
-            },
-          }
-        : {}),
+    if (userIds.length > 0) {
+      andConditions.push({
+        UserId: {
+          in: userIds,
+        },
+      });
+    }
 
-      ...(dateRange.range
-        ? {
-            createdAt: dateRange.range,
-          }
-        : {}),
-    };
+    if (groupIds.length > 0 || itemIds.length > 0) {
+      andConditions.push({
+        ItemMasterid: {
+          in: effectiveItemIds,
+        },
+      });
+    }
 
-    // =================================================
-    // SEARCH FILTER
-    // =================================================
+    if (itemTypeIds.length > 0) {
+      andConditions.push({
+        ItemTypeid: {
+          in: itemTypeIds,
+        },
+      });
+    }
+
+    if (actions.length > 0) {
+      andConditions.push({
+        OR: actions.map((action) => ({
+          Action: {
+            equals: action,
+            mode: "insensitive",
+          },
+        })),
+      });
+    }
+
+    if (dateRange.range) {
+      andConditions.push({
+        createdAt: dateRange.range,
+      });
+    }
 
     if (search) {
-      where.OR = [
-        {
-          UserName: {
-            contains: search,
-            mode: "insensitive",
+      andConditions.push({
+        OR: [
+          {
+            UserName: {
+              contains: search,
+              mode: "insensitive",
+            },
           },
-        },
-        {
-          Action: {
-            contains: search,
-            mode: "insensitive",
+          {
+            Action: {
+              contains: search,
+              mode: "insensitive",
+            },
           },
-        },
-        {
-          ItemName: {
-            contains: search,
-            mode: "insensitive",
+          {
+            ItemName: {
+              contains: search,
+              mode: "insensitive",
+            },
           },
-        },
-        {
-          ItemType: {
-            contains: search,
-            mode: "insensitive",
+          {
+            ItemType: {
+              contains: search,
+              mode: "insensitive",
+            },
           },
-        },
-        {
-          Details: {
-            contains: search,
-            mode: "insensitive",
+          {
+            Details: {
+              contains: search,
+              mode: "insensitive",
+            },
           },
-        },
-      ];
+        ],
+      });
     }
+
+    const where = {
+      deletedAt: null,
+      ...(andConditions.length > 0 ? { AND: andConditions } : {}),
+    };
 
     // =================================================
     // QUERY
     // =================================================
 
-    const [logs, total] = await Promise.all([
+    const [logs, total, logUsers, logActions] = await Promise.all([
       prisma.inventoryChangeLog.findMany({
         where,
         orderBy,
@@ -237,6 +314,34 @@ export async function GET(request) {
       prisma.inventoryChangeLog.count({
         where,
       }),
+
+      prisma.inventoryChangeLog.findMany({
+        where: {
+          deletedAt: null,
+          UserId: { not: null },
+        },
+        distinct: ["UserId"],
+        select: {
+          UserId: true,
+          UserName: true,
+        },
+        orderBy: {
+          UserName: "asc",
+        },
+      }),
+
+      prisma.inventoryChangeLog.findMany({
+        where: {
+          deletedAt: null,
+        },
+        distinct: ["Action"],
+        select: {
+          Action: true,
+        },
+        orderBy: {
+          Action: "asc",
+        },
+      }),
     ]);
 
     // =================================================
@@ -246,6 +351,17 @@ export async function GET(request) {
     return NextResponse.json({
       success: true,
       data: logs,
+      meta: {
+        users: logUsers
+          .filter((row) => row.UserId)
+          .map((row) => ({
+            id: String(row.UserId),
+            name: row.UserName || "Unknown user",
+          })),
+        actions: logActions
+          .map((row) => row.Action)
+          .filter(Boolean),
+      },
       pagination: {
         total,
         page,

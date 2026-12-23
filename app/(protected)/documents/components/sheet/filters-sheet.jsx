@@ -381,6 +381,7 @@ export function DocumentFiltersSheet({
     } else {
       setSearchInput?.("");
     }
+    setOpen(false);
   };
 
   return (

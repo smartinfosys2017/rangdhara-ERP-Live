@@ -49,6 +49,22 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { MultiSelect } from '@/components/ui/multi-select';
+
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter((item) => item && item !== "all");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "all") return [];
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "all");
+  }
+  return [];
+};
 
 const toDate = (value) => {
   if (!value) return undefined;
@@ -272,27 +288,30 @@ const DateRangeFilter = ({ label, date, setDate }) => {
   );
 };
 
-const UserFilter = ({ label, value, onChange, users }) => (
-  <div className="flex flex-col gap-2.5 px-5">
-    <span className="text-sm font-medium text-mono">{label}</span>
+const UserFilter = ({ label, value = [], onChange, users = [] }) => {
+  const options = users.map((user) => ({
+    value: String(user.id),
+    label: user.name || user.email || String(user.id),
+  }));
 
-    <Select value={value || "all"} onValueChange={onChange}>
-      <SelectTrigger className="w-full">
-        <SelectValue placeholder={`Select ${label}`} />
-      </SelectTrigger>
+  return (
+    <div className="flex flex-col gap-2.5 px-5">
+      <span className="text-sm font-medium text-mono">{label}</span>
 
-      <SelectContent>
-        <SelectItem value="all">All</SelectItem>
-
-        {users.map((user) => (
-          <SelectItem key={user.id} value={user.id}>
-            {user.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  </div>
-);
+      <MultiSelect
+        options={options}
+        value={normalizeMultiValues(value)}
+        onValueChange={(values) =>
+          onChange?.(Array.isArray(values) ? values.map(String) : [])
+        }
+        placeholder={`Select ${label}`}
+        searchPlaceholder={`Search ${label.toLowerCase()}...`}
+        emptyMessage="No users found."
+        className="w-full"
+      />
+    </div>
+  );
+};
 
 export function StoreClientFiltersSheet({
   trigger,
@@ -313,7 +332,7 @@ export function StoreClientFiltersSheet({
   setCreatedByFilter,
   updatedByFilter,
   setUpdatedByFilter,
-  searchInput,
+  searchInput = "",
   setSearchInput,
   setSearchQuery,
   handleSearch,
@@ -329,9 +348,13 @@ export function StoreClientFiltersSheet({
 
   const [updatedDate, setUpdatedDate] = useState(() => toDateRange(updatedFrom, updatedTo),);
 
-  const [draftCreatedBy, setDraftCreatedBy] = useState(createdByFilter || "all",);
+  const [draftCreatedBy, setDraftCreatedBy] = useState(() =>
+    normalizeMultiValues(createdByFilter),
+  );
 
-  const [draftUpdatedBy, setDraftUpdatedBy] = useState(updatedByFilter || "all",);
+  const [draftUpdatedBy, setDraftUpdatedBy] = useState(() =>
+    normalizeMultiValues(updatedByFilter),
+  );
 
   //Fetch administrator users when the sheet opens.
   useEffect(() => {
@@ -362,8 +385,8 @@ export function StoreClientFiltersSheet({
     setDraftStatus(statusFilter || "all");
     setCreatedDate(toDateRange(createdFrom, createdTo));
     setUpdatedDate(toDateRange(updatedFrom, updatedTo));
-    setDraftCreatedBy(createdByFilter || "all");
-    setDraftUpdatedBy(updatedByFilter || "all");
+    setDraftCreatedBy(normalizeMultiValues(createdByFilter));
+    setDraftUpdatedBy(normalizeMultiValues(updatedByFilter));
   }, [
     open,
     statusFilter,
@@ -379,16 +402,16 @@ export function StoreClientFiltersSheet({
     setDraftStatus("all");
     setCreatedDate({ from: undefined, to: undefined });
     setUpdatedDate({ from: undefined, to: undefined });
-    setDraftCreatedBy("all");
-    setDraftUpdatedBy("all");
+    setDraftCreatedBy([]);
+    setDraftUpdatedBy([]);
 
     setStatusFilter("all");
     setCreatedFrom("");
     setCreatedTo("");
     setUpdatedFrom("");
     setUpdatedTo("");
-    setCreatedByFilter("");
-    setUpdatedByFilter("");
+    setCreatedByFilter([]);
+    setUpdatedByFilter([]);
     setSearchInput("");
     setSearchQuery?.("");
     setOpen(false);
@@ -403,10 +426,10 @@ export function StoreClientFiltersSheet({
     setUpdatedFrom(toDateString(updatedDate?.from));
     setUpdatedTo(toDateString(updatedDate?.to));
 
-    setCreatedByFilter(draftCreatedBy === "all" ? "" : draftCreatedBy);
-    setUpdatedByFilter(draftUpdatedBy === "all" ? "" : draftUpdatedBy);
+    setCreatedByFilter(normalizeMultiValues(draftCreatedBy));
+    setUpdatedByFilter(normalizeMultiValues(draftUpdatedBy));
 
-    handleSearch?.();
+    setSearchQuery?.((searchInput || "").trim());
     setOpen(false);
   };
   const handleReportTemplate = () => {
@@ -417,8 +440,8 @@ export function StoreClientFiltersSheet({
       createdTo: toDateString(createdDate?.to),
       updatedFrom: toDateString(updatedDate?.from),
       updatedTo: toDateString(updatedDate?.to),
-      createdBy: draftCreatedBy === "all" ? "" : draftCreatedBy,
-      updatedBy: draftUpdatedBy === "all" ? "" : draftUpdatedBy,
+      createdBy: normalizeMultiValues(draftCreatedBy),
+      updatedBy: normalizeMultiValues(draftUpdatedBy),
     };
 
     setOpen(false);
@@ -443,7 +466,7 @@ export function StoreClientFiltersSheet({
 
                 <input
                   type="text"
-                  value={searchInput}
+                  value={searchInput ?? ""}
                   onChange={(event) => setSearchInput(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
@@ -456,7 +479,7 @@ export function StoreClientFiltersSheet({
                   autoComplete="off"
                 />
 
-                {searchInput.length > 0 && (
+                {(searchInput ?? "").length > 0 && (
                   <button
                     type="button"
                     aria-label="Clear search"

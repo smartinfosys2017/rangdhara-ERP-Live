@@ -60,6 +60,41 @@ function normalizeRecipients(input) {
   ];
 }
 
+function normalizeUserIds(input) {
+  const list = Array.isArray(input) ? input : String(input ?? "").split(",");
+
+  return [
+    ...new Set(
+      list
+        .map((value) => String(value ?? "").trim())
+        .filter((value) => value && value.toLowerCase() !== "all"),
+    ),
+  ];
+}
+
+function parseCustomFields(value) {
+  if (!value) return {};
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function formatCustomFieldValue(value) {
+  if (value === null || value === undefined || value === "") return "-";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.join(", ") || "-";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
 // ======================================================
 // POST: EMAIL TRANSACTION TYPE REPORT
 // ======================================================
@@ -97,6 +132,8 @@ export async function POST(request) {
       attachExcel = true,
       selectedIds = [],
       filters = {},
+      visibleColumns,
+      columnLabels = {},
     } = body;
 
     // 4. Validate recipient email addresses.
@@ -165,12 +202,25 @@ export async function POST(request) {
       );
     }
 
+    if (visibleColumns !== undefined && !Array.isArray(visibleColumns)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "visibleColumns must be an array.",
+        },
+        { status: 400 },
+      );
+    }
+
     // 5. Read search and filter values.
     const query = String(filters?.query ?? "").trim();
 
     const status = String(filters?.status ?? "all")
       .trim()
       .toLowerCase();
+
+    const createdByIds = normalizeUserIds(filters?.createdBy);
+    const updatedByIds = normalizeUserIds(filters?.updatedBy);
 
     const createdFrom = parseDate(filters?.createdFrom, "createdFrom");
 
@@ -240,6 +290,19 @@ export async function POST(request) {
       where.status = false;
     }
 
+    // Filter by Created By / Updated By (multi-select).
+    if (createdByIds.length === 1) {
+      where.createby = createdByIds[0];
+    } else if (createdByIds.length > 1) {
+      where.createby = { in: createdByIds };
+    }
+
+    if (updatedByIds.length === 1) {
+      where.updateby = updatedByIds[0];
+    } else if (updatedByIds.length > 1) {
+      where.updateby = { in: updatedByIds };
+    }
+
     // If IDs are provided, email only those matching records.
     // An empty selectedIds array means all records matching filters.
     if (selectedIds.length > 0) {
@@ -275,7 +338,7 @@ export async function POST(request) {
     }
 
     // 7. Fetch matching transaction types.
-    const transactionTypes = await prisma.transactionType.findMany({
+    const rawTransactionTypes = await prisma.transactionType.findMany({
       where,
       orderBy: {
         createdAt: "desc",
@@ -287,12 +350,15 @@ export async function POST(request) {
         EffectOnTransaction: true,
         status: true,
         isDefault: true,
+        customFields: true,
+        createby: true,
+        updateby: true,
         createdAt: true,
         updatedAt: true,
       },
     });
 
-    if (transactionTypes.length === 0) {
+    if (rawTransactionTypes.length === 0) {
       return NextResponse.json(
         {
           success: false,
@@ -302,34 +368,159 @@ export async function POST(request) {
       );
     }
 
+    const userIds = [
+      ...new Set(
+        rawTransactionTypes
+          .flatMap((item) => [item.createby, item.updateby])
+          .filter(Boolean)
+          .map(String),
+      ),
+    ];
+
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, name: true, email: true },
+        })
+      : [];
+
+    const userMap = new Map(
+      users.map((u) => [String(u.id), u.name || u.email || "-"]),
+    );
+
+    const transactionTypes = rawTransactionTypes.map((item) => ({
+      ...item,
+      createdByName: item.createby
+        ? userMap.get(String(item.createby)) || "-"
+        : "-",
+      updatedByName: item.updateby
+        ? userMap.get(String(item.updateby)) || "-"
+        : "-",
+    }));
+
+    const columnDefs = {
+      id: { label: "ID", width: 18, value: (item) => item.id ?? "" },
+      TransactionType: {
+        label: "Transaction Type",
+        width: 30,
+        value: (item) => item.TransactionType ?? "",
+      },
+      Description: {
+        label: "Description",
+        width: 40,
+        value: (item) => item.Description ?? "",
+      },
+      EffectOnTransaction: {
+        label: "Effect On Transaction",
+        width: 24,
+        value: (item) => item.EffectOnTransaction ?? "",
+      },
+      status: {
+        label: "Status",
+        width: 14,
+        value: (item) => (item.status ? "Active" : "Inactive"),
+      },
+      isDefault: {
+        label: "Default",
+        width: 14,
+        value: (item) => (item.isDefault ? "Yes" : "No"),
+      },
+      createdAt: {
+        label: "Created Date",
+        width: 24,
+        value: (item) => formatDate(item.createdAt),
+      },
+      createdByName: {
+        label: "Created By",
+        width: 24,
+        value: (item) => item.createdByName || "-",
+      },
+      updatedAt: {
+        label: "Updated Date",
+        width: 24,
+        value: (item) => formatDate(item.updatedAt),
+      },
+      updatedByName: {
+        label: "Updated By",
+        width: 24,
+        value: (item) => item.updatedByName || "-",
+      },
+    };
+
+    const defaultColumnIds = [
+      "id",
+      "TransactionType",
+      "Description",
+      "EffectOnTransaction",
+      "status",
+      "isDefault",
+      "createdAt",
+      "createdByName",
+      "updatedAt",
+      "updatedByName",
+    ];
+
+    const requestedColumnIds = Array.isArray(visibleColumns)
+      ? [...new Set(visibleColumns)]
+      : defaultColumnIds;
+
+    const exportColumns = requestedColumnIds
+      .filter(
+        (colId) =>
+          typeof colId === "string" && colId !== "select" && colId !== "actions",
+      )
+      .map((colId) => {
+        if (colId.startsWith("customFields.")) {
+          const cfKey = colId.slice("customFields.".length);
+          return {
+            id: colId,
+            label: columnLabels?.[colId] || cfKey,
+            width: 24,
+            value: (item) =>
+              formatCustomFieldValue(parseCustomFields(item.customFields)[cfKey]),
+          };
+        }
+        const def = columnDefs[colId];
+        if (!def) return null;
+        return {
+          id: colId,
+          label: columnLabels?.[colId] || def.label,
+          width: def.width,
+          value: def.value,
+        };
+      })
+      .filter(Boolean);
+
+    if (attachExcel && exportColumns.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Please select at least one column to export.",
+        },
+        { status: 400 },
+      );
+    }
+
     // 8. Generate Excel attachment if requested.
     let attachments = [];
     let fileName = null;
 
     if (attachExcel) {
-      const rows = transactionTypes.map((item) => ({
-        ID: item.id,
-        "Transaction Type": item.TransactionType ?? "",
-        Description: item.Description ?? "",
-        "Effect On Transaction": item.EffectOnTransaction ?? "",
-        Status: item.status ? "Active" : "Inactive",
-        Default: item.isDefault ? "Yes" : "No",
-        "Created Date": formatDate(item.createdAt),
-        "Updated Date": formatDate(item.updatedAt),
+      const rows = transactionTypes.map((item) => {
+        const row = {};
+        exportColumns.forEach((col) => {
+          row[col.label] = col.value(item);
+        });
+        return row;
+      });
+
+      const worksheet = XLSX.utils.json_to_sheet(rows, {
+        header: exportColumns.map((col) => col.label),
+      });
+
+      worksheet["!cols"] = exportColumns.map((col) => ({
+        wch: col.width || 20,
       }));
-
-      const worksheet = XLSX.utils.json_to_sheet(rows);
-
-      worksheet["!cols"] = [
-        { wch: 14 },
-        { wch: 30 },
-        { wch: 45 },
-        { wch: 25 },
-        { wch: 14 },
-        { wch: 14 },
-        { wch: 24 },
-        { wch: 24 },
-      ];
 
       const workbook = XLSX.utils.book_new();
 
@@ -425,6 +616,7 @@ export async function POST(request) {
       transactionTypeCount: transactionTypes.length,
       attachmentIncluded: attachments.length > 0,
       fileName,
+      exportedColumns: exportColumns.map((col) => col.id),
       filters: {
         query,
         status,
@@ -432,6 +624,8 @@ export async function POST(request) {
         createdTo: filters?.createdTo || "",
         updatedFrom: filters?.updatedFrom || "",
         updatedTo: filters?.updatedTo || "",
+        createdBy: createdByIds,
+        updatedBy: updatedByIds,
       },
     });
   } catch (error) {

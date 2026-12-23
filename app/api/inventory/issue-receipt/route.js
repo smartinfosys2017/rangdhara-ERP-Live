@@ -192,9 +192,18 @@ export async function GET(request) {
     const priceMin = searchParams.get("priceMin");
     const priceMax = searchParams.get("priceMax");
 
-    // Created By / Updated By filters
-    const createdBy = searchParams.get("createdBy");
-    const updatedBy = searchParams.get("updatedBy");
+    // Created By / Updated By filters (multi-select)
+    const parseMulti = (key) => [
+      ...new Set(
+        searchParams
+          .getAll(key)
+          .flatMap((value) => String(value ?? "").split(","))
+          .map((value) => value.trim())
+          .filter((value) => value && value.toLowerCase() !== "all"),
+      ),
+    ];
+    const createdByIds = parseMulti("createdBy");
+    const updatedByIds = parseMulti("updatedBy");
 
     // Dropdown filters
     const issueByIds = searchParams.getAll("issueById");
@@ -542,12 +551,16 @@ export async function GET(request) {
     }
 
     // Created By / Updated By filters
-    if (createdBy && createdBy.trim() !== "") {
-      where.createby = createdBy.trim();
+    if (createdByIds.length === 1) {
+      where.createby = createdByIds[0];
+    } else if (createdByIds.length > 1) {
+      where.createby = { in: createdByIds };
     }
 
-    if (updatedBy && updatedBy.trim() !== "") {
-      where.updateby = updatedBy.trim();
+    if (updatedByIds.length === 1) {
+      where.updateby = updatedByIds[0];
+    } else if (updatedByIds.length > 1) {
+      where.updateby = { in: updatedByIds };
     }
 
     // Search

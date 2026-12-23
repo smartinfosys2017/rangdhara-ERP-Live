@@ -496,7 +496,7 @@ export function ProductionItemClientFiltersSheet({
 
       try {
         const response = await fetch(
-          "/api/inventory/item-groups?limit=10000",
+          "/api/inventory/item-groups?limit=10000&sort=GroupName&dir=asc&status=active",
           {
             method: "GET",
             credentials: "same-origin",

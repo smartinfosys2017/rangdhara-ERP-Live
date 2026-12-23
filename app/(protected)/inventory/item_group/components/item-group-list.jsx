@@ -182,6 +182,40 @@ const formatCustomFieldValue = (value) => {
 
     return String(value);
 };
+
+const showSuccess = (message, id) => {
+    toast.custom(
+        () => (
+            <Alert variant="mono" icon="success" close={false}>
+                <AlertIcon>
+                    <RiCheckboxCircleFill />
+                </AlertIcon>
+                <AlertTitle>{message}</AlertTitle>
+            </Alert>
+        ),
+        { id, position: "top-center" },
+    );
+};
+
+const showError = (message, id) => {
+    toast.custom(
+        (t) => (
+            <Alert
+                variant="mono"
+                icon="destructive"
+                close={true}
+                onClose={() => toast.dismiss(t)}
+            >
+                <AlertIcon>
+                    <RiErrorWarningFill />
+                </AlertIcon>
+                <AlertTitle>{message}</AlertTitle>
+            </Alert>
+        ),
+        { id, position: "top-center" },
+    );
+};
+
 const ItemGroupList = () => {
     const queryClient = useQueryClient();
     const { data: session } = useSession();
@@ -201,7 +235,7 @@ const ItemGroupList = () => {
         pageIndex: 0,
         pageSize: 10,
     });
-    const [sorting, setSorting] = useState([{ id: "groupName", asc: true }]);
+    const [sorting, setSorting] = useState([{ id: "groupName", desc: false }]);
     const [columnVisibility, setColumnVisibility] = useState({});
     // Search and filters
     const [searchInput, setSearchInput] = useState("");
@@ -424,6 +458,8 @@ const ItemGroupList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        createdByFilter,
+        updatedByFilter,
         sorting,
     ]);
 
@@ -454,10 +490,10 @@ const ItemGroupList = () => {
 
     const { data: reportTemplatesData, isLoading: reportTemplatesLoading } =
         useQuery({
-            queryKey: ["report-templates", "Warehouse"],
+            queryKey: ["report-templates", "Item Group"],
             queryFn: async () => {
                 const response = await apiFetch(
-                    "/api/inventory/report?moduleName=Warehouse",
+                    "/api/inventory/report?moduleName=Item Group",
                 );
                 const result = await response.json();
 
@@ -539,7 +575,7 @@ const ItemGroupList = () => {
             .filter((item) => selectedSet.has(String(item.id)) && !isSystemGroup(item))
             .map((item) => String(item.id));
     }, [itemGroups, selectedIds]);
-    
+
     const allCurrentPageSelected =
         currentPageIds.length > 0 &&
         currentPageIds.every((id) => selectedIds.includes(id));
@@ -548,7 +584,10 @@ const ItemGroupList = () => {
     const getItemGroupReportRows = useCallback(async () => {
         if (selectedIds.length > 0) {
             const selectedSet = new Set(selectedIds.map(String));
-            return itemGroups.filter((item) => selectedSet.has(String(item.id)));
+
+            return itemGroups.filter((item) =>
+                selectedSet.has(String(item.id))
+            );
         }
 
         const params = new URLSearchParams({
@@ -560,6 +599,8 @@ const ItemGroupList = () => {
             createdTo: createdTo || "",
             updatedFrom: updatedFrom || "",
             updatedTo: updatedTo || "",
+            createdBy: createdByFilter || "",
+            updatedBy: updatedByFilter || "",
             sort: sorting?.[0]?.id || "createdAt",
             dir: sorting?.[0]?.desc ? "desc" : "asc",
         });
@@ -567,6 +608,7 @@ const ItemGroupList = () => {
         const response = await apiFetch(
             `/api/inventory/item-groups?${params.toString()}`,
         );
+
         const result = await response.json();
 
         if (!response.ok || !result.success) {
@@ -583,255 +625,10 @@ const ItemGroupList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
+        createdByFilter,
+        updatedByFilter,
         sorting,
     ]);
-
-    const buildItemGroupExcel = useCallback((items) => {
-        const rows = items.map((item) => ({
-            ID: item.id,
-            "Group Name": item.groupName || "",
-            "Parent Category": item.parentName || "Root (No Parent)",
-            "Is Production Group": item.isProduction ? "True" : "False",
-            "Is Document Group": item.isDocument ? "True" : "False",
-            Description: item.description || "",
-            Status: item.status ? "Active" : "Inactive",
-            Default: item.isDefault ? "Yes" : "No",
-            "Created Date": formatDate(item.createdAt),
-            "Created By": item.createdByName || "-",
-            "Updated Date": formatDate(item.updatedAt),
-            "Updated By": item.updatedByName || "-",
-        }));
-
-        const worksheet = XLSX.utils.json_to_sheet(rows);
-
-        worksheet["!cols"] = [
-            { wch: 15 },
-            { wch: 30 },
-            { wch: 25 },
-            { wch: 12 },
-            { wch: 12 },
-            { wch: 45 },
-            { wch: 14 },
-            { wch: 12 },
-            { wch: 22 },
-            { wch: 25 },
-            { wch: 22 },
-            { wch: 25 },
-        ];
-
-        const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Item Groups");
-
-        return workbook;
-    }, []);
-
-    const downloadItemGroupExcel = useCallback(
-        (items, filename = "item-groups.xlsx") => {
-            if (!items.length) {
-                toast.error("No item groups to export");
-                return false;
-            }
-
-            XLSX.writeFile(buildItemGroupExcel(items), filename);
-            return true;
-        },
-        [buildItemGroupExcel],
-    );
-
-    const handleExportExcel = useCallback(async () => {
-        try {
-            toast.loading("Preparing Excel export...", {
-                id: "item-group-export",
-            });
-
-            const items = await getItemGroupReportRows();
-
-            if (!items.length) {
-                toast.error("No item groups to export", {
-                    id: "item-group-export",
-                });
-                return;
-            }
-
-            downloadItemGroupExcel(items);
-
-            toast.custom(
-                () => (
-                    <Alert variant="mono" icon="success" close={false}>
-                        <AlertIcon>
-                            <RiCheckboxCircleFill />
-                        </AlertIcon>
-                        <AlertTitle>
-                            {items.length} item group(s) exported.
-                        </AlertTitle>
-                    </Alert>
-                ),
-                {
-                    id: "item-group-export",
-                    position: "top-center",
-                },
-            );
-        } catch (error) {
-            console.error("ITEM GROUP EXPORT ERROR", error);
-            toast.custom(
-                () => (
-                    <Alert variant="mono" icon="error" close={false}>
-                        <AlertIcon>
-                            <RiCheckboxCircleFill />
-                        </AlertIcon>
-                        <AlertTitle>
-                            {error.message}
-                        </AlertTitle>
-                    </Alert>
-                ),
-                { position: "top-center" },
-            );
-        }
-    }, [getItemGroupReportRows, downloadItemGroupExcel]);
-
-    const handlePrintItemGroups = useCallback(async () => {
-        try {
-            const items = await getItemGroupReportRows();
-
-            if (!items.length) {
-                toast.error("No item groups to print");
-                return;
-            }
-
-            const escapeHtml = (value) =>
-                String(value ?? "").replace(
-                    /[&<>"']/g,
-                    (char) =>
-                        ({
-                            "&": "&amp;",
-                            "<": "&lt;",
-                            ">": "&gt;",
-                            '"': "&quot;",
-                            "'": "&#39;",
-                        })[char],
-                );
-
-            const rows = items
-                .map(
-                    (item) => `
-                        <tr>
-                        <td>${escapeHtml(item.id)}</td>
-                        <td>${escapeHtml(item.groupName)}</td>
-                        <td>${escapeHtml(item.parentName || "Root (No Parent)")}</td>
-                        <td>${item.isProduction ? "True" : "False"}</td>
-                        <td>${item.isDocument ? "True" : "False"}</td>
-                        <td>${escapeHtml(item.description || "-")}</td>
-                        <td>${item.status ? "Active" : "Inactive"}</td>
-                        <td>${item.isDefault ? "Yes" : "No"}</td>
-                        <td>${escapeHtml(formatDate(item.createdAt))}</td>
-                        <td>${escapeHtml(item.createdByName || "-")}</td>
-                        <td>${escapeHtml(formatDate(item.updatedAt))}</td>
-                        <td>${escapeHtml(item.updatedByName || "-")}</td>
-                        </tr>
-                    `,
-                )
-                .join("");
-
-            const printWindow = window.open("", "_blank", "width=1200,height=800");
-
-            if (!printWindow) {
-                toast.error("Please allow pop-ups to print the report");
-                return;
-            }
-
-            printWindow.document.write(`
-        <!doctype html>
-        <html>
-          <head>
-            <title>Item Groups Report</title>
-            <meta charset="utf-8">
-            <style>
-              body {
-                font-family: Arial, sans-serif;
-                padding: 24px;
-                color: #222;
-              }
-              h1 {
-                font-size: 22px;
-                margin-bottom: 6px;
-              }
-              p {
-                color: #555;
-                font-size: 12px;
-              }
-              table {
-                width: 100%;
-                border-collapse: collapse;
-                margin-top: 20px;
-              }
-              th, td {
-                border: 1px solid #ccc;
-                padding: 8px;
-                text-align: left;
-                font-size: 11px;
-              }
-              th {
-                background: #f2f2f2;
-              }
-              tr {
-                break-inside: avoid;
-              }
-              @media print {
-                body { padding: 0; }
-              }
-            </style>
-          </head>
-          <body>
-            <h1>Item Groups Report</h1>
-            <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
-            <p>Total records: ${items.length}</p>
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Group Name</th>
-                  <th>Parent Category</th>
-                  <th>Is Production Group</th>
-                  <th>Is Document Group</th>
-                  <th>Description</th>
-                  <th>Status</th>
-                  <th>Default</th>
-                  <th>Created Date</th>
-                  <th>Created By</th>
-                  <th>Updated Date</th>
-                  <th>Updated By</th>
-                </tr>
-              </thead>
-              <tbody>${rows}</tbody>
-            </table>
-            <script>
-              window.onload = function () {
-                window.focus();
-                window.print();
-              };
-            </script>
-          </body>
-        </html>
-      `);
-
-            printWindow.document.close();
-        } catch (error) {
-            console.error("ITEM GROUP PRINT ERROR", error);
-            toast.custom(
-                () => (
-                    <Alert variant="mono" icon="error" close={false}>
-                        <AlertIcon>
-                            <RiCheckboxCircleFill />
-                        </AlertIcon>
-                        <AlertTitle>
-                            {error.message}
-                        </AlertTitle>
-                    </Alert>
-                ),
-                { position: "top-center" },
-            );
-        }
-    }, [getItemGroupReportRows]);
 
     const handleSearch = useCallback((value) => {
         setSearchInput(value);
@@ -843,19 +640,6 @@ const ItemGroupList = () => {
 
         setSearchQuery(String(value ?? "").trim());
     }, []);
-
-
-    // const clearFilters = useCallback(() => {
-    //     setSearchInput("");
-    //     setSearchQuery("");
-    //     setStatusFilter("all");
-    //     setCreatedFrom("");
-    //     setCreatedTo("");
-    //     setUpdatedFrom("");
-    //     setUpdatedTo("");
-    //     setSelectedIds([]);
-    //     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
-    // }, []);
 
     useEffect(() => {
         setPagination((prev) =>
@@ -1189,89 +973,89 @@ const ItemGroupList = () => {
     }, [allCurrentPageSelected, currentPageIds]);
 
     const handleBulkStatus = useCallback(
-            async (status) => {
-                const idsToUpdate =
-                    status === false ? [...deactivatableSelectedIds] : [...selectedIds];
-    
-                if (!selectedIds.length || bulkLoading) {
-                    toast.error("Select at least one item group");
-                    return;
-                }
-    
-                if (!(canManage || canEdit)) {
-                    toast.error("You do not have permission to change item group status");
-                    return;
-                }
-    
-                if (!idsToUpdate.length) {
-                    toast.error("System item groups cannot be marked inactive.");
-                    return;
-                }
-    
-                try {
-                    setBulkLoading(true);
-    
-                    const response = await apiFetch("/api/inventory/item-groups", {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ ids: idsToUpdate, status }),
-                    });
-                    const result = await response.json();
-    
-                    if (!response.ok || !result.success) {
-                        throw new Error(
-                            result.message ||
-                            "Bulk status update failed. Check your API route.",
-                        );
-                    }
-    
-                    toast.custom(
-                        () => (
-                            <Alert variant="mono" icon="success" close={false}>
-                                <AlertIcon>
-                                    <RiCheckboxCircleFill />
-                                </AlertIcon>
-                                <AlertTitle>
-                                    {`${result.count ?? idsToUpdate.length} item group(s) marked ${status ? "active" : "inactive"}`}
-                                </AlertTitle>
-                            </Alert>
-                        ),
-                        { id: "item-group-status-update", position: "top-center" },
+        async (status) => {
+            const idsToUpdate =
+                status === false ? [...deactivatableSelectedIds] : [...selectedIds];
+
+            if (!selectedIds.length || bulkLoading) {
+                toast.error("Select at least one item group");
+                return;
+            }
+
+            if (!(canManage || canEdit)) {
+                toast.error("You do not have permission to change item group status");
+                return;
+            }
+
+            if (!idsToUpdate.length) {
+                toast.error("System item groups cannot be marked inactive.");
+                return;
+            }
+
+            try {
+                setBulkLoading(true);
+
+                const response = await apiFetch("/api/inventory/item-groups", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ ids: idsToUpdate, status }),
+                });
+                const result = await response.json();
+
+                if (!response.ok || !result.success) {
+                    throw new Error(
+                        result.message ||
+                        "Bulk status update failed. Check your API route.",
                     );
-    
-                    setActiveDialogOpen(false);
-                    setInactiveDialogOpen(false);
-                    setSelectedIds([]);
-    
-                    await refreshItemGroups();
-                    await syncInventoryItemGroups();
-                } catch (error) {
-                    console.error("BULK STATUS ERROR", error);
-                    toast.custom(
-                        () => (
-                            <Alert variant="mono" icon="error" close={false}>
-                                <AlertIcon>
-                                    <RiCheckboxCircleFill />
-                                </AlertIcon>
-                                <AlertTitle>{error.message}</AlertTitle>
-                            </Alert>
-                        ),
-                        { position: "top-center" },
-                    );
-                } finally {
-                    setBulkLoading(false);
                 }
-            },
-            [
-                selectedIds,
-                bulkLoading,
-                canManage,
-                canEdit,
-                refreshItemGroups,
-                syncInventoryItemGroups,
-                deactivatableSelectedIds,
-            ],
-        );
+
+                toast.custom(
+                    () => (
+                        <Alert variant="mono" icon="success" close={false}>
+                            <AlertIcon>
+                                <RiCheckboxCircleFill />
+                            </AlertIcon>
+                            <AlertTitle>
+                                {`${result.count ?? idsToUpdate.length} item group(s) marked ${status ? "active" : "inactive"}`}
+                            </AlertTitle>
+                        </Alert>
+                    ),
+                    { id: "item-group-status-update", position: "top-center" },
+                );
+
+                setActiveDialogOpen(false);
+                setInactiveDialogOpen(false);
+                setSelectedIds([]);
+
+                await refreshItemGroups();
+                await syncInventoryItemGroups();
+            } catch (error) {
+                console.error("BULK STATUS ERROR", error);
+                toast.custom(
+                    () => (
+                        <Alert variant="mono" icon="error" close={false}>
+                            <AlertIcon>
+                                <RiCheckboxCircleFill />
+                            </AlertIcon>
+                            <AlertTitle>{error.message}</AlertTitle>
+                        </Alert>
+                    ),
+                    { position: "top-center" },
+                );
+            } finally {
+                setBulkLoading(false);
+            }
+        },
+        [
+            selectedIds,
+            bulkLoading,
+            canManage,
+            canEdit,
+            refreshItemGroups,
+            syncInventoryItemGroups,
+            deactivatableSelectedIds,
+        ],
+    );
 
     const handleBulkDelete = useCallback(() => {
         if (!selectedIds.length) {
@@ -1387,146 +1171,6 @@ const ItemGroupList = () => {
         );
         setEmailDialogOpen(true);
     }, []);
-
-
-    // Support the existing shared header buttons by ID.
-    useEffect(() => {
-        const handleReportButtonClick = (event) => {
-            if (!(event.target instanceof Element)) return;
-
-            const button = event.target.closest("#Print, #Export, #Email");
-
-            if (!button) return;
-
-            // Prevent these handlers from running on unrelated pages.
-            if (!window.location.pathname.includes("/item_group")) return;
-
-            switch (button.id) {
-                case "Print":
-                    event.preventDefault();
-                    void handlePrintItemGroups();
-                    break;
-
-                case "Export":
-                    event.preventDefault();
-                    void handleExportExcel();
-                    break;
-
-                case "Email":
-                    event.preventDefault();
-                    handleOpenEmailDialog();
-                    break;
-
-                default:
-                    break;
-            }
-        };
-
-        document.addEventListener("click", handleReportButtonClick);
-
-        return () => {
-            document.removeEventListener("click", handleReportButtonClick);
-        };
-    }, [
-        handlePrintItemGroups,
-        handleExportExcel,
-        handleOpenEmailDialog,
-    ]);
-
-
-    const handleSendEmail = useCallback(async () => {
-        if (selectedRecipientEmails.length === 0) {
-            toast.error("Please select at least one recipient.");
-            return;
-        }
-
-        if (!emailSubject.trim() || !emailMessage.trim()) {
-            toast.error("Please enter the email subject and message.");
-            return;
-        }
-
-        try {
-            setEmailSending(true);
-
-            const response = await fetch("/api/inventory/item-groups/email-report", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    recipients: selectedRecipientEmails,
-                    subject: emailSubject.trim(),
-                    message: emailMessage.trim(),
-                    attachExcel,
-                    selectedIds,
-                    sorting,
-                    filters: {
-                        query: searchQuery,
-                        status: statusFilter,
-                        createdFrom,
-                        createdTo,
-                        updatedFrom,
-                        updatedTo,
-                    },
-                }),
-            });
-            const result = await response.json();
-
-            if (!response.ok || result.success === false) {
-                throw new Error(
-                    result.error || result.message || "Failed to send email.",
-                );
-            }
-
-            toast.custom(
-                () => (
-                    <Alert variant="mono" icon="success" close={false}>
-                        <AlertIcon>
-                            <RiCheckboxCircleFill />
-                        </AlertIcon>
-                        <AlertTitle>
-                            {attachExcel
-                                ? "Email sent successfully with the Excel attachment."
-                                : "Email sent successfully."}
-                        </AlertTitle>
-                    </Alert>
-                ),
-                {
-                    id: "item-group-email",
-                    position: "top-center",
-                },
-            );
-            setEmailDialogOpen(false);
-        } catch (error) {
-            console.error("EMAIL REPORT ERROR", error);
-            toast.custom(
-                () => (
-                    <Alert variant="mono" icon="error" close={false}>
-                        <AlertIcon>
-                            <RiCheckboxCircleFill />
-                        </AlertIcon>
-                        <AlertTitle>
-                            {error.message}
-                        </AlertTitle>
-                    </Alert>
-                ),
-                { position: "top-center" },
-            );
-        } finally {
-            setEmailSending(false);
-        }
-    }, [
-        selectedRecipientEmails,
-        emailSubject,
-        emailMessage,
-        attachExcel,
-        selectedIds,
-        searchQuery,
-        statusFilter,
-        createdFrom,
-        createdTo,
-        updatedFrom,
-        updatedTo,
-        sorting,
-    ]);
 
     // Load staff recipients only while the email dialog is open.
     useEffect(() => {
@@ -2013,26 +1657,484 @@ const ItemGroupList = () => {
         ],
     );
     const columnLabels = useMemo(() => {
-        const labels = {};
+        const labels = {
+            id: "ID",
+            groupName: "Group Name",
+            parentName: "Parent Category",
+            isProduction: "Is Production Group",
+            isDocument: "Is Document Group",
+            description: "Description",
+            status: "Status",
+            isDefault: "Default",
+            createdAt: "Created Date",
+            createdByName: "Created By",
+            updatedAt: "Updated Date",
+            updatedByName: "Updated By",
+        };
+
         columns.forEach((col) => {
             const id = col.id || col.accessorKey;
+
             if (!id || id === "select" || id === "actions") return;
-            labels[id] = col.meta?.headerTitle || id;
+
+            labels[id] =
+                col.meta?.headerTitle ||
+                labels[id] ||
+                formatCustomFieldLabel(id.replace("customFields.", ""));
         });
+
         return labels;
     }, [columns]);
 
-    const visibleColumnIds = useMemo(() => {
-        return columns
-            .map((col) => col.id || col.accessorKey)
-            .filter(
-                (id) =>
-                    id &&
-                    id !== "select" &&
-                    id !== "actions" &&
-                    columnVisibility[id] !== false,
+    const visibleColumnIds = useMemo(
+        () =>
+            columns
+                .map((col) => col.id || col.accessorKey)
+                .filter(
+                    (id) =>
+                        id &&
+                        id !== "select" &&
+                        id !== "actions" &&
+                        columnVisibility[id] !== false,
+                ),
+        [columns, columnVisibility],
+    );
+
+    const getItemGroupColumnValue = useCallback((item, columnId) => {
+        switch (columnId) {
+            case "id":
+                return item.id || "-";
+            case "groupName":
+                return item.groupName || "-";
+            case "parentName":
+                return item.parentName || "Root (No Parent)";
+            case "isProduction":
+                return item.isProduction ? "True" : "False";
+            case "isDocument":
+                return item.isDocument ? "True" : "False";
+            case "description":
+                return item.description || "-";
+            case "status":
+                return item.status ? "Active" : "Inactive";
+            case "isDefault":
+                return item.isDefault ? "Yes" : "No";
+            case "createdAt":
+                return formatDate(item.createdAt);
+            case "createdByName":
+                return item.createdByName || "-";
+            case "updatedAt":
+                return formatDate(item.updatedAt);
+            case "updatedByName":
+                return item.updatedByName || "-";
+            default:
+                if (columnId.startsWith("customFields.")) {
+                    const key = columnId.replace("customFields.", "");
+                    const customFields = parseCustomFields(item.customFields);
+
+                    return formatCustomFieldValue(customFields[key]);
+                }
+
+                return "-";
+        }
+    }, []);
+
+    const buildItemGroupExcel = useCallback(
+        (items) => {
+            const reportColumns = visibleColumnIds.map((id) => ({
+                id,
+                label: columnLabels[id] || id,
+            }));
+
+            // Include custom fields found in exported records but not on the current page.
+            const existingColumnIds = new Set(
+                reportColumns.map((column) => column.id),
             );
-    }, [columns, columnVisibility]);
+
+            const additionalCustomFieldKeys = new Set();
+
+            items.forEach((item) => {
+                const customFields = parseCustomFields(item.customFields);
+
+                Object.keys(customFields).forEach((key) => {
+                    const id = `customFields.${key}`;
+
+                    if (!existingColumnIds.has(id)) {
+                        additionalCustomFieldKeys.add(key);
+                        existingColumnIds.add(id);
+                    }
+                });
+            });
+
+            additionalCustomFieldKeys.forEach((key) => {
+                reportColumns.push({
+                    id: `customFields.${key}`,
+                    label: formatCustomFieldLabel(key),
+                });
+            });
+
+            const headers = reportColumns.map((column) => column.label);
+
+            const rows = items.map((item) =>
+                reportColumns.map((column) =>
+                    getItemGroupColumnValue(item, column.id),
+                ),
+            );
+
+            const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+
+            worksheet["!cols"] = reportColumns.map((column) => ({
+                wch: Math.min(
+                    Math.max(String(column.label).length + 4, 16),
+                    45,
+                ),
+            }));
+
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, "Item Groups");
+
+            return workbook;
+        },
+        [visibleColumnIds, columnLabels, getItemGroupColumnValue],
+    );
+
+    const downloadItemGroupExcel = useCallback(
+        (items, filename = "item-groups.xlsx", format = "xlsx") => {
+            if (!items.length) return false;
+
+            const normalizedFormat = String(format || "xlsx").toLowerCase();
+            const workbook = buildItemGroupExcel(items);
+
+            XLSX.writeFile(workbook, filename, {
+                bookType: normalizedFormat === "xls" ? "biff8" : normalizedFormat,
+            });
+
+            return true;
+        },
+        [buildItemGroupExcel],
+    );
+
+    const handlePrintItemGroups = useCallback(async () => {
+        try {
+            const items = await getItemGroupReportRows();
+
+            if (!items.length) {
+                toast.error("No item groups to print");
+                return;
+            }
+
+            const reportColumns = visibleColumnIds.map((id) => ({
+                id,
+                label: columnLabels[id] || id,
+            }));
+
+            const escapeHtml = (value) =>
+                String(value ?? "").replace(
+                    /[&<>"']/g,
+                    (char) =>
+                        ({
+                            "&": "&amp;",
+                            "<": "&lt;",
+                            ">": "&gt;",
+                            '"': "&quot;",
+                            "'": "&#39;",
+                        })[char],
+                );
+
+            const headers = reportColumns
+                .map((column) => `<th>${escapeHtml(column.label)}</th>`)
+                .join("");
+
+            const rows = items
+                .map(
+                    (item) => `
+                    <tr>
+                        ${reportColumns
+                            .map(
+                                (column) => `
+                                    <td>${escapeHtml(
+                                    getItemGroupColumnValue(
+                                        item,
+                                        column.id,
+                                    ),
+                                )}</td>
+                                `,
+                            )
+                            .join("")}
+                    </tr>
+                `,
+                )
+                .join("");
+
+            const printWindow = window.open("", "_blank", "width=1200,height=800");
+
+            if (!printWindow) {
+                toast.error("Please allow pop-ups to print the report");
+                return;
+            }
+
+            printWindow.document.write(`
+            <!doctype html>
+            <html>
+                <head>
+                    <title>Item Groups Report</title>
+                    <meta charset="utf-8">
+                    <style>
+                        body {
+                            font-family: Arial, sans-serif;
+                            padding: 24px;
+                            color: #222;
+                        }
+                        h1 {
+                            font-size: 22px;
+                            margin-bottom: 6px;
+                        }
+                        p {
+                            color: #555;
+                            font-size: 12px;
+                        }
+                        table {
+                            width: 100%;
+                            border-collapse: collapse;
+                            margin-top: 20px;
+                        }
+                        th, td {
+                            border: 1px solid #ccc;
+                            padding: 8px;
+                            text-align: left;
+                            font-size: 11px;
+                        }
+                        th {
+                            background: #f2f2f2;
+                        }
+                        tr {
+                            break-inside: avoid;
+                        }
+                        @media print {
+                            body {
+                                padding: 0;
+                            }
+                        }
+                    </style>
+                </head>
+                <body>
+                    <h1>Item Groups Report</h1>
+                    <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
+                    <p>Total records: ${items.length}</p>
+
+                    <table>
+                        <thead>
+                            <tr>${headers}</tr>
+                        </thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+
+                    <script>
+                        window.onload = function () {
+                            window.focus();
+                            window.print();
+                        };
+                    </script>
+                </body>
+            </html>
+        `);
+
+            printWindow.document.close();
+        } catch (error) {
+            console.error("ITEM GROUP PRINT ERROR", error);
+
+            toast.custom(
+                () => (
+                    <Alert variant="mono" icon="error" close={false}>
+                        <AlertIcon>
+                            <RiCheckboxCircleFill />
+                        </AlertIcon>
+                        <AlertTitle>{error.message}</AlertTitle>
+                    </Alert>
+                ),
+                { position: "top-center" },
+            );
+        }
+    }, [
+        getItemGroupReportRows,
+        visibleColumnIds,
+        columnLabels,
+        getItemGroupColumnValue,
+    ]);
+
+    const handleExportFile = useCallback(
+        async (format = "xlsx") => {
+            const normalizedFormat = String(format || "xlsx").toLowerCase();
+
+            if (normalizedFormat === "pdf") {
+                await handlePrintItemGroups();
+                return;
+            }
+
+            if (!["csv", "xls", "xlsx"].includes(normalizedFormat)) {
+                toast.error("Unsupported export format", {
+                    position: "top-center",
+                });
+                return;
+            }
+
+            try {
+                toast.loading("Preparing export...", {
+                    id: "item-group-export",
+                });
+
+                const items = await getItemGroupReportRows();
+
+                if (!items.length) {
+                    toast.error("No item groups to export", {
+                        id: "item-group-export",
+                        position: "top-center",
+                    });
+                    return;
+                }
+
+                const filename = `item-groups-${new Date()
+                    .toISOString()
+                    .slice(0, 10)}.${normalizedFormat}`;
+
+                const exported = downloadItemGroupExcel(
+                    items,
+                    filename,
+                    normalizedFormat,
+                );
+
+                if (!exported) {
+                    throw new Error("Unable to export item groups.");
+                }
+
+                toast.success(
+                    `${items.length} item group(s) exported successfully.`,
+                    {
+                        id: "item-group-export",
+                        position: "top-center",
+                    },
+                );
+            } catch (error) {
+                console.error("ITEM GROUP EXPORT ERROR", error);
+
+                toast.error(error.message || "Export failed", {
+                    id: "item-group-export",
+                    position: "top-center",
+                });
+            }
+        },
+        [
+            getItemGroupReportRows,
+            downloadItemGroupExcel,
+            handlePrintItemGroups,
+        ],
+    );
+
+    const handleExportExcel = useCallback(
+        () => handleExportFile("xlsx"),
+        [handleExportFile],
+    );
+
+    const handleSendEmail = useCallback(async () => {
+        if (selectedRecipientEmails.length === 0) {
+            toast.error("Please select at least one recipient.");
+            return;
+        }
+
+        if (!emailSubject.trim() || !emailMessage.trim()) {
+            toast.error("Please enter the email subject and message.");
+            return;
+        }
+
+        try {
+            setEmailSending(true);
+
+            const response = await fetch("/api/inventory/item-groups/email-report", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    recipients: selectedRecipientEmails,
+                    subject: emailSubject.trim(),
+                    message: emailMessage.trim(),
+                    attachExcel,
+                    selectedIds,
+                    sorting,
+                    visibleColumns: visibleColumnIds,
+                    columnLabels,
+                    filters: {
+                        query: searchQuery,
+                        status: statusFilter,
+                        createdFrom,
+                        createdTo,
+                        updatedFrom,
+                        updatedTo,
+                        createdBy: createdByFilter,
+                        updatedBy: updatedByFilter,
+                    },
+                }),
+            });
+            const result = await response.json();
+
+            if (!response.ok || result.success === false) {
+                throw new Error(
+                    result.error || result.message || "Failed to send email.",
+                );
+            }
+
+            toast.custom(
+                () => (
+                    <Alert variant="mono" icon="success" close={false}>
+                        <AlertIcon>
+                            <RiCheckboxCircleFill />
+                        </AlertIcon>
+                        <AlertTitle>
+                            {attachExcel
+                                ? "Email sent successfully with the Excel attachment."
+                                : "Email sent successfully."}
+                        </AlertTitle>
+                    </Alert>
+                ),
+                {
+                    id: "item-group-email",
+                    position: "top-center",
+                },
+            );
+            setEmailDialogOpen(false);
+        } catch (error) {
+            console.error("EMAIL REPORT ERROR", error);
+            toast.custom(
+                () => (
+                    <Alert variant="mono" icon="error" close={false}>
+                        <AlertIcon>
+                            <RiCheckboxCircleFill />
+                        </AlertIcon>
+                        <AlertTitle>
+                            {error.message}
+                        </AlertTitle>
+                    </Alert>
+                ),
+                { position: "top-center" },
+            );
+        } finally {
+            setEmailSending(false);
+        }
+    }, [
+        selectedRecipientEmails,
+        emailSubject,
+        emailMessage,
+        attachExcel,
+        selectedIds,
+        sorting,
+        searchQuery,
+        statusFilter,
+        createdFrom,
+        createdTo,
+        updatedFrom,
+        updatedTo,
+        createdByFilter,
+        updatedByFilter,
+        visibleColumnIds,
+        columnLabels,
+    ]);
 
     const applyReportTemplate = useCallback(
         (template, { silent = false } = {}) => {
@@ -2105,7 +2207,7 @@ const ItemGroupList = () => {
             if (!silent) {
                 showSuccess(
                     `Applied template "${template.name}".`,
-                    "warehouse-report-template",
+                    "item-group-report-template",
                 );
             }
         },
@@ -2249,18 +2351,18 @@ const ItemGroupList = () => {
                 }
 
                 await queryClient.invalidateQueries({
-                    queryKey: ["report-templates", "Warehouse"],
+                    queryKey: ["report-templates", "Item Group"],
                 });
 
                 showSuccess(
                     "Report template deleted successfully.",
-                    "warehouse-report-template",
+                    "item-group-report-template",
                 );
             } catch (error) {
                 console.error("DELETE REPORT TEMPLATE ERROR:", error);
                 showError(
                     error.message || "Failed to delete report template.",
-                    "warehouse-report-template",
+                    "item-group-report-template",
                 );
             } finally {
                 setDeletingReportId(null);
@@ -2268,7 +2370,77 @@ const ItemGroupList = () => {
         },
         [activeReportTemplate?.id, deletingReportId, queryClient],
     );
+    useEffect(() => {
+        const handleItemGroupExport = (event) => {
+            const format = String(event.detail?.format || "").toLowerCase();
 
+            if (["pdf", "csv", "xls", "xlsx"].includes(format)) {
+                void handleExportFile(format);
+            }
+        };
+
+        window.addEventListener("export", handleItemGroupExport);
+
+        return () => {
+            window.removeEventListener("export", handleItemGroupExport);
+        };
+    }, [handleExportFile]);
+    // Support the existing shared header buttons by ID.
+    useEffect(() => {
+        const handleReportButtonClick = (event) => {
+            if (!(event.target instanceof Element)) return;
+
+            const button = event.target.closest(
+                "#Print, #Export, #ExportCSV, #ExportXLS, #ExportPDF, #Email"
+            );
+
+            if (!button) return;
+
+            if (!window.location.pathname.includes("/item_group")) return;
+
+            event.preventDefault();
+
+            switch (button.id) {
+                case "Print":
+                    void handlePrintItemGroups();
+                    break;
+
+                case "Export":
+                    void handleExportExcel();
+                    break;
+
+                case "ExportCSV":
+                    void handleExportFile("csv");
+                    break;
+
+                case "ExportXLS":
+                    void handleExportFile("xls");
+                    break;
+
+                case "ExportPDF":
+                    void handleExportFile("pdf");
+                    break;
+
+                case "Email":
+                    handleOpenEmailDialog();
+                    break;
+
+                default:
+                    break;
+            }
+        };
+
+        document.addEventListener("click", handleReportButtonClick);
+
+        return () => {
+            document.removeEventListener("click", handleReportButtonClick);
+        };
+    }, [
+        handlePrintItemGroups,
+        handleExportExcel,
+        handleExportFile,
+        handleOpenEmailDialog,
+    ]);
     useEffect(() => {
         if (defaultTemplateAppliedRef.current || !reportTemplates.length) {
             return;
@@ -2330,9 +2502,14 @@ const ItemGroupList = () => {
         columns,
         data: itemGroups,
         pageCount: Math.ceil(totalRecords / pagination.pageSize),
-        state: { pagination, sorting },
+        state: {
+            pagination,
+            sorting,
+            columnVisibility,
+        },
         onPaginationChange: setPagination,
         onSortingChange: setSorting,
+        onColumnVisibilityChange: setColumnVisibility,
         getCoreRowModel: getCoreRowModel(),
         manualPagination: true,
         manualSorting: true,

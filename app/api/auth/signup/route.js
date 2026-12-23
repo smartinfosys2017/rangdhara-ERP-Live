@@ -8,6 +8,59 @@ import { getSignupSchema } from "@/app/(auth)/forms/signup-schema";
 import { UserStatus } from "@/app/models/user";
 
 // =====================================================
+// GET - PUBLIC SIGNUP OPTIONS (COUNTRIES + DEFAULT ROLE)
+// =====================================================
+
+export async function GET() {
+  try {
+    const [countries, defaultRole] = await Promise.all([
+      prisma.country.findMany({
+        where: {
+          deletedAt: null,
+          isActive: true,
+        },
+        select: {
+          id: true,
+          name: true,
+          iso2: true,
+        },
+        orderBy: {
+          name: "asc",
+        },
+      }),
+      prisma.userRole.findFirst({
+        where: {
+          isDefault: true,
+          isTrashed: false,
+        },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+        },
+      }),
+    ]);
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        countries,
+        defaultRole,
+      },
+    });
+  } catch (error) {
+    console.error("SIGNUP OPTIONS ERROR:", error);
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Failed to load signup options.",
+      },
+      { status: 500 },
+    );
+  }
+}
+
+// =====================================================
 // SEND VERIFICATION EMAIL
 // =====================================================
 
@@ -31,7 +84,7 @@ async function sendVerificationEmail(user) {
   await sendTemplateEmail({
     templateSlug: "signup",
     data: {
-      user_name: user.name || "",
+      user_name: user.name || [user.firstName, user.lastName].filter(Boolean).join(" "),
       customer_email: user.email,
       email: user.email,
       verification_link: verificationUrl,
@@ -40,7 +93,7 @@ async function sendVerificationEmail(user) {
 }
 
 // =====================================================
-// POST
+// POST - REGISTER USER
 // =====================================================
 
 export async function POST(req) {
@@ -72,27 +125,55 @@ export async function POST(req) {
     }
 
     // ==========================================
-    // REQUEST BODY
+    // REQUEST BODY & VALIDATION
     // ==========================================
 
     const body = await req.json();
-
-    // ==========================================
-    // VALIDATION
-    // ==========================================
-
     const result = getSignupSchema().safeParse(body);
 
     if (!result.success) {
+      const firstIssue = result.error.issues?.[0]?.message;
       return NextResponse.json(
         {
-          message: "Invalid input. Please check your data and try again.",
+          message:
+            firstIssue || "Invalid input. Please check your data and try again.",
         },
         { status: 400 },
       );
     }
 
-    const { email, password, name } = result.data;
+    const firstName = result.data.firstName.trim();
+    const lastName = result.data.lastName.trim();
+    const fullName = `${firstName} ${lastName}`.trim();
+    const email = result.data.email.trim().toLowerCase();
+    const rawCountry = result.data.country.trim();
+    const password = result.data.password;
+
+    // Resolve and validate country from database (stores iso2 matching existing User.country)
+    const countryRecord = await prisma.country.findFirst({
+      where: {
+        deletedAt: null,
+        isActive: true,
+        OR: [
+          { iso2: { equals: rawCountry, mode: "insensitive" } },
+          { id: rawCountry },
+          { name: { equals: rawCountry, mode: "insensitive" } },
+        ],
+      },
+      select: {
+        iso2: true,
+        name: true,
+      },
+    });
+
+    if (!countryRecord) {
+      return NextResponse.json(
+        {
+          message: "Please select a valid country.",
+        },
+        { status: 400 },
+      );
+    }
 
     // ==========================================
     // FIND EXISTING USER
@@ -103,21 +184,12 @@ export async function POST(req) {
         email,
       },
       include: {
-        role: true,
+        UserRole: true,
       },
     });
 
-    // ==========================================
-    // EXISTING USER
-    // ==========================================
-
     if (existingUser) {
-      // ------------------------------------------
-      // INACTIVE USER
-      // ------------------------------------------
-
       if (existingUser.status === UserStatus.INACTIVE) {
-        // Remove old verification tokens
         await prisma.verificationToken.deleteMany({
           where: {
             identifier: String(existingUser.id),
@@ -135,10 +207,6 @@ export async function POST(req) {
         );
       }
 
-      // ------------------------------------------
-      // ACTIVE USER
-      // ------------------------------------------
-
       return NextResponse.json(
         {
           message: "Email is already registered.",
@@ -148,33 +216,44 @@ export async function POST(req) {
     }
 
     // ==========================================
-    // DEFAULT ROLE
+    // DEFAULT ROLE FROM DATABASE
     // ==========================================
 
     const defaultRole = await prisma.userRole.findFirst({
       where: {
         isDefault: true,
+        isTrashed: false,
       },
     });
 
     if (!defaultRole) {
-      throw new Error("Default role not found. Unable to create a new user.");
+      return NextResponse.json(
+        {
+          message: "Default role not found. Unable to create a new user.",
+        },
+        { status: 500 },
+      );
     }
 
     // ==========================================
-    // CREATE USER
+    // CREATE USER (HASHED PASSWORD)
     // ==========================================
+
+    const hashedPassword = await bcrypt.hash(password, 12);
 
     const user = await prisma.user.create({
       data: {
+        firstName,
+        lastName,
+        name: fullName,
+        country: countryRecord.iso2,
         email,
-        password,
-        name,
+        password: hashedPassword,
         status: UserStatus.INACTIVE,
         roleId: defaultRole.id,
       },
       include: {
-        role: true,
+        UserRole: true,
       },
     });
 
@@ -183,10 +262,6 @@ export async function POST(req) {
     // ==========================================
 
     await sendVerificationEmail(user);
-
-    // ==========================================
-    // SUCCESS
-    // ==========================================
 
     return NextResponse.json(
       {
@@ -197,9 +272,7 @@ export async function POST(req) {
     );
   } catch (error) {
     console.error("================ SIGNUP CRASH LOG ================");
-
     console.error(error);
-
     console.error("==================================================");
 
     return NextResponse.json(

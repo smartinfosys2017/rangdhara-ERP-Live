@@ -240,21 +240,58 @@ const getReceiptLabel = (item) => {
   return "Stock Movement";
 };
 
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter((item) => item && item !== "all");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "all") return [];
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "all");
+  }
+  return [];
+};
+
+const appendMultiParam = (params, key, values) => {
+  normalizeMultiValues(values).forEach((value) => {
+    params.append(key, value);
+  });
+};
+
+const escapeHtmlValue = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (char) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[char],
+  );
+
 const REPORT_COLUMNS = [
   {
+    id: "id",
     label: "ID",
     width: 14,
     get: (r) => (r?.id ? `#${String(r.id).substring(0, 8)}` : "-"),
   },
-  { label: "Item", width: 25, get: (r) => r?.ItemMasterName || "-" },
-  { label: "Item Group", width: 22, get: (r) => r?.ItemGroupName || "-" },
-  { label: "Item Type", width: 20, get: (r) => r?.ItemTypeName || "-" },
+  { id: "ItemMasterid", label: "Item", width: 25, get: (r) => r?.ItemMasterName || "-" },
+  { id: "ItemGroupid", label: "Item Group", width: 22, get: (r) => r?.ItemGroupName || "-" },
+  { id: "ItemTypeid", label: "Item Type", width: 20, get: (r) => r?.ItemTypeName || "-" },
   {
+    id: "TransactionTypeid",
     label: "Transaction Type",
     width: 22,
     get: (r) => r?.TransactionTypeName || "-",
   },
   {
+    id: "IssueDate",
     label: "Issue Date",
     width: 18,
     get: (r) =>
@@ -263,6 +300,7 @@ const REPORT_COLUMNS = [
         : "-",
   },
   {
+    id: "ReceiptDate",
     label: "Receipt Date",
     width: 18,
     get: (r) =>
@@ -271,55 +309,63 @@ const REPORT_COLUMNS = [
         : "-",
   },
   {
+    id: "RequisitionSupplyNo",
     label: "Requisition Supply No",
     width: 24,
     get: (r) => getDisplayValue(r?.RequisitionSupplyNo),
   },
   {
+    id: "RequisitionSupplyDate",
     label: "Requisition Supply Date",
     width: 24,
     get: (r) => formatDate(r?.RequisitionSupplyDate),
   },
-  { label: "Purchase No", width: 18, get: (r) => getDisplayValue(r?.PurchaseNo) },
-  { label: "Purchase Date", width: 18, get: (r) => formatDate(r?.PurchaseDate) },
+  { id: "PurchaseNo", label: "Purchase No", width: 18, get: (r) => getDisplayValue(r?.PurchaseNo) },
+  { id: "PurchaseDate", label: "Purchase Date", width: 18, get: (r) => formatDate(r?.PurchaseDate) },
   {
+    id: "DestinationType",
     label: "Destination Type",
     width: 20,
     get: (r) => getDisplayValue(r?.DestinationType),
   },
-  { label: "From Type", width: 16, get: (r) => getDisplayValue(r?.FromType) },
-  { label: "To Type", width: 16, get: (r) => getDisplayValue(r?.ToType) },
+  { id: "FromType", label: "From Type", width: 16, get: (r) => getDisplayValue(r?.FromType) },
+  { id: "ToType", label: "To Type", width: 16, get: (r) => getDisplayValue(r?.ToType) },
   {
+    id: "PreviousBalance",
     label: "Previous Balance",
     width: 18,
     get: (r) => getDisplayValue(r?.PreviousBalance),
   },
-  { label: "Qty", width: 12, get: (r) => getDisplayValue(r?.Qty) },
-  { label: "Price", width: 16, get: (r) => formatPrice(r?.Price) },
-  { label: "Balance", width: 14, get: (r) => getDisplayValue(r?.Balance) },
-  { label: "Issue By", width: 22, get: (r) => r?.IssueByName || "-" },
-  { label: "Gate Pass No", width: 18, get: (r) => getDisplayValue(r?.GetPassNo) },
+  { id: "Qty", label: "Qty", width: 12, get: (r) => getDisplayValue(r?.Qty) },
+  { id: "Price", label: "Price", width: 16, get: (r) => formatPrice(r?.Price) },
+  { id: "Balance", label: "Balance", width: 14, get: (r) => getDisplayValue(r?.Balance) },
+  { id: "Issue_by", label: "Issue By", width: 22, get: (r) => r?.IssueByName || "-" },
+  { id: "GetPassNo", label: "Gate Pass No", width: 18, get: (r) => getDisplayValue(r?.GetPassNo) },
   {
+    id: "DateOfRecive",
     label: "Date Of Receive",
     width: 20,
     get: (r) => formatDate(r?.DateOfRecive),
   },
   {
+    id: "ReciptChallanNo",
     label: "Challan No",
     width: 20,
     get: (r) => getDisplayValue(r?.ReciptChallanNo),
   },
-  { label: "Received By", width: 22, get: (r) => r?.ReceivedByName || "-" },
-  { label: "Particuler", width: 35, get: (r) => getDisplayValue(r?.Particuler) },
-  { label: "Comment", width: 35, get: (r) => getDisplayValue(r?.Comment) },
-  { label: "Created Date", width: 20, get: (r) => formatDate(r?.createdAt) },
+  { id: "RecivedBy", label: "Received By", width: 22, get: (r) => r?.ReceivedByName || "-" },
+  { id: "Particuler", label: "Particuler", width: 35, get: (r) => getDisplayValue(r?.Particuler) },
+  { id: "Comment", label: "Comment", width: 35, get: (r) => getDisplayValue(r?.Comment) },
+  { id: "createdAt", label: "Created Date", width: 20, get: (r) => formatDate(r?.createdAt) },
   {
+    id: "createdByName",
     label: "Created By",
     width: 22,
     get: (r) => r?.CreatedByName || r?.createdByName || "-",
   },
-  { label: "Updated Date", width: 20, get: (r) => formatDate(r?.updatedAt) },
+  { id: "updatedAt", label: "Updated Date", width: 20, get: (r) => formatDate(r?.updatedAt) },
   {
+    id: "updatedByName",
     label: "Updated By",
     width: 22,
     get: (r) => r?.UpdatedByName || r?.updatedByName || "-",
@@ -400,6 +446,8 @@ const IssueReceiptList = () => {
   });
 
   // SEARCH AND FILTERS
+  const visibleColumnIdsRef = useRef([]);
+  const columnLabelsRef = useRef({});
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [issueFrom, setIssueFrom] = useState("");
@@ -408,8 +456,8 @@ const IssueReceiptList = () => {
   const [createdTo, setCreatedTo] = useState("");
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
-  const [createdByFilter, setCreatedByFilter] = useState("");
-  const [updatedByFilter, setUpdatedByFilter] = useState("");
+  const [createdByFilter, setCreatedByFilter] = useState([]);
+  const [updatedByFilter, setUpdatedByFilter] = useState([]);
   // MULTIPLE SELECTION
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkLoading, setBulkLoading] = useState(false);
@@ -562,11 +610,12 @@ const IssueReceiptList = () => {
         createdTo,
         updatedFrom,
         updatedTo,
-        createdBy: createdByFilter || "",
-        updatedBy: updatedByFilter || "",
         sort: sorting?.[0]?.id || "createdAt",
         dir: sorting?.[0]?.desc ? "desc" : "asc",
       });
+
+      appendMultiParam(params, "createdBy", createdByFilter);
+      appendMultiParam(params, "updatedBy", updatedByFilter);
 
       const filters = {
         quantityMin,
@@ -712,7 +761,11 @@ const IssueReceiptList = () => {
 
       return result.data || [];
     },
-    enabled: Boolean(reportDialogOpen || createdByFilter || updatedByFilter,),
+    enabled: Boolean(
+      reportDialogOpen ||
+        createdByFilter.length > 0 ||
+        updatedByFilter.length > 0,
+    ),
     staleTime: 60000,
   });
 
@@ -773,44 +826,29 @@ const IssueReceiptList = () => {
     return result.data || [];
   }, [selectedIds, issueReceipts, buildListParams]);
 
-  const handleExportExcel = useCallback(async () => {
-    try {
-      toast.loading("Preparing Excel export...", {
-        id: "issue-receipt-export",
-      });
-
-      const items = await getIssueReceiptReportRows();
-
-      if (!items.length) {
-        showErrorToast("No Stock Movement to export", {
-          id: "issue-receipt-export",
-        });
-        return;
-      }
-
-      const rows = items.map((item) =>
-        Object.fromEntries(
-          REPORT_COLUMNS.map((col) => [col.label, col.get(item) ?? ""]),
-        ),
-      );
-
-      const worksheet = XLSX.utils.json_to_sheet(rows);
-      worksheet["!cols"] = REPORT_COLUMNS.map((col) => ({ wch: col.width }));
-
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Issue-Receipt");
-      XLSX.writeFile(workbook, "issue-receipts.xlsx");
-
-      showSuccessToast(`${items.length} Stock Movement exported`, {
-        id: "issue-receipt-export",
-      });
-    } catch (error) {
-      console.error("Stock Movement EXPORT ERROR", error);
-      showErrorToast(error.message || "Excel export failed", {
-        id: "issue-receipt-export",
-      });
-    }
-  }, [getIssueReceiptReportRows]);
+  const getVisibleReportColumns = useCallback(() => {
+    const columnMap = new Map(REPORT_COLUMNS.map((col) => [col.id, col]));
+    return visibleColumnIdsRef.current
+      .map((id) => {
+        if (id.startsWith("customFields.")) {
+          const cfKey = id.slice("customFields.".length);
+          return {
+            id,
+            label: columnLabelsRef.current[id] || cfKey,
+            width: 22,
+            get: (r) =>
+              formatCustomFieldValue(parseCustomFields(r?.customFields)[cfKey]),
+          };
+        }
+        const def = columnMap.get(id);
+        if (!def) return null;
+        return {
+          ...def,
+          label: columnLabelsRef.current[id] || def.label,
+        };
+      })
+      .filter(Boolean);
+  }, []);
 
   const handlePrintIssueReceipts = useCallback(async () => {
     // Open the window first so the browser does not block it as a pop-up.
@@ -834,29 +872,26 @@ const IssueReceiptList = () => {
         return;
       }
 
-      const escapeHtml = (value) =>
-        String(value ?? "").replace(
-          /[&<>"']/g,
-          (char) =>
-            ({
-              "&": "&amp;",
-              "<": "&lt;",
-              ">": "&gt;",
-              '"': "&quot;",
-              "'": "&#39;",
-            })[char],
-        );
+      const reportColumns = getVisibleReportColumns();
 
-      const head = REPORT_COLUMNS.map(
-        (col) => `<th>${escapeHtml(col.label)}</th>`,
-      ).join("");
+      if (!reportColumns.length) {
+        printWindow.close();
+        showErrorToast("Please select at least one visible column to print");
+        return;
+      }
+
+      const head = reportColumns
+        .map((col) => `<th>${escapeHtmlValue(col.label)}</th>`)
+        .join("");
 
       const rows = items
         .map(
           (item) =>
-            `<tr>${REPORT_COLUMNS.map(
-              (col) => `<td>${escapeHtml(col.get(item) ?? "-")}</td>`,
-            ).join("")}</tr>`,
+            `<tr>${reportColumns
+              .map(
+                (col) => `<td>${escapeHtmlValue(col.get(item) ?? "-")}</td>`,
+              )
+              .join("")}</tr>`,
         )
         .join("");
 
@@ -873,7 +908,7 @@ const IssueReceiptList = () => {
             h1 { font-size: 20px; margin-bottom: 6px; }
             p { color: #555; font-size: 12px; margin: 2px 0; }
             table { width: 100%; border-collapse: collapse; margin-top: 16px; }
-            th, td { border: 1px solid #ccc; padding: 5px; text-align: left; font-size: 9px; }
+            th, td { border: 1px solid #ccc; padding: 5px; text-align: left; font-size: 9px; overflow-wrap: anywhere; }
             th { background: #f2f2f2; }
             tr { break-inside: avoid; }
             @media print { body { padding: 0; } }
@@ -881,7 +916,7 @@ const IssueReceiptList = () => {
         </head>
         <body>
           <h1>Stock Movement Report</h1>
-          <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
+          <p>Generated: ${escapeHtmlValue(new Date().toLocaleString())}</p>
           <p>Total records: ${items.length}</p>
           <table>
             <thead><tr>${head}</tr></thead>
@@ -902,7 +937,83 @@ const IssueReceiptList = () => {
       console.error("Stock Movement PRINT ERROR", error);
       showErrorToast(error.message || "Unable to prepare print report");
     }
-  }, [getIssueReceiptReportRows]);
+  }, [getIssueReceiptReportRows, getVisibleReportColumns]);
+
+  const handleExportFile = useCallback(
+    async (format = "xlsx") => {
+      const normalizedFormat = String(format || "xlsx").toLowerCase();
+
+      if (normalizedFormat === "pdf") {
+        await handlePrintIssueReceipts();
+        return;
+      }
+
+      if (!["csv", "xls", "xlsx"].includes(normalizedFormat)) {
+        showErrorToast("Unsupported export format");
+        return;
+      }
+
+      try {
+        toast.loading("Preparing export...", {
+          id: "issue-receipt-export",
+        });
+
+        const items = await getIssueReceiptReportRows();
+
+        if (!items.length) {
+          showErrorToast("No Stock Movement to export", {
+            id: "issue-receipt-export",
+          });
+          return;
+        }
+
+        const reportColumns = getVisibleReportColumns();
+
+        if (!reportColumns.length) {
+          showErrorToast("Please select at least one visible column to export", {
+            id: "issue-receipt-export",
+          });
+          return;
+        }
+
+        const headers = reportColumns.map((col) => col.label);
+        const dataRows = items.map((item) =>
+          reportColumns.map((col) => col.get(item) ?? ""),
+        );
+
+        const worksheet = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+        worksheet["!cols"] = reportColumns.map((col) => ({
+          wch: col.width || 20,
+        }));
+
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Issue-Receipt");
+        const date = new Date().toISOString().slice(0, 10);
+        XLSX.writeFile(workbook, `issue-receipts-${date}.${normalizedFormat}`, {
+          bookType: normalizedFormat === "xls" ? "biff8" : normalizedFormat,
+        });
+
+        showSuccessToast(`${items.length} Stock Movement exported`, {
+          id: "issue-receipt-export",
+        });
+      } catch (error) {
+        console.error("Stock Movement EXPORT ERROR", error);
+        showErrorToast(error.message || "Export failed", {
+          id: "issue-receipt-export",
+        });
+      }
+    },
+    [
+      getIssueReceiptReportRows,
+      getVisibleReportColumns,
+      handlePrintIssueReceipts,
+    ],
+  );
+
+  const handleExportExcel = useCallback(
+    () => handleExportFile("xlsx"),
+    [handleExportFile],
+  );
 
   // Clear selected rows when the result set or page changes.
   useEffect(() => {
@@ -937,8 +1048,8 @@ const IssueReceiptList = () => {
       try {
         const endpoints = [
           "/api/inventory/item-groups?limit=100",
-          "/api/inventory/item-master?limit=100",
-          "/api/inventory/product-type?limit=100",
+          "/api/inventory/item-master?limit=10000&sort=ItemName&dir=asc",
+          "/api/inventory/product-type?limit=10000&sort=ProductType&dir=asc",
           "/api/inventory/transaction-type?limit=100",
           "/api/staff?limit=100",
         ];
@@ -1257,27 +1368,53 @@ const IssueReceiptList = () => {
     setEmailDialogOpen(true);
   }, []);
   useEffect(() => {
+    const handleIssueReceiptExport = (event) => {
+      const format = String(event.detail?.format || "").toLowerCase();
+      if (["pdf", "csv", "xls", "xlsx"].includes(format)) {
+        void handleExportFile(format);
+      }
+    };
+
+    window.addEventListener("export", handleIssueReceiptExport);
+
+    return () => {
+      window.removeEventListener("export", handleIssueReceiptExport);
+    };
+  }, [handleExportFile]);
+
+  useEffect(() => {
     const handleHeaderButtonClick = (event) => {
-      const button = event.target.closest("#Print, #Email, #Export");
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest(
+        "#Print, #Email, #Export, #ExportExcel, #ExportCSV, #ExportXLS, #ExportPDF",
+      );
 
       if (!button) return;
+      if (!window.location.pathname.includes("/issue_receipt")) return;
 
       event.preventDefault();
       event.stopPropagation();
 
       switch (button.id) {
         case "Print":
-          handlePrintIssueReceipts();
+          void handlePrintIssueReceipts();
           break;
-
         case "Email":
           handleOpenEmailDialog();
           break;
-
         case "Export":
-          handleExportExcel();
+        case "ExportExcel":
+          void handleExportExcel();
           break;
-
+        case "ExportCSV":
+          void handleExportFile("csv");
+          break;
+        case "ExportXLS":
+          void handleExportFile("xls");
+          break;
+        case "ExportPDF":
+          void handleExportFile("pdf");
+          break;
         default:
           break;
       }
@@ -1288,7 +1425,12 @@ const IssueReceiptList = () => {
     return () => {
       document.removeEventListener("click", handleHeaderButtonClick);
     };
-  }, [handlePrintIssueReceipts, handleOpenEmailDialog, handleExportExcel,]);
+  }, [
+    handlePrintIssueReceipts,
+    handleOpenEmailDialog,
+    handleExportExcel,
+    handleExportFile,
+  ]);
   const handleSendEmail = async () => {
     if (selectedRecipientEmails.length === 0) {
       showErrorToast("Please select at least one recipient.");
@@ -1312,6 +1454,8 @@ const IssueReceiptList = () => {
           message: emailMessage.trim(),
           attachExcel,
           selectedIds,
+          visibleColumns: visibleColumnIdsRef.current,
+          columnLabels: columnLabelsRef.current,
           filters: {
             query: searchQuery,
             issueFrom,
@@ -1320,6 +1464,18 @@ const IssueReceiptList = () => {
             createdTo,
             updatedFrom,
             updatedTo,
+            quantityMin,
+            quantityMax,
+            priceMin,
+            priceMax,
+            issueById: issueByFilter,
+            receivedById: receivedByFilter,
+            transactionTypeId: transactionTypeFilter,
+            groupId: groupNameFilter,
+            itemTypeId: itemTypeFilter,
+            itemId: itemNameFilter,
+            createdBy: normalizeMultiValues(createdByFilter),
+            updatedBy: normalizeMultiValues(updatedByFilter),
           },
         }),
       });
@@ -1817,6 +1973,11 @@ const IssueReceiptList = () => {
       );
   }, [columns, columnVisibility]);
 
+  useEffect(() => {
+    visibleColumnIdsRef.current = visibleColumnIds;
+    columnLabelsRef.current = columnLabels;
+  }, [visibleColumnIds, columnLabels]);
+
   const applyReportTemplate = useCallback(
     (template, { silent = false } = {}) => {
       if (!template) return;
@@ -1876,8 +2037,8 @@ const IssueReceiptList = () => {
       setUpdatedTo(filters.updatedTo || "");
 
       // User filters
-      setCreatedByFilter(filters.createdBy || "");
-      setUpdatedByFilter(filters.updatedBy || "");
+      setCreatedByFilter(normalizeMultiValues(filters.createdBy));
+      setUpdatedByFilter(normalizeMultiValues(filters.updatedBy));
 
       // Visible columns
       if (Array.isArray(template.columns) && template.columns.length > 0) {
@@ -1998,11 +2159,11 @@ const IssueReceiptList = () => {
         break;
 
       case "createdBy":
-        setCreatedByFilter("");
+        setCreatedByFilter([]);
         break;
 
       case "updatedBy":
-        setUpdatedByFilter("");
+        setUpdatedByFilter([]);
         break;
 
       default:
@@ -2147,19 +2308,23 @@ const IssueReceiptList = () => {
       });
     }
 
-    if (createdByFilter) {
+    if (createdByFilter.length > 0) {
+      const names = createdByFilter.map(
+        (id) => filterUserLabels[String(id)] || id,
+      );
       badges.push({
         key: "createdBy",
-        label: `Created By: ${filterUserLabels[String(createdByFilter)] || createdByFilter
-          }`,
+        label: `Created By: ${names.join(", ")}`,
       });
     }
 
-    if (updatedByFilter) {
+    if (updatedByFilter.length > 0) {
+      const names = updatedByFilter.map(
+        (id) => filterUserLabels[String(id)] || id,
+      );
       badges.push({
         key: "updatedBy",
-        label: `Updated By: ${filterUserLabels[String(updatedByFilter)] || updatedByFilter
-          }`,
+        label: `Updated By: ${names.join(", ")}`,
       });
     }
 
@@ -2218,8 +2383,8 @@ const IssueReceiptList = () => {
     setUpdatedFrom("");
     setUpdatedTo("");
 
-    setCreatedByFilter("");
-    setUpdatedByFilter("");
+    setCreatedByFilter([]);
+    setUpdatedByFilter([]);
 
     setColumnVisibility({});
     setActiveReportTemplate(null);
@@ -2310,8 +2475,8 @@ const IssueReceiptList = () => {
       updatedFrom: updatedFrom || "",
       updatedTo: updatedTo || "",
 
-      createdBy: createdByFilter || "",
-      updatedBy: updatedByFilter || "",
+      createdBy: normalizeMultiValues(createdByFilter),
+      updatedBy: normalizeMultiValues(updatedByFilter),
     }),
     [
       searchQuery,

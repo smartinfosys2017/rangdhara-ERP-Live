@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { SelectSearch } from "@/components/ui/select-search";
 import { MultiSelect } from "@/components/ui/multi-select";
+import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
@@ -132,24 +133,26 @@ const getItemUnitLabel = (item, units = []) => {
         item?.Unit ||
         null;
 
-    const unitName = unit?.unitName || item?.unitName || item?.UnitName || "";
-
-    const abbreviation =
-        unit?.abbreviation ||
-        item?.unitAbbreviation ||
-        item?.abbreviation ||
-        "";
-
-    if (unitName && abbreviation) return `(${abbreviation})`;
-
-    return unitName || abbreviation || "";
+    return {
+        unitName:
+            unit?.unitName ||
+            item?.unitName ||
+            item?.UnitName ||
+            "",
+        abbreviation:
+            unit?.abbreviation ||
+            item?.unitAbbreviation ||
+            item?.abbreviation ||
+            "",
+    };
 };
 
-const fetchJson = async (url, key) => {
+const fetchJson = async (url, key, signal) => {
     const response = await fetch(url, {
         method: "GET",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
+        signal,
     });
 
     const contentType = response.headers.get("content-type") || "";
@@ -270,6 +273,24 @@ const getStaffName = (staff, positions = []) => {
 const DUPLICATE_PRODUCTION_MESSAGE =
     "Production already exists for the same date, shift, item and machine.";
 
+// Keep this small control outside the dialog to avoid recreating its
+// component type on every parent render.
+function RefreshButton({ disabled, refreshing, onClick }) {
+    return (
+        <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 shrink-0"
+            disabled={disabled}
+            onClick={onClick}
+            title="Refresh options"
+        >
+            <RiRefreshLine className={`size-4 ${refreshing ? "animate-spin" : ""}`} />
+        </Button>
+    );
+}
+
 // ======================================================
 // COMPONENT
 // ======================================================
@@ -295,13 +316,11 @@ export default function ProductionAddDialog({
     const [customFields, setCustomFields] = useState({});
     const [positions, setPositions] = useState([]);
     const [refreshing, setRefreshing] = useState({});
+    const isRefreshing = Object.values(refreshing).some(Boolean);
 
     const refreshDropdown = useCallback(async (key, loadFunction) => {
         try {
-            setRefreshing((prev) => ({
-                ...prev,
-                [key]: true,
-            }));
+            setRefreshing((prev) => ({ ...prev, [key]: true }));
 
             await loadFunction();
 
@@ -310,65 +329,52 @@ export default function ProductionAddDialog({
             console.error(`REFRESH ${key} ERROR:`, error);
             showErrorToast(error?.message || "Failed to refresh dropdown.");
         } finally {
-            setRefreshing((prev) => ({
-                ...prev,
-                [key]: false,
-            }));
+            setRefreshing((prev) => ({ ...prev, [key]: false }));
         }
     }, []);
 
-    const loadShifts = async () => {
-        const result = await fetchJson(API.dropdowns, "production dropdowns");
-        setShifts(Array.isArray(result?.data?.shifts) ? result.data.shifts : []);
-    };
-
-    const loadItems = async () => {
-        const result = await fetchJson(API.dropdowns, "production dropdowns");
-        setItems(Array.isArray(result?.data?.items) ? result.data.items : []);
-    };
-    const loadAllDropdowns = async () => {
+    const loadAllDropdowns = useCallback(async (signal) => {
         const [dropdownResult, departmentResult, positionResult] =
-            await Promise.all([
-                fetchJson(API.dropdowns, "production dropdowns"),
-                fetchJson(API.departments, "departments"),
-                fetchJson(API.positions, "positions"),
+            await Promise.allSettled([
+                fetchJson(API.dropdowns, "production dropdowns", signal),
+                fetchJson(API.departments, "departments", signal),
+                fetchJson(API.positions, "positions", signal),
             ]);
 
-        const data = dropdownResult?.data || {};
+        if (signal?.aborted) return;
 
-        setShifts(Array.isArray(data.shifts) ? data.shifts : []);
-        setMachines(Array.isArray(data.machines) ? data.machines : []);
-        setItems(Array.isArray(data.items) ? data.items : []);
-        setUnits(Array.isArray(data.units) ? data.units : []);
+        if (dropdownResult.status === "fulfilled") {
+            const data = dropdownResult.value?.data || {};
+            setShifts(Array.isArray(data.shifts) ? data.shifts : []);
+            setMachines(Array.isArray(data.machines) ? data.machines : []);
+            setItems(Array.isArray(data.items) ? data.items : []);
+            setUnits(Array.isArray(data.units) ? data.units : []);
+        } else {
+            setShifts([]);
+            setMachines([]);
+            setItems([]);
+            setUnits([]);
+        }
 
-        setDepartments(getResponseList(departmentResult));
-        setPositions(getResponseList(positionResult));
-    };
-    const loadMachines = async () => {
-        const result = await fetchJson(API.dropdowns, "production dropdowns");
-        setMachines(Array.isArray(result?.data?.machines) ? result.data.machines : []);
-    };
+        if (departmentResult.status === "fulfilled") {
+            setDepartments(getResponseList(departmentResult.value));
+        } else {
+            console.error("PRODUCTION DEPARTMENTS ERROR:", departmentResult.reason);
+            setDepartments([]);
+        }
 
-    const RefreshButton = ({ dropdownKey, loadFunction }) => (
-        <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-8 shrink-0"
-            disabled={
-                loadingDropdowns ||
-                refreshing[dropdownKey] ||
-                (dropdownKey === "all" && Object.values(refreshing).some(Boolean))
-            }
-            onClick={() => refreshDropdown(dropdownKey, loadFunction)}
-            title="Refresh options"
-        >
-            <RiRefreshLine
-                className={`size-4 ${refreshing[dropdownKey] ? "animate-spin" : ""
-                    }`}
-            />
-        </Button>
-    );
+        if (positionResult.status === "fulfilled") {
+            setPositions(getResponseList(positionResult.value));
+        } else {
+            console.error("PRODUCTION POSITIONS ERROR:", positionResult.reason);
+            setPositions([]);
+        }
+
+        if (dropdownResult.status === "rejected") {
+            throw dropdownResult.reason;
+        }
+    }, []);
+
     // ======================================================
     // INITIALIZE FORM
     // ======================================================
@@ -387,63 +393,26 @@ export default function ProductionAddDialog({
     useEffect(() => {
         if (!open) return;
 
-        let cancelled = false;
+        const controller = new AbortController();
 
-        const loadDropdowns = async () => {
+        const load = async () => {
             setLoadingDropdowns(true);
-
             try {
-                const [dropdownResult, departmentResult, positionResult] =
-                    await Promise.allSettled([
-                        fetchJson(API.dropdowns, "production dropdowns"),
-                        fetchJson(API.departments, "departments"),
-                        fetchJson(API.positions, "positions"),
-                    ]);
-
-                if (cancelled) return;
-
-                if (departmentResult.status === "fulfilled") {
-                    setDepartments(getResponseList(departmentResult.value));
-                } else {
-                    console.error("PRODUCTION DEPARTMENTS ERROR:", departmentResult.reason);
-                    setDepartments([]);
-                }
-
-                if (positionResult.status === "fulfilled") {
-                    setPositions(getResponseList(positionResult.value));
-                } else {
-                    console.error("PRODUCTION POSITIONS ERROR:", positionResult.reason);
-                    setPositions([]);
-                }
-
-                if (dropdownResult.status === "fulfilled") {
-                    const data = dropdownResult.value?.data || {};
-
-                    setShifts(Array.isArray(data.shifts) ? data.shifts : []);
-                    setMachines(Array.isArray(data.machines) ? data.machines : []);
-                    setItems(Array.isArray(data.items) ? data.items : []);
-                    setUnits(Array.isArray(data.units) ? data.units : []);
-                } else {
-                    console.error("PRODUCTION DROPDOWNS ERROR:", dropdownResult.reason);
-                    showErrorToast(
-                        dropdownResult.reason?.message || "Failed to load dropdowns.",
-                    );
-                    setShifts([]);
-                    setMachines([]);
-                    setItems([]);
-                    setUnits([]);
+                await loadAllDropdowns(controller.signal);
+            } catch (error) {
+                if (!controller.signal.aborted) {
+                    console.error("PRODUCTION DROPDOWNS ERROR:", error);
+                    showErrorToast(error?.message || "Failed to load dropdowns.");
                 }
             } finally {
-                if (!cancelled) setLoadingDropdowns(false);
+                if (!controller.signal.aborted) setLoadingDropdowns(false);
             }
         };
 
-        void loadDropdowns();
+        void load();
 
-        return () => {
-            cancelled = true;
-        };
-    }, [open]);
+        return () => controller.abort();
+    }, [open, loadAllDropdowns]);
 
     // ======================================================
     // LOAD STAFF BASED ON SELECTED DEPARTMENTS
@@ -524,33 +493,78 @@ export default function ProductionAddDialog({
         [staffList, positions],
     );
 
+    const shiftOptions = useMemo(
+        () => shifts.map((shift) => {
+            const label = getShiftLabel(shift);
+            return { value: String(shift.id), label, title: label };
+        }),
+        [shifts],
+    );
+
+    const itemOptions = useMemo(
+        () => items.map((item) => {
+            const label = getItemName(item);
+            return { value: String(getItemId(item)), label, title: label };
+        }),
+        [items],
+    );
+
+    const machineOptions = useMemo(
+        () => machines.map((machine) => {
+            const label = `${machine.machineName || ""} - ${machine.machineNumber || ""}`;
+            return { value: String(machine.id), label, title: label };
+        }),
+        [machines],
+    );
+
+    const departmentTitle = useMemo(
+        () => departmentOptions
+            .filter(({ value }) => form.departmentIds.includes(value))
+            .map(({ label }) => label)
+            .join(", ") || "No departments",
+        [departmentOptions, form.departmentIds],
+    );
+
+    const staffTitle = useMemo(
+        () => staffOptions
+            .filter(({ value }) => form.staffIds.includes(value))
+            .map(({ label }) => label)
+            .join(", ") || "No staff",
+        [staffOptions, form.staffIds],
+    );
+
     // ======================================================
     // SELECTED OPTIONS
     // ======================================================
 
-    const selectedShift = useMemo(
-        () => shifts.find((shift) => String(shift.id) === String(form.shiftId)) || null,
-        [shifts, form.shiftId],
+    const shiftById = useMemo(
+        () => new Map(shifts.map((shift) => [String(shift.id), shift])),
+        [shifts],
     );
 
-    const selectedMachine = useMemo(
-        () =>
-            machines.find((machine) => String(machine.id) === String(form.machineId)) ||
-            null,
-        [machines, form.machineId],
+    const machineById = useMemo(
+        () => new Map(machines.map((machine) => [String(machine.id), machine])),
+        [machines],
     );
 
-    const selectedItem = useMemo(
-        () =>
-            items.find((record) => String(getItemId(record)) === String(form.itemId)) ||
-            null,
-        [items, form.itemId],
+    const itemById = useMemo(
+        () => new Map(items.map((item) => [String(getItemId(item)), item])),
+        [items],
     );
+
+    const unitById = useMemo(
+        () => new Map(units.map((unit) => [String(unit.id), unit])),
+        [units],
+    );
+
+    const selectedShift = shiftById.get(String(form.shiftId)) || null;
+    const selectedMachine = machineById.get(String(form.machineId)) || null;
+    const selectedItem = itemById.get(String(form.itemId)) || null;
 
     // Unit label is shown only after an item is selected.
     const unitLabel = selectedItem
         ? getItemUnitLabel(selectedItem, units)
-        : "";
+        : { unitName: "", abbreviation: "" };
 
     const displayUnits = useMemo(() => {
         const displayUnitIds = Array.isArray(selectedItem?.DisplayUnitids)
@@ -558,11 +572,9 @@ export default function ProductionAddDialog({
             : [];
 
         return displayUnitIds
-            .map((id) =>
-                units.find((unit) => String(unit.id) === String(id))
-            )
+            .map((id) => unitById.get(String(id)))
             .filter(Boolean);
-    }, [selectedItem, units]);
+    }, [selectedItem, unitById]);
 
     const updateDisplayQuantity = (unitId, value) => {
         setForm((prev) => ({
@@ -628,9 +640,7 @@ export default function ProductionAddDialog({
     };
 
     const handleItemChange = (value) => {
-        const selected = items.find(
-            (record) => String(getItemId(record)) === String(value)
-        );
+        const selected = itemById.get(String(value));
 
         if (!selected) {
             setForm((prev) => ({
@@ -684,9 +694,7 @@ export default function ProductionAddDialog({
     };
 
     const handleMachineChange = (value) => {
-        const selectedMachine = machines.find(
-            (machine) => String(machine.id) === String(value)
-        );
+        const selectedMachine = machineById.get(String(value));
 
         if (!selectedMachine) {
             setForm((prev) => ({
@@ -860,7 +868,7 @@ export default function ProductionAddDialog({
             onSuccess?.(result.data);
 
             resetForm();
-            closeDialog?.();
+            // closeDialog?.();
         } catch (error) {
             console.error("PRODUCTION ADD ERROR:", error);
 
@@ -888,8 +896,9 @@ export default function ProductionAddDialog({
                 <DialogHeader>
                     <DialogTitle>Add Production
                         <RefreshButton
-                            dropdownKey="all"
-                            loadFunction={loadAllDropdowns}
+                            disabled={loadingDropdowns || isRefreshing}
+                            refreshing={Boolean(refreshing.all)}
+                            onClick={() => refreshDropdown("all", loadAllDropdowns)}
                         />
                     </DialogTitle>
                     <DialogDescription>Create a new production record.</DialogDescription>
@@ -963,15 +972,7 @@ export default function ProductionAddDialog({
                             </div>
 
                             <SelectSearch
-                                options={shifts.map((shift) => {
-                                    const label = getShiftLabel(shift);
-
-                                    return {
-                                        value: String(shift.id),
-                                        label,
-                                        title: label,
-                                    };
-                                })}
+                                options={shiftOptions}
                                 value={form.shiftId}
                                 onValueChange={(value) => updateField("shiftId", value)}
                                 placeholder="Select shift"
@@ -995,15 +996,7 @@ export default function ProductionAddDialog({
                             </div>
 
                             <SelectSearch
-                                options={items.map((item) => {
-                                    const label = getItemName(item);
-
-                                    return {
-                                        value: String(getItemId(item)),
-                                        label,
-                                        title: label,
-                                    };
-                                })}
+                                options={itemOptions}
                                 value={form.itemId}
                                 onValueChange={handleItemChange}
                                 placeholder="Select item"
@@ -1027,15 +1020,7 @@ export default function ProductionAddDialog({
                             </div>
 
                             <SelectSearch
-                                options={machines.map((machine) => {
-                                    const label = `${machine.machineName || ""} - ${machine.machineNumber || ""}`;
-
-                                    return {
-                                        value: String(machine.id),
-                                        label,
-                                        title: label,
-                                    };
-                                })}
+                                options={machineOptions}
                                 value={form.machineId}
                                 onValueChange={handleMachineChange}
                                 placeholder="Select machine"
@@ -1060,20 +1045,30 @@ export default function ProductionAddDialog({
                             <MultiSelect
                                 options={departmentOptions}
                                 value={form.departmentIds}
-                                title={
-                                    departmentOptions
-                                        .filter((department) =>
-                                            form.departmentIds.includes(String(department.value))
-                                        )
-                                        .map((department) => department.label)
-                                        .join(", ") || "No departments"
-                                }
+                                title={departmentTitle}
                                 onValueChange={handleDepartmentsChange}
                                 placeholder="Select departments"
                                 searchPlaceholder="Search departments..."
                                 className="w-full"
                                 disabled={loadingDropdowns}
                             />
+
+                            {form.departmentIds.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-1.5">
+                                    {departmentOptions
+                                        .filter((option) =>
+                                            form.departmentIds.includes(option.value)
+                                        )
+                                        .map((option) => (
+                                            <span
+                                                key={option.value}
+                                                className="rounded-md border bg-muted px-2 py-1 text-xs"
+                                            >
+                                                {option.label}
+                                            </span>
+                                        ))}
+                                </div>
+                            )}
 
                             {errors.departmentIds && (
                                 <p className="text-xs text-destructive">
@@ -1092,12 +1087,7 @@ export default function ProductionAddDialog({
                             <MultiSelect
                                 options={staffOptions}
                                 value={form.staffIds}
-                                title={staffOptions
-                                    .filter((staff) =>
-                                        form.staffIds.includes(String(staff.value))
-                                    )
-                                    .map((staff) => staff.label)
-                                    .join(", ") || "No staff"}
+                                title={staffTitle}
                                 onValueChange={handleStaffChange}
                                 placeholder={
                                     form.departmentIds.length
@@ -1113,6 +1103,23 @@ export default function ProductionAddDialog({
                                     !form.departmentIds.length
                                 }
                             />
+
+                            {form.staffIds.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-1.5">
+                                    {staffOptions
+                                        .filter((option) =>
+                                            form.staffIds.includes(option.value)
+                                        )
+                                        .map((option) => (
+                                            <span
+                                                key={option.value}
+                                                className="rounded-md border bg-muted px-2 py-1 text-xs"
+                                            >
+                                                {option.label}
+                                            </span>
+                                        ))}
+                                </div>
+                            )}
 
                             {errors.staffIds && (
                                 <p className="text-xs text-destructive">
@@ -1131,7 +1138,10 @@ export default function ProductionAddDialog({
                                 {/* PRIMARY QUANTITY */}
                                 <div>
                                     <label className="mb-2 block text-sm font-medium">
-                                        Quantity{" "}
+                                        {selectedItem ? capitalizeWords(unitLabel.unitName) : "Quantity"}{" "}
+                                        <Badge variant="secondary">
+                                            Primary
+                                        </Badge>
                                         <span className="text-destructive">*</span>
                                     </label>
 
@@ -1145,13 +1155,13 @@ export default function ProductionAddDialog({
                                             onChange={(event) =>
                                                 updateField("productionQuantity", event.target.value)
                                             }
-                                            className={`${unitLabel ? "pr-36" : ""} ${errors.productionQuantity ? "!border-destructive" : ""
+                                            className={`${unitLabel ? "pr-18" : ""} ${errors.productionQuantity ? "!border-destructive" : ""
                                                 }`}
                                         />
 
                                         {unitLabel && (
                                             <span className="pointer-events-none absolute right-3 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-sm text-muted-foreground">
-                                                {unitLabel}
+                                                {unitLabel.abbreviation}
                                             </span>
                                         )}
                                     </div>
@@ -1166,11 +1176,13 @@ export default function ProductionAddDialog({
                                 {/* OPTIONAL DISPLAY QUANTITIES */}
                                 {displayUnits.map((unit) => {
                                     const unitLabel = getDisplayUnitLabel(unit);
-
                                     return (
                                         <div key={unit.id}>
                                             <label className="mb-2 block text-sm font-medium">
-                                                Display Quantity
+                                                {capitalizeWords(unit?.unitName)}{" "}
+                                                <Badge variant="secondary">
+                                                    Display
+                                                </Badge>
                                             </label>
 
                                             <div className="relative">
@@ -1188,12 +1200,12 @@ export default function ProductionAddDialog({
                                                             event.target.value
                                                         )
                                                     }
-                                                    className={unitLabel ? "pr-36" : ""}
+                                                    className={unitLabel ? "pr-18" : ""}
                                                 />
 
                                                 {unitLabel && (
                                                     <span className="pointer-events-none absolute right-3 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-sm text-muted-foreground">
-                                                        {unitLabel}
+                                                        {unit?.abbreviation}
                                                     </span>
                                                 )}
                                             </div>

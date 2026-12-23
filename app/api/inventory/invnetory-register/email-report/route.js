@@ -223,6 +223,7 @@ function getDynamicReportColumns(locations = [], machines = []) {
       return a.name.localeCompare(b.name);
     })
     .map((location) => ({
+      id: `${location.type === "LOCATION" ? "warehouse" : "machine"}-${encodeURIComponent(location.key)}`,
       key: location.key,
       label: `${location.type === "LOCATION" ? "Warehouse" : "Machine"
         } - ${location.name}`,
@@ -272,6 +273,8 @@ export async function POST(request) {
       attachExcel = true,
       selectedIds = [],
       filters = {},
+      visibleColumns,
+      columnLabels = {},
     } = body;
 
     const recipientEmails = normalizeRecipients(recipients ?? to);
@@ -316,6 +319,10 @@ export async function POST(request) {
       return badRequest("attachExcel must be true or false.");
     }
 
+    if (visibleColumns !== undefined && !Array.isArray(visibleColumns)) {
+      return badRequest("visibleColumns must be an array.");
+    }
+
     // 3. READ FILTERS
 
     const query = String(filters?.query ?? "")
@@ -330,7 +337,14 @@ export async function POST(request) {
 
     const groupIds = normalizeList(filters?.groupId);
     const filterItemIds = normalizeList(filters?.itemId);
+    const unitIds = normalizeList(filters?.unitId);
     const itemTypeIds = normalizeList(filters?.itemTypeId);
+    const createdByIds = normalizeList(filters?.createdBy).filter(
+      (value) => value.toLowerCase() !== "all",
+    );
+    const updatedByIds = normalizeList(filters?.updatedBy).filter(
+      (value) => value.toLowerCase() !== "all",
+    );
 
     // Selected rows take priority over the item IDs in the filter.
     const itemIds = selectedIds.length
@@ -368,9 +382,25 @@ export async function POST(request) {
         ? { id: { in: itemIds } }
         : {}),
 
+      ...(unitIds.length
+        ? { Unitid: { in: unitIds } }
+        : {}),
+
       ...(addedRange.range
         ? { createdAt: addedRange.range }
         : {}),
+
+      ...(createdByIds.length === 1
+        ? { createby: createdByIds[0] }
+        : createdByIds.length > 1
+          ? { createby: { in: createdByIds } }
+          : {}),
+
+      ...(updatedByIds.length === 1
+        ? { updateby: updatedByIds[0] }
+        : updatedByIds.length > 1
+          ? { updateby: { in: updatedByIds } }
+          : {}),
     };
 
     // 5. FETCH ITEM MASTERS
@@ -393,12 +423,21 @@ export async function POST(request) {
     // 6. FETCH RELATED DATA
 
     const itemMasterIds = itemMasters.map((item) => item.id);
+    const itemUserIds = [
+      ...new Set(
+        itemMasters
+          .flatMap((item) => [item.createby, item.updateby])
+          .filter(Boolean)
+          .map((id) => String(id).trim()),
+      ),
+    ];
 
     const [
       itemGroups,
       units,
       issueReceipts,
       staffUsers,
+      itemUsers,
       stockBalances,
       locations,
       machines,
@@ -421,6 +460,19 @@ export async function POST(request) {
       }),
 
       prisma.StaffUser.findMany(),
+
+      itemUserIds.length
+        ? prisma.user.findMany({
+            where: { id: { in: itemUserIds } },
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              name: true,
+              email: true,
+            },
+          })
+        : [],
 
       // Current stock quantities by warehouse and machine.
       // Do not add deletedAt here unless this model has that field.
@@ -466,10 +518,33 @@ export async function POST(request) {
 
     const staffMap = new Map(
       staffUsers.map((staff) => [
-        String(staff.id),
+        String(staff.id).trim(),
         getStaffName(staff),
       ]),
     );
+
+    const userMap = new Map(
+      itemUsers.map((user) => [
+        String(user.id).trim(),
+        getStaffName(user),
+      ]),
+    );
+
+    const resolveActorName = (primaryId, fallbackId) => {
+      if (primaryId) {
+        const key = String(primaryId).trim();
+        const found = userMap.get(key) || staffMap.get(key);
+        if (found && found !== "-") return found;
+      }
+
+      if (fallbackId) {
+        const key = String(fallbackId).trim();
+        const found = staffMap.get(key) || userMap.get(key);
+        if (found && found !== "-") return found;
+      }
+
+      return "-";
+    };
     const locationMap = new Map(
       locations.map((location) => [
         String(location.id),
@@ -581,13 +656,15 @@ export async function POST(request) {
           LastUpdateDate:
             latestReceipt?.updatedAt ?? item.updatedAt ?? null,
 
-          AddedBy: latestReceipt?.Issue_by
-            ? staffMap.get(String(latestReceipt.Issue_by)) || "-"
-            : "-",
+          AddedBy: resolveActorName(
+            item.createby,
+            latestReceipt?.Issue_by,
+          ),
 
-          LastUpdatedBy: latestReceipt?.RecivedBy
-            ? staffMap.get(String(latestReceipt.RecivedBy)) || "-"
-            : "-",
+          LastUpdatedBy: resolveActorName(
+            item.updateby,
+            latestReceipt?.RecivedBy,
+          ),
 
           manageQtyByLocation,
         };
@@ -662,40 +739,69 @@ export async function POST(request) {
 
     if (attachExcel) {
       // Get dynamic warehouse and machine columns.
-      const dynamicColumns = getDynamicReportColumns(locations, machines,);
+      const dynamicColumns = getDynamicReportColumns(locations, machines);
 
-      // Static columns + dynamic location columns.
-      const reportColumns = [
-        { label: "ID", width: 14, get: (r) => r.id },
-        { label: "Group Name", width: 24, get: (r) => r.GroupName },
-        { label: "Item Name", width: 32, get: (r) => r.ItemName },
-        { label: "Unit Measure", width: 16, get: (r) => r.UnitMeasure },
-        { label: "Balance", width: 14, get: (r) => r.Balance },
-        { label: "Restock Level", width: 16, get: (r) => r.RestockLevel },
+      // Static columns + dynamic location columns (keyed by table column ID).
+      const allColumns = [
+        { id: "id", label: "ID", width: 14, get: (r) => r.id },
+        { id: "GroupName", label: "Group Name", width: 24, get: (r) => r.GroupName },
+        { id: "ItemName", label: "Item Name", width: 32, get: (r) => r.ItemName },
+        { id: "UnitMeasure", label: "Unit Measure", width: 16, get: (r) => r.UnitMeasure },
+        { id: "Balance", label: "Balance", width: 14, get: (r) => r.Balance },
+        { id: "RestockLevel", label: "Restock Level", width: 16, get: (r) => r.RestockLevel },
 
         ...dynamicColumns,
 
         {
+          id: "AddedDate",
           label: "Created Date",
           width: 20,
           get: (r) => formatDate(r.AddedDate),
         },
         {
+          id: "AddedBy",
           label: "Created By",
           width: 24,
           get: (r) => r.AddedBy,
         },
         {
+          id: "LastUpdateDate",
           label: "Updated Date",
           width: 20,
           get: (r) => formatDate(r.LastUpdateDate),
         },
         {
+          id: "LastUpdatedBy",
           label: "Updated By",
           width: 24,
           get: (r) => r.LastUpdatedBy,
         },
       ];
+
+      const columnById = new Map(allColumns.map((col) => [col.id, col]));
+      const requestedColumnIds = Array.isArray(visibleColumns)
+        ? [...new Set(visibleColumns)]
+        : allColumns.map((col) => col.id);
+
+      const reportColumns = requestedColumnIds
+        .filter(
+          (colId) =>
+            typeof colId === "string" &&
+            colId !== "select" &&
+            colId !== "actions" &&
+            columnById.has(colId),
+        )
+        .map((colId) => {
+          const def = columnById.get(colId);
+          return {
+            ...def,
+            label: columnLabels?.[colId] || def.label,
+          };
+        });
+
+      if (reportColumns.length === 0) {
+        return badRequest("Please select at least one column to export.");
+      }
 
       const rows = register.map((item) =>
         Object.fromEntries(
@@ -706,7 +812,9 @@ export async function POST(request) {
         ),
       );
 
-      const worksheet = XLSX.utils.json_to_sheet(rows);
+      const worksheet = XLSX.utils.json_to_sheet(rows, {
+        header: reportColumns.map((column) => column.label),
+      });
 
       worksheet["!cols"] = reportColumns.map((column) => ({
         wch: column.width,
@@ -817,6 +925,7 @@ export async function POST(request) {
         query,
         groupId: groupIds,
         itemId: itemIds,
+        unitId: unitIds,
         itemTypeId: itemTypeIds,
         restockLevel,
         addedFrom: filters?.addedFrom || "",

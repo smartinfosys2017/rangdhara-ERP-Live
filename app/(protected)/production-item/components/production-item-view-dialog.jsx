@@ -128,11 +128,11 @@ export default function ProductionItemViewDialog({
         itemConditionResponse,
       ] = await Promise.all([
         apiFetch("/api/inventory/item-groups?limit=100"),
-        apiFetch("/api/inventory/unit?limit=100"),
+        apiFetch("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active"),
         apiFetch("/api/finance/tax_rates?limit=100"),
         apiFetch("/api/inventory/location?limit=100"),
         apiFetch("/api/inventory/machine-master?limit=100"),
-        apiFetch("/api/inventory/product-type?limit=100"),
+        apiFetch("/api/inventory/product-type?limit=10000&sort=ProductType&dir=asc"),
       ]);
 
       const [

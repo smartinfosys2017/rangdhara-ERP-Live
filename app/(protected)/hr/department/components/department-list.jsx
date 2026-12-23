@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
 
 import {
+  Bookmark,
   CheckCircle,
   Copy,
   Ellipsis,
@@ -83,6 +84,7 @@ import DepartmentViewDialog from "./department-view-dialog";
 import DepartmentsActiveDialog from "./departments-active-dialog";
 import DepartmentsInactiveDialog from "./departments-inactive-dialog";
 import DepartmentsDeleteDialog from "./departments-delete-dialog";
+import ReportTemplateDialog from "./report-template-dialog";
 import { StoreClientFiltersSheet } from "./sheet/filters-sheet";
 // =======================================================
 // HELPERS
@@ -190,6 +192,20 @@ const formatDepartmentStaff = (department) => {
   return names.length ? names.join(", ") : "-";
 };
 
+const formatAssignedUsers = (department) => {
+  const names = (department?.assignedUsers || [])
+    .map(
+      (user) =>
+        user?.name ||
+        [user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
+        user?.email ||
+        "",
+    )
+    .filter(Boolean);
+
+  return names.length ? names.join(", ") : "-";
+};
+
 const escapeHtml = (value) => {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
     "&": "&amp;",
@@ -198,6 +214,21 @@ const escapeHtml = (value) => {
     '"': "&quot;",
     "'": "&#39;",
   })[char]);
+};
+
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter((item) => item && item !== "all");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "all") return [];
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "all");
+  }
+  return [];
 };
 
 // =======================================================
@@ -288,6 +319,20 @@ const DepartmentList = () => {
       desc: false,
     },
   ]);
+
+  // Column visibility tracking (used for Print / Export / Email Report)
+  const [columnVisibility, setColumnVisibility] = useState({});
+  const visibleColumnIdsRef = useRef([]);
+  const columnLabelsRef = useRef({});
+
+  // Right-click context menu state: { x, y, department }
+  const [contextMenu, setContextMenu] = useState(null);
+
+  // Report templates
+  const [activeReportTemplate, setActiveReportTemplate] = useState(null);
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  const [reportDraftFilters, setReportDraftFilters] = useState(null);
+  const defaultTemplateAppliedRef = useRef(false);
   // Search and filters
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -305,8 +350,8 @@ const DepartmentList = () => {
   const [createdTo, setCreatedTo] = useState("");
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
-  const [createdByFilter, setCreatedByFilter] = useState("");
-  const [updatedByFilter, setUpdatedByFilter] = useState("");
+  const [createdByFilter, setCreatedByFilter] = useState([]);
+  const [updatedByFilter, setUpdatedByFilter] = useState([]);
 
   // Email report
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
@@ -422,59 +467,63 @@ const DepartmentList = () => {
     });
   }, [queryClient]);
 
-  const synchrDepartment = useCallback(async () => {
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
-      setIsOnline(false);
-      return null;
-    }
-
-    if (syncingRef.current) return null;
-
-    try {
-      syncingRef.current = true;
-      setSyncing(true);
-
-      const response = await fetch("/api/sync/hr-local", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        cache: "no-store",
-      });
-
-      const result = await response.json().catch(() => ({}));
-
-      if (!response.ok || result?.success !== true) {
-        throw new Error(
-          result?.message || result?.error || "HR sync failed.",
-        );
+  const synchrDepartment = useCallback(
+    async ({ deleteDepartmentIds = [] } = {}) => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setIsOnline(false);
+        return null;
       }
 
-      // Refresh department list after successful sync.
-      await queryClient.invalidateQueries({
-        queryKey: ["support-departments"],
-      });
+      if (syncingRef.current) return null;
 
-      window.dispatchEvent(
-        new CustomEvent("notifications-refresh"),
-      );
+      try {
+        syncingRef.current = true;
+        setSyncing(true);
 
-      showSuccessToast(
-        result.message || "Department sync completed successfully.",
-      );
+        const response = await fetch("/api/sync/hr-local", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(
+            deleteDepartmentIds.length > 0 ? { deleteDepartmentIds } : {},
+          ),
+          cache: "no-store",
+        });
 
-      return result;
-    } catch (error) {
-      console.error("DEPARTMENT SYNC ERROR:", error);
+        const result = await response.json().catch(() => ({}));
 
-      showErrorToast(error.message || "Department sync failed.");
+        if (!response.ok || result?.success !== true) {
+          throw new Error(
+            result?.message || result?.error || "HR sync failed.",
+          );
+        }
 
-      return null;
-    } finally {
-      syncingRef.current = false;
-      setSyncing(false);
-    }
-  }, [queryClient]);
+        // Refresh department list after successful sync.
+        await queryClient.invalidateQueries({
+          queryKey: ["support-departments"],
+        });
+
+        window.dispatchEvent(new CustomEvent("notifications-refresh"));
+
+        showSuccessToast(
+          result.message || "Department sync completed successfully.",
+        );
+
+        return result;
+      } catch (error) {
+        console.error("DEPARTMENT SYNC ERROR:", error);
+
+        showErrorToast(error.message || "Department sync failed.");
+
+        return null;
+      } finally {
+        syncingRef.current = false;
+        setSyncing(false);
+      }
+    },
+    [queryClient],
+  );
 
   // =====================================================
   // FETCH DEPARTMENTS
@@ -500,8 +549,12 @@ const DepartmentList = () => {
       createdTo: createdTo || "",
       updatedFrom: updatedFrom || "",
       updatedTo: updatedTo || "",
-      createdBy: createdByFilter || "",
-      updatedBy: updatedByFilter || "",
+      createdBy: Array.isArray(createdByFilter)
+        ? createdByFilter.join(",")
+        : createdByFilter || "",
+      updatedBy: Array.isArray(updatedByFilter)
+        ? updatedByFilter.join(",")
+        : updatedByFilter || "",
     });
 
     const response = await apiFetch(
@@ -573,8 +626,103 @@ const DepartmentList = () => {
     retry: 1,
   });
 
-  const departments = data?.data || [];
+  const departments = useMemo(() => data?.data || [], [data]);
   const totalRecords = Number(data?.pagination?.total || 0);
+
+  // Saved report templates for Department
+  const { data: reportTemplatesData } = useQuery({
+    queryKey: ["report-templates", "Department"],
+    queryFn: async () => {
+      const response = await apiFetch(
+        "/api/inventory/report?moduleName=Department",
+      );
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Failed to load report templates.");
+      }
+
+      return result.data || [];
+    },
+    staleTime: 30000,
+  });
+
+  const reportTemplates = useMemo(
+    () => reportTemplatesData || [],
+    [reportTemplatesData],
+  );
+
+  // Lookup labels for active filter badges & ReportTemplateDialog
+  const { data: filterUsersData } = useQuery({
+    queryKey: ["inventory-filter-users"],
+    queryFn: async () => {
+      const response = await apiFetch("/api/inventory/filter-users");
+      const result = await response.json().catch(() => ({}));
+      return response.ok && result.success ? result.data || [] : [];
+    },
+    enabled: Boolean(
+      createdByFilter.length > 0 ||
+        updatedByFilter.length > 0 ||
+        reportDialogOpen,
+    ),
+    staleTime: 60000,
+  });
+
+  const { data: rolesLookupData } = useQuery({
+    queryKey: ["department-filter-roles"],
+    queryFn: async () => {
+      const response = await apiFetch("/api/user-management/roles?limit=1000");
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.success === false) return [];
+      return Array.isArray(result) ? result : result.data || [];
+    },
+    enabled: Boolean(roleIdFilter || reportDialogOpen),
+    staleTime: 60000,
+  });
+
+  const { data: staffLookupData } = useQuery({
+    queryKey: ["department-filter-staff"],
+    queryFn: async () => {
+      const response = await apiFetch("/api/staff?limit=10000");
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.success === false) return [];
+      if (Array.isArray(result)) return result;
+      if (Array.isArray(result.data)) return result.data;
+      if (Array.isArray(result.data?.staff)) return result.data.staff;
+      return [];
+    },
+    enabled: Boolean(staffIdFilter || reportDialogOpen),
+    staleTime: 60000,
+  });
+
+  const userLabels = useMemo(() => {
+    const map = {};
+    (filterUsersData || []).forEach((user) => {
+      map[String(user.id)] = user.name || user.email || String(user.id);
+    });
+    return map;
+  }, [filterUsersData]);
+
+  const roleLabels = useMemo(() => {
+    const map = {};
+    (rolesLookupData || []).forEach((role) => {
+      map[String(role.id)] = role.name || String(role.id);
+    });
+    return map;
+  }, [rolesLookupData]);
+
+  const staffLabels = useMemo(() => {
+    const map = {};
+    (staffLookupData || []).forEach((person) => {
+      map[String(person.id)] =
+        person.name ||
+        person.fullName ||
+        [person.firstName, person.lastName].filter(Boolean).join(" ") ||
+        person.email ||
+        String(person.id);
+    });
+    return map;
+  }, [staffLookupData]);
 
   // =====================================================
   // DYNAMIC CUSTOM FIELD KEYS
@@ -686,8 +834,12 @@ const DepartmentList = () => {
         createdTo: createdTo || "",
         updatedFrom: updatedFrom || "",
         updatedTo: updatedTo || "",
-        createdBy: createdByFilter || "",
-        updatedBy: updatedByFilter || "",
+        createdBy: Array.isArray(createdByFilter)
+          ? createdByFilter.join(",")
+          : createdByFilter || "",
+        updatedBy: Array.isArray(updatedByFilter)
+          ? updatedByFilter.join(",")
+          : updatedByFilter || "",
       });
 
     const firstResponse = await apiFetch(
@@ -749,99 +901,60 @@ const DepartmentList = () => {
 
 
   // =====================================================
-  // EXCEL EXPORT
+  // COLUMN VALUE RESOLVER (USED BY EXPORT & PRINT)
   // =====================================================
-  const buildDepartmentExcel = useCallback((items) => {
-    const allCustomFieldKeys = new Set();
 
-    items.forEach((department) => {
-      const customFields = parseCustomFields(department.customFields);
+  const getDepartmentColumnValue = useCallback((department, columnId) => {
+    if (columnId.startsWith("customFields.")) {
+      const key = columnId.slice("customFields.".length);
+      return formatCustomFieldValue(parseCustomFields(department.customFields)[key]);
+    }
 
-      Object.keys(customFields).forEach((key) => {
-        allCustomFieldKeys.add(key);
-      });
-    });
-
-    const rows = items.map((department) => {
-      const customFields = parseCustomFields(department.customFields);
-
-      const row = {
-        ID: department.id,
-        Department: department.name || "",
-        Description: department.description || "",
-        "Department Email": department.departmentEmail || "",
-        "Department Mobile": department.departmentMobile || "",
-        "Department WhatsApp": department.departmentWhatsapp || "",
-        Role: formatDepartmentRoles(department),
-        Staff: formatDepartmentStaff(department),
-        Status: department.status !== false ? "Active" : "Inactive",
-        Default: department.isDefault ? "Yes" : "No",
-        "Show in Ticket Section": department.enableNameInTicketSection
-          ? "Yes"
-          : "No",
-      };
-
-      // Custom fields before Created Date
-      allCustomFieldKeys.forEach((key) => {
-        row[formatCustomFieldLabel(key)] =
-          formatCustomFieldValue(customFields[key]);
-      });
-
-      row["Created Date"] = formatDate(department.createdAt);
-      row["Created By"] = department.createdByName || "-";
-      row["Updated Date"] = formatDate(department.updatedAt);
-      row["Updated By"] = department.updatedByName || "-";
-
-      return row;
-    });
-
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    const workbook = XLSX.utils.book_new();
-
-    XLSX.utils.book_append_sheet(
-      workbook,
-      worksheet,
-      "Departments",
-    );
-
-    return workbook;
+    switch (columnId) {
+      case "id":
+        return department.id ?? "";
+      case "name":
+        return department.name || "-";
+      case "parentName":
+        return (
+          department.parentName ||
+          (department.parentId ? "-" : "Root (No Parent)")
+        );
+      case "description":
+        return department.description || "-";
+      case "departmentEmail":
+        return department.departmentEmail || "-";
+      case "departmentMobile":
+        return department.departmentMobile || "-";
+      case "departmentWhatsapp":
+        return department.departmentWhatsapp || "-";
+      case "assignedUsers":
+        return formatAssignedUsers(department);
+      case "roles":
+        return formatDepartmentRoles(department);
+      case "staff":
+        return formatDepartmentStaff(department);
+      case "status":
+        return department.status !== false ? "Active" : "Inactive";
+      case "isDefault":
+        return department.isDefault ? "Yes" : "No";
+      case "enableNameInTicketSection":
+        return department.enableNameInTicketSection ? "Yes" : "No";
+      case "createdAt":
+        return formatDate(department.createdAt);
+      case "createdByName":
+        return department.createdByName || "-";
+      case "updatedAt":
+        return formatDate(department.updatedAt);
+      case "updatedByName":
+        return department.updatedByName || "-";
+      default:
+        return "-";
+    }
   }, []);
 
-  const handleExportExcel = useCallback(async () => {
-    try {
-      toast.loading("Preparing Excel export...", {
-        id: "department-export",
-      });
-
-      const items = await getDepartmentReportRows();
-
-      if (!items.length) {
-        showErrorToast("No departments available to export.", {
-          id: "department-export",
-        });
-        return;
-      }
-
-      XLSX.writeFile(
-        buildDepartmentExcel(items),
-        "departments.xlsx",
-      );
-
-      showSuccessToast(`${items.length} department(s) exported.`, {
-        id: "department-export",
-      });
-    } catch (error) {
-      console.error("DEPARTMENT EXPORT ERROR:", error);
-
-      showErrorToast(
-        error.message || "Excel export failed.",
-        { id: "department-export" },
-      );
-    }
-  }, [getDepartmentReportRows, buildDepartmentExcel]);
-
   // =====================================================
-  // PRINT REPORT
+  // PRINT REPORT (RESPECTS VISIBLE COLUMNS)
   // =====================================================
 
   const handlePrintDepartments = useCallback(async () => {
@@ -853,70 +966,32 @@ const DepartmentList = () => {
         return;
       }
 
-      // Collect every custom-field key from the report records.
-      const allCustomFieldKeys = new Set();
+      const reportColumns = visibleColumnIdsRef.current.map((id) => ({
+        id,
+        label: columnLabelsRef.current[id] || id,
+      }));
 
-      items.forEach((department) => {
-        const customFields = parseCustomFields(department.customFields);
+      if (!reportColumns.length) {
+        showErrorToast("Please select at least one visible column to print.");
+        return;
+      }
 
-        Object.keys(customFields).forEach((key) => {
-          allCustomFieldKeys.add(key);
-        });
-      });
+      const tableHeaders = reportColumns
+        .map((col) => `<th>${escapeHtml(col.label)}</th>`)
+        .join("");
 
-      const customFieldColumns = Array.from(allCustomFieldKeys);
+      const tableRows = items
+        .map((department) => {
+          const cells = reportColumns
+            .map((col) => {
+              const value = getDepartmentColumnValue(department, col.id);
+              return `<td>${escapeHtml(value)}</td>`;
+            })
+            .join("");
 
-      const headers = [
-        "ID",
-        "Department",
-        "Description",
-        "Department Email",
-        "Department Mobile",
-        "Department WhatsApp",
-        "Role",
-        "Staff",
-        "Status",
-        "Default",
-        "Show in Ticket Section",
-        ...customFieldColumns.map(formatCustomFieldLabel),
-        "Created Date",
-        "Created By",
-        "Updated Date",
-        "Updated By",
-      ];
-
-      const rows = items.map((department) => {
-        const customFields = parseCustomFields(department.customFields);
-
-        const values = [
-          department.id,
-          department.name || "-",
-          department.description || "-",
-          department.departmentEmail || "-",
-          department.departmentMobile || "-",
-          department.departmentWhatsapp || "-",
-          formatDepartmentRoles(department),
-          formatDepartmentStaff(department),
-          department.status !== false ? "Active" : "Inactive",
-          department.isDefault ? "Yes" : "No",
-          department.enableNameInTicketSection ? "Yes" : "No",
-          ...customFieldColumns.map((key) =>
-            formatCustomFieldValue(customFields[key])
-          ),
-          formatDate(department.createdAt),
-          department.createdByName || "-",
-          formatDate(department.updatedAt),
-          department.updatedByName || "-",
-        ];
-
-        return `
-        <tr>
-          ${values
-            .map((value) => `<td>${escapeHtml(value)}</td>`)
-            .join("")}
-        </tr>
-      `;
-      }).join("");
+          return `<tr>${cells}</tr>`;
+        })
+        .join("");
 
       const printWindow = window.open(
         "",
@@ -947,9 +1022,10 @@ const DepartmentList = () => {
               margin-bottom: 6px;
             }
 
-            p {
+            .report-info {
               color: #555;
               font-size: 12px;
+              margin: 2px 0;
             }
 
             table {
@@ -960,14 +1036,16 @@ const DepartmentList = () => {
 
             th, td {
               border: 1px solid #ccc;
-              padding: 8px;
+              padding: 9px;
               text-align: left;
               font-size: 11px;
+              vertical-align: top;
               overflow-wrap: anywhere;
             }
 
             th {
               background: #f2f2f2;
+              font-weight: 600;
             }
 
             tr {
@@ -975,26 +1053,31 @@ const DepartmentList = () => {
             }
 
             @media print {
+              @page {
+                size: landscape;
+                margin: 12mm;
+              }
+
               body {
                 padding: 0;
+              }
+
+              th, td {
+                font-size: 10px;
               }
             }
           </style>
         </head>
         <body>
           <h1>Departments Report</h1>
-          <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
-          <p>Total records: ${items.length}</p>
+          <p class="report-info">Generated: ${escapeHtml(new Date().toLocaleString("en-IN"))}</p>
+          <p class="report-info">Total Records: ${items.length}</p>
 
           <table>
             <thead>
-              <tr>
-                ${headers
-          .map((header) => `<th>${escapeHtml(header)}</th>`)
-          .join("")}
-              </tr>
+              <tr>${tableHeaders}</tr>
             </thead>
-            <tbody>${rows}</tbody>
+            <tbody>${tableRows}</tbody>
           </table>
 
           <script>
@@ -1012,7 +1095,83 @@ const DepartmentList = () => {
       console.error("DEPARTMENT PRINT ERROR:", error);
       showErrorToast(error.message || "Print failed.");
     }
-  }, [getDepartmentReportRows]);
+  }, [getDepartmentReportRows, getDepartmentColumnValue]);
+
+  // =====================================================
+  // EXPORT (XLSX / CSV / XLS / PDF - RESPECTS VISIBLE COLUMNS)
+  // =====================================================
+
+  const handleExportFile = useCallback(
+    async (format = "xlsx") => {
+      const normalizedFormat = String(format || "xlsx").toLowerCase();
+
+      if (normalizedFormat === "pdf") {
+        await handlePrintDepartments();
+        return;
+      }
+
+      if (!["csv", "xls", "xlsx"].includes(normalizedFormat)) {
+        showErrorToast("Unsupported export format.");
+        return;
+      }
+
+      try {
+        toast.loading("Preparing export...", { id: "department-export" });
+
+        const items = await getDepartmentReportRows();
+
+        if (!items.length) {
+          toast.dismiss("department-export");
+          showErrorToast("No departments available to export.");
+          return;
+        }
+
+        const reportColumns = visibleColumnIdsRef.current.map((id) => ({
+          id,
+          label: columnLabelsRef.current[id] || id,
+        }));
+
+        if (!reportColumns.length) {
+          toast.dismiss("department-export");
+          showErrorToast("Please select at least one visible column to export.");
+          return;
+        }
+
+        const headers = reportColumns.map((col) => col.label);
+        const dataRows = items.map((department) =>
+          reportColumns.map((col) =>
+            getDepartmentColumnValue(department, col.id),
+          ),
+        );
+
+        const worksheet = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+        worksheet["!cols"] = reportColumns.map((col) => ({
+          wch: Math.min(Math.max(String(col.label).length + 4, 16), 45),
+        }));
+
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Departments");
+
+        const date = new Date().toISOString().slice(0, 10);
+        XLSX.writeFile(workbook, `departments-${date}.${normalizedFormat}`, {
+          bookType: normalizedFormat === "xls" ? "biff8" : normalizedFormat,
+        });
+
+        toast.dismiss("department-export");
+        showSuccessToast(`Exported ${items.length} department(s).`);
+      } catch (error) {
+        console.error("DEPARTMENT EXPORT ERROR:", error);
+        toast.dismiss("department-export");
+        showErrorToast(error.message || "Export failed.");
+      }
+    },
+    [getDepartmentReportRows, getDepartmentColumnValue, handlePrintDepartments],
+  );
+
+  const handleExportExcel = useCallback(
+    () => handleExportFile("xlsx"),
+    [handleExportFile],
+  );
 
   const handleOpenEmailDialog = useCallback(() => {
     setSelectedRecipientEmails([]);
@@ -1041,7 +1200,9 @@ const DepartmentList = () => {
     const handleReportButtonClick = (event) => {
       if (!(event.target instanceof Element)) return;
 
-      const button = event.target.closest("#Print, #Export, #Email");
+      const button = event.target.closest(
+        "#Print, #Export, #ExportExcel, #ExportCSV, #ExportXLS, #ExportPDF, #Email",
+      );
 
       if (!button) return;
 
@@ -1055,8 +1216,24 @@ const DepartmentList = () => {
           break;
 
         case "Export":
+        case "ExportExcel":
           event.preventDefault();
           void handleExportExcel();
+          break;
+
+        case "ExportCSV":
+          event.preventDefault();
+          void handleExportFile("csv");
+          break;
+
+        case "ExportXLS":
+          event.preventDefault();
+          void handleExportFile("xls");
+          break;
+
+        case "ExportPDF":
+          event.preventDefault();
+          void handleExportFile("pdf");
           break;
 
         case "Email":
@@ -1077,6 +1254,7 @@ const DepartmentList = () => {
   }, [
     handlePrintDepartments,
     handleExportExcel,
+    handleExportFile,
     handleOpenEmailDialog,
   ]);
 
@@ -1103,6 +1281,8 @@ const DepartmentList = () => {
           message: emailMessage.trim(),
           attachExcel,
           selectedIds,
+          visibleColumns: visibleColumnIdsRef.current,
+          columnLabels: columnLabelsRef.current,
           filters: {
             query: searchQuery,
             description: descriptionFilter,
@@ -1330,7 +1510,9 @@ const DepartmentList = () => {
       );
 
       await refreshDepartments();
-      await synchrDepartment();
+      await synchrDepartment({
+        deleteDepartmentIds: [String(selectedDepartment.id)],
+      });
     } catch (error) {
       console.error("DEPARTMENT DELETE ERROR:", error);
       showErrorToast(error.message || "Department deletion failed.");
@@ -1558,7 +1740,7 @@ const DepartmentList = () => {
       }
 
       await refreshDepartments();
-      await synchrDepartment();
+      await synchrDepartment({ deleteDepartmentIds: idsToDelete });
     } catch (error) {
       console.error("BULK DEPARTMENT DELETE ERROR:", error);
       toast.custom(
@@ -1640,6 +1822,70 @@ const DepartmentList = () => {
       );
     };
   }, [refreshDepartments]);
+
+  // =====================================================
+  // SHARED ROW ACTION ITEMS (ACTION MENU & RIGHT-CLICK)
+  // =====================================================
+
+  const hasRowActions = canView || canEdit || canManage || canDelete;
+
+  const renderRowActionItems = useCallback(
+    (department) => (
+      <>
+        {canView && (
+          <DropdownMenuItem
+            onClick={() => {
+              setSelectedDepartment(department);
+              setViewDialogOpen(true);
+            }}
+          >
+            <Eye className="mr-2 size-4" />
+            View
+          </DropdownMenuItem>
+        )}
+
+        {canEdit && (
+          <DropdownMenuItem
+            onClick={() => {
+              setSelectedDepartment(department);
+              setEditDialogOpen(true);
+            }}
+          >
+            <Pencil className="mr-2 size-4" />
+            Edit
+          </DropdownMenuItem>
+        )}
+
+        {(canManage || canEdit) && (
+          <DropdownMenuItem
+            onClick={() => void handleToggleDepartmentStatus(department)}
+          >
+            {department.status !== false ? (
+              <XCircle className="mr-2 size-4" />
+            ) : (
+              <CheckCircle className="mr-2 size-4" />
+            )}
+            Mark {department.status !== false ? "Inactive" : "Active"}
+          </DropdownMenuItem>
+        )}
+
+        {canDelete && (
+          <>
+            <DropdownMenuSeparator />
+
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => handleDelete(department)}
+            >
+              <Trash2 className="mr-2 size-4" />
+              Delete
+            </DropdownMenuItem>
+          </>
+        )}
+      </>
+    ),
+    [canView, canEdit, canManage, canDelete, handleToggleDepartmentStatus, handleDelete],
+  );
 
   // =====================================================
   // TABLE COLUMNS
@@ -1736,6 +1982,35 @@ const DepartmentList = () => {
         meta: {
           headerTitle: "Department",
           skeleton: <Skeleton className="h-7 w-40" />,
+        },
+      },
+
+      // PARENT DEPARTMENT
+      {
+        accessorKey: "parentName",
+        id: "parentName",
+
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Parent Department"
+            column={column}
+            visibility
+          />
+        ),
+
+        cell: ({ row }) => (
+          <span className="font-medium">
+            {row.original.parentName ||
+              (row.original.parentId ? "-" : "Root (No Parent)")}
+          </span>
+        ),
+
+        size: 200,
+        enableSorting: false,
+
+        meta: {
+          headerTitle: "Parent Department",
+          skeleton: <Skeleton className="h-7 w-36" />,
         },
       },
 
@@ -1854,6 +2129,41 @@ const DepartmentList = () => {
         meta: {
           headerTitle: "Department WhatsApp",
           skeleton: <Skeleton className="h-7 w-32" />,
+        },
+      },
+
+      // ASSIGN USERS
+      {
+        id: "assignedUsers",
+        accessorFn: (row) => formatAssignedUsers(row),
+
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Assign Users"
+            column={column}
+            visibility
+          />
+        ),
+
+        cell: ({ row }) => {
+          const value = formatAssignedUsers(row.original);
+
+          return (
+            <span
+              className="block max-w-[240px] truncate"
+              title={value}
+            >
+              {value}
+            </span>
+          );
+        },
+
+        size: 220,
+        enableSorting: false,
+
+        meta: {
+          headerTitle: "Assign Users",
+          skeleton: <Skeleton className="h-7 w-36" />,
         },
       },
 
@@ -2193,56 +2503,7 @@ const DepartmentList = () => {
               </DropdownMenuTrigger>
 
               <DropdownMenuContent align="end">
-                {canView && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setSelectedDepartment(department);
-                      setViewDialogOpen(true);
-                    }}
-                  >
-                    <Eye className="mr-2 size-4" />
-                    View
-                  </DropdownMenuItem>
-                )}
-
-                {canEdit && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setSelectedDepartment(department);
-                      setEditDialogOpen(true);
-                    }}
-                  >
-                    <Pencil className="mr-2 size-4" />
-                    Edit
-                  </DropdownMenuItem>
-                )}
-
-                {(canManage || canEdit) && (
-                  <DropdownMenuItem
-                    onClick={() => void handleToggleDepartmentStatus(department)}
-                  >
-                    {department.status !== false ? (
-                      <XCircle className="mr-2 size-4" />
-                    ) : (
-                      <CheckCircle className="mr-2 size-4" />
-                    )}
-                    Mark {department.status !== false ? "Inactive" : "Active"}
-                  </DropdownMenuItem>
-                )}
-
-                {canDelete && (
-                  <>
-                    <DropdownMenuSeparator />
-
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onClick={() => handleDelete(department)}
-                    >
-                      <Trash2 className="mr-2 size-4" />
-                      Delete
-                    </DropdownMenuItem>
-                  </>
-                )}
+                {renderRowActionItems(department)}
               </DropdownMenuContent>
             </DropdownMenu>
           );
@@ -2265,13 +2526,335 @@ const DepartmentList = () => {
       customFieldKeys,
       toggleCurrentPageSelection,
       toggleRowSelection,
-      canView,
-      canEdit,
-      canManage,
-      canDelete,
-      handleToggleDepartmentStatus,
-      handleDelete,
+      renderRowActionItems,
     ],
+  );
+
+  // =====================================================
+  // VISIBLE COLUMNS & LABELS (USED BY PRINT / EXPORT / EMAIL / TEMPLATES)
+  // =====================================================
+
+  const columnLabels = useMemo(() => {
+    const labels = {};
+    columns.forEach((col) => {
+      const id = col.id || col.accessorKey;
+      if (!id || id === "select" || id === "actions") return;
+      labels[id] = col.meta?.headerTitle || id;
+    });
+    return labels;
+  }, [columns]);
+
+  const visibleColumnIds = useMemo(() => {
+    return columns
+      .map((col) => col.id || col.accessorKey)
+      .filter(
+        (id) =>
+          id &&
+          id !== "select" &&
+          id !== "actions" &&
+          columnVisibility[id] !== false,
+      );
+  }, [columns, columnVisibility]);
+
+  useEffect(() => {
+    visibleColumnIdsRef.current = visibleColumnIds;
+    columnLabelsRef.current = columnLabels;
+  }, [visibleColumnIds, columnLabels]);
+
+  // =====================================================
+  // REPORT TEMPLATES & ACTIVE FILTER BADGES
+  // =====================================================
+
+  const applyReportTemplate = useCallback(
+    (template, { silent = false } = {}) => {
+      if (!template) return;
+
+      const filters = template.filterOptions || {};
+      const nextSearch = String(filters.search ?? filters.query ?? "").trim();
+
+      setSearchInput(nextSearch);
+      setSearchQuery(nextSearch);
+      setDescriptionFilter(filters.description || "");
+      setDepartmentEmailFilter(filters.departmentEmail || "");
+      setDepartmentMobileFilter(filters.departmentMobile || "");
+      setDepartmentWhatsappFilter(filters.departmentWhatsapp || "");
+      setRoleIdFilter(filters.roleId || "");
+      setStaffIdFilter(filters.staffId || "");
+      setStatusFilter(filters.status || "all");
+      setIsDefaultFilter(filters.isDefault || "");
+      setEnableNameInTicketSectionFilter(
+        filters.enableNameInTicketSection || "",
+      );
+      setCreatedFrom(filters.createdFrom || "");
+      setCreatedTo(filters.createdTo || "");
+      setUpdatedFrom(filters.updatedFrom || "");
+      setUpdatedTo(filters.updatedTo || "");
+      setCreatedByFilter(normalizeMultiValues(filters.createdBy));
+      setUpdatedByFilter(normalizeMultiValues(filters.updatedBy));
+
+      if (Array.isArray(template.columns) && template.columns.length > 0) {
+        const visibleSet = new Set(template.columns);
+        const nextVisibility = {};
+
+        columns.forEach((col) => {
+          const colId = col.id || col.accessorKey;
+          if (
+            !colId ||
+            colId === "select" ||
+            colId === "actions" ||
+            col.enableHiding === false
+          ) {
+            return;
+          }
+          nextVisibility[colId] = visibleSet.has(colId);
+        });
+
+        setColumnVisibility(nextVisibility);
+      } else {
+        setColumnVisibility({});
+      }
+
+      if (Array.isArray(template.sortBy) && template.sortBy.length > 0) {
+        setSorting(
+          template.sortBy
+            .filter((item) => item?.id)
+            .map((item) => ({
+              id: item.id,
+              desc: Boolean(item.desc),
+            })),
+        );
+      }
+
+      setPagination((prev) =>
+        prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+      );
+      setActiveReportTemplate(template);
+
+      if (!silent) {
+        showSuccessToast(`Applied template: ${template.name}`);
+      }
+    },
+    [columns],
+  );
+
+  // Auto-apply default template once when templates load.
+  useEffect(() => {
+    if (defaultTemplateAppliedRef.current || !reportTemplates.length) {
+      return;
+    }
+    const defaultTemplate = reportTemplates.find((tpl) => tpl.isDefault);
+    if (defaultTemplate) {
+      defaultTemplateAppliedRef.current = true;
+      applyReportTemplate(defaultTemplate, { silent: true });
+    }
+  }, [reportTemplates, applyReportTemplate]);
+
+  const activeFilterBadges = useMemo(() => {
+    const badges = [];
+    const rangeLabel = (from, to) => `${from || "Any"} - ${to || "Any"}`;
+
+    if (searchQuery) {
+      badges.push({ key: "search", label: `Search: ${searchQuery}` });
+    }
+    if (statusFilter && statusFilter !== "all") {
+      badges.push({
+        key: "status",
+        label: `Status: ${statusFilter === "active" ? "Active" : "Inactive"}`,
+      });
+    }
+    if (descriptionFilter) {
+      badges.push({
+        key: "description",
+        label: `Description: ${descriptionFilter}`,
+      });
+    }
+    if (departmentEmailFilter) {
+      badges.push({
+        key: "departmentEmail",
+        label: `Email: ${departmentEmailFilter}`,
+      });
+    }
+    if (departmentMobileFilter) {
+      badges.push({
+        key: "departmentMobile",
+        label: `Mobile: ${departmentMobileFilter}`,
+      });
+    }
+    if (departmentWhatsappFilter) {
+      badges.push({
+        key: "departmentWhatsapp",
+        label: `WhatsApp: ${departmentWhatsappFilter}`,
+      });
+    }
+    if (roleIdFilter) {
+      badges.push({
+        key: "roleId",
+        label: `Role: ${roleLabels[roleIdFilter] || roleIdFilter}`,
+      });
+    }
+    if (staffIdFilter) {
+      badges.push({
+        key: "staffId",
+        label: `Staff: ${staffLabels[staffIdFilter] || staffIdFilter}`,
+      });
+    }
+    if (isDefaultFilter === "true" || isDefaultFilter === "false") {
+      badges.push({
+        key: "isDefault",
+        label: `Default: ${isDefaultFilter === "true" ? "Yes" : "No"}`,
+      });
+    }
+    if (
+      enableNameInTicketSectionFilter === "true" ||
+      enableNameInTicketSectionFilter === "false"
+    ) {
+      badges.push({
+        key: "enableNameInTicketSection",
+        label: `Ticket Section: ${enableNameInTicketSectionFilter === "true" ? "Yes" : "No"}`,
+      });
+    }
+    if (createdFrom || createdTo) {
+      badges.push({
+        key: "createdDate",
+        label: `Created Date: ${rangeLabel(createdFrom, createdTo)}`,
+      });
+    }
+    if (createdByFilter.length > 0) {
+      const names = createdByFilter.map((id) => userLabels[id] || id).join(", ");
+      badges.push({ key: "createdBy", label: `Created By: ${names}` });
+    }
+    if (updatedFrom || updatedTo) {
+      badges.push({
+        key: "updatedDate",
+        label: `Updated Date: ${rangeLabel(updatedFrom, updatedTo)}`,
+      });
+    }
+    if (updatedByFilter.length > 0) {
+      const names = updatedByFilter.map((id) => userLabels[id] || id).join(", ");
+      badges.push({ key: "updatedBy", label: `Updated By: ${names}` });
+    }
+
+    return badges;
+  }, [
+    searchQuery,
+    statusFilter,
+    descriptionFilter,
+    departmentEmailFilter,
+    departmentMobileFilter,
+    departmentWhatsappFilter,
+    roleIdFilter,
+    staffIdFilter,
+    isDefaultFilter,
+    enableNameInTicketSectionFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+    userLabels,
+    roleLabels,
+    staffLabels,
+  ]);
+
+  const handleRemoveSingleFilter = useCallback((key) => {
+    switch (key) {
+      case "search":
+        setSearchInput("");
+        setSearchQuery("");
+        break;
+      case "status":
+        setStatusFilter("all");
+        break;
+      case "description":
+        setDescriptionFilter("");
+        break;
+      case "departmentEmail":
+        setDepartmentEmailFilter("");
+        break;
+      case "departmentMobile":
+        setDepartmentMobileFilter("");
+        break;
+      case "departmentWhatsapp":
+        setDepartmentWhatsappFilter("");
+        break;
+      case "roleId":
+        setRoleIdFilter("");
+        break;
+      case "staffId":
+        setStaffIdFilter("");
+        break;
+      case "isDefault":
+        setIsDefaultFilter("");
+        break;
+      case "enableNameInTicketSection":
+        setEnableNameInTicketSectionFilter("");
+        break;
+      case "createdDate":
+        setCreatedFrom("");
+        setCreatedTo("");
+        break;
+      case "createdBy":
+        setCreatedByFilter([]);
+        break;
+      case "updatedDate":
+        setUpdatedFrom("");
+        setUpdatedTo("");
+        break;
+      case "updatedBy":
+        setUpdatedByFilter([]);
+        break;
+      default:
+        break;
+    }
+
+    setPagination((prev) =>
+      prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+    );
+  }, []);
+
+  const handleClearAllFilters = useCallback(() => {
+    setSearchInput("");
+    setSearchQuery("");
+    setDescriptionFilter("");
+    setDepartmentEmailFilter("");
+    setDepartmentMobileFilter("");
+    setDepartmentWhatsappFilter("");
+    setRoleIdFilter("");
+    setStaffIdFilter("");
+    setStatusFilter("all");
+    setIsDefaultFilter("");
+    setEnableNameInTicketSectionFilter("");
+    setCreatedFrom("");
+    setCreatedTo("");
+    setUpdatedFrom("");
+    setUpdatedTo("");
+    setCreatedByFilter([]);
+    setUpdatedByFilter([]);
+    setColumnVisibility({});
+    setActiveReportTemplate(null);
+    setPagination((prev) =>
+      prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+    );
+  }, []);
+
+  // Right-click on a body row -> open actions menu at the cursor
+  const handleRowContextMenu = useCallback(
+    (event) => {
+      if (!hasRowActions) return;
+
+      // Only react to body rows; header right-click keeps the browser default.
+      const tr = event.target.closest("tbody tr");
+      if (!tr) return;
+
+      const rowIndex = Array.from(tr.parentElement.children).indexOf(tr);
+      const department = departments[rowIndex];
+      if (!department) return;
+
+      event.preventDefault();
+      setContextMenu({ x: event.clientX, y: event.clientY, department });
+    },
+    [hasRowActions, departments],
   );
 
   // =====================================================
@@ -2291,10 +2874,12 @@ const DepartmentList = () => {
     state: {
       pagination,
       sorting,
+      columnVisibility,
     },
 
     onPaginationChange: setPagination,
     onSortingChange: setSorting,
+    onColumnVisibilityChange: setColumnVisibility,
 
     getCoreRowModel: getCoreRowModel(),
 
@@ -2467,9 +3052,71 @@ const DepartmentList = () => {
             onFiltersChange={() =>
               setPagination((previous) => ({ ...previous, pageIndex: 0 }))
             }
+            onSaveReportTemplate={(draftFilters) => {
+              setReportDraftFilters(draftFilters);
+              setReportDialogOpen(true);
+            }}
           />
 
         </div>
+
+        {/* FILTER OPTIONS VIEW ABOVE LISTING TABLE */}
+        {(activeReportTemplate || activeFilterBadges.length > 0) && (
+          <div className="w-full space-y-1.5 rounded-md border border-border/80 bg-muted/30 px-3 py-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                <Funnel className="size-3.5" />
+                <span>Filter Options</span>
+
+                {activeReportTemplate && (
+                  <span className="ml-2 inline-flex items-center gap-1 text-foreground">
+                    <Bookmark className="size-3.5 text-primary" />
+                    Template: {activeReportTemplate.name}
+                  </span>
+                )}
+              </div>
+
+              {activeFilterBadges.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearAllFilters}
+                  className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-destructive"
+                >
+                  <X className="size-3.5" />
+                  Clear all
+                </button>
+              )}
+            </div>
+
+            {activeFilterBadges.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {activeFilterBadges.map(({ key, label }) => (
+                  <Badge
+                    key={key}
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 bg-background font-normal"
+                  >
+                    {label}
+                    <button
+                      type="button"
+                      aria-label={`Remove filter: ${label}`}
+                      title="Remove filter"
+                      onClick={() => handleRemoveSingleFilter(key)}
+                      className="text-muted-foreground hover:text-destructive"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                All records (no active filters applied)
+              </p>
+            )}
+          </div>
+        )}
 
         {/* BULK ACTIONS */}
         <div className="w-full">
@@ -2563,9 +3210,20 @@ const DepartmentList = () => {
           {renderToolbar()}
 
           <CardTable>
-            <ScrollArea>
+            <ScrollArea
+              type="always"
+              className="w-full whitespace-nowrap rounded-md pb-3"
+              onContextMenu={handleRowContextMenu}
+            >
               <DataGridTable />
-              <ScrollBar orientation="horizontal" />
+              <ScrollBar
+                orientation="horizontal"
+                className="h-3 rounded-full bg-gray-100 [&>div]:bg-gray-300 hover:[&>div]:bg-gray-400 dark:bg-muted/50 dark:[&>div]:bg-gray-600"
+              />
+              <ScrollBar
+                orientation="vertical"
+                className="w-3 rounded-full bg-gray-100 [&>div]:bg-gray-300 hover:[&>div]:bg-gray-400 dark:bg-muted/50 dark:[&>div]:bg-gray-600"
+              />
             </ScrollArea>
           </CardTable>
 
@@ -2574,6 +3232,85 @@ const DepartmentList = () => {
           </CardFooter>
         </Card>
       </DataGrid>
+
+      {/* =================================================
+          RIGHT-CLICK CONTEXT MENU
+      ================================================= */}
+
+      {contextMenu && (
+        <DropdownMenu
+          open
+          modal={false}
+          onOpenChange={(open) => {
+            if (!open) setContextMenu(null);
+          }}
+        >
+          <DropdownMenuTrigger asChild>
+            <span
+              aria-hidden
+              className="pointer-events-none fixed size-0"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+            />
+          </DropdownMenuTrigger>
+
+          <DropdownMenuContent
+            align="start"
+            side="bottom"
+            sideOffset={0}
+            className="min-w-44"
+            onCloseAutoFocus={(event) => event.preventDefault()}
+          >
+            {renderRowActionItems(contextMenu.department)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+
+      {/* =================================================
+          SAVE AS REPORT TEMPLATE
+      ================================================= */}
+
+      <ReportTemplateDialog
+        open={reportDialogOpen}
+        onOpenChange={setReportDialogOpen}
+        moduleName="Department"
+        filterOptions={
+          reportDraftFilters || {
+            search: searchQuery,
+            query: searchQuery,
+            description: descriptionFilter,
+            departmentEmail: departmentEmailFilter,
+            departmentMobile: departmentMobileFilter,
+            departmentWhatsapp: departmentWhatsappFilter,
+            roleId: roleIdFilter,
+            staffId: staffIdFilter,
+            status: statusFilter,
+            isDefault: isDefaultFilter,
+            enableNameInTicketSection: enableNameInTicketSectionFilter,
+            createdFrom,
+            createdTo,
+            updatedFrom,
+            updatedTo,
+            createdBy: createdByFilter,
+            updatedBy: updatedByFilter,
+          }
+        }
+        columns={visibleColumnIds}
+        columnLabels={columnLabels}
+        sortBy={sorting}
+        activeTemplate={activeReportTemplate}
+        userLabels={userLabels}
+        roleLabels={roleLabels}
+        staffLabels={staffLabels}
+        onSaved={(savedTemplate) => {
+          queryClient.invalidateQueries({
+            queryKey: ["report-templates", "Department"],
+          });
+          if (savedTemplate) {
+            applyReportTemplate(savedTemplate, { silent: true });
+            setActiveReportTemplate(savedTemplate);
+          }
+        }}
+      />
 
       {/* =================================================
           ADD / EDIT DEPARTMENT
@@ -2611,8 +3348,11 @@ const DepartmentList = () => {
             departmentName,
           });
 
-          setEditDialogOpen(false);
-          setSelectedDepartment(null);
+          // Keep the Add modal open after saving; only close in Edit mode.
+          if (isEdit) {
+            setEditDialogOpen(false);
+            setSelectedDepartment(null);
+          }
 
           await refreshDepartments();
           await synchrDepartment();
@@ -2667,7 +3407,11 @@ const DepartmentList = () => {
             setSelectedDepartment(null);
 
             await refreshDepartments();
-            await synchrDepartment();
+            await synchrDepartment({
+              deleteDepartmentIds: [
+                String(deletedDepartment?.id || selectedDepartment?.id),
+              ].filter(Boolean),
+            });
           }}
         />
       )}

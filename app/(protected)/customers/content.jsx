@@ -6,14 +6,16 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { CUSTOMER_SIDEBAR_SECTIONS, CustomerFormSidebar } from './customer-sidebar';
 import {
-  BuySupplyAddresses,
+  BuyShipAddresses,
   CompanyAddress,
   CompanyBasic,
   CompanyPreferences,
   ContactDetails,
-  LoginAccount,
+  CustomerCustomFields,
+  RoleBasedFields,
 } from './components';
 import { CustomerFormProvider, useCustomerForm } from './use-customer-form';
+import { getEntityConfig } from './entity-config';
 
 function findScrollContainer(element) {
   let current = element?.parentElement;
@@ -31,7 +33,43 @@ function findScrollContainer(element) {
   return null;
 }
 
-function SaveBar({ onSubmit, onValidationError }) {
+function getFirstErrorSection(errorMap = {}) {
+  const keys = Object.keys(errorMap);
+  if (keys.some((k) => ['company', 'roleIds', 'email', 'vatNumber'].includes(k))) {
+    return 'company_basic';
+  }
+  if (
+    keys.some(
+      (k) =>
+        [
+          'firstName',
+          'lastName',
+          'contactCountry',
+          'contactEmail',
+          'contactMobile',
+          'loginEmail',
+          'loginMobile',
+          'otpGateway',
+          'password',
+          'confirmPassword',
+        ].includes(k) || k.startsWith('contact:')
+    )
+  ) {
+    return 'contact_details';
+  }
+  if (keys.some((k) => k.startsWith('addr:'))) {
+    return 'addresses';
+  }
+  if (keys.some((k) => k.startsWith('roleField:'))) {
+    return 'role_based_fields';
+  }
+  if (keys.some((k) => k.startsWith('customField:'))) {
+    return 'custom_fields';
+  }
+  return 'company_basic';
+}
+
+function SaveBar({ onSubmit, onValidationError, entityConfig }) {
   const { isEdit, validate, toPayload, reset, errors } = useCustomerForm();
   const [saving, setSaving] = useState(false);
   const [serverError, setServerError] = useState('');
@@ -39,8 +77,11 @@ function SaveBar({ onSubmit, onValidationError }) {
 
   const handleSave = async () => {
     setServerError('');
-    if (!validate()) {
-      onValidationError?.();
+    const result = validate();
+    const isValid = typeof result === 'boolean' ? result : Boolean(result?.valid);
+    if (!isValid) {
+      const nextErrors = typeof result === 'object' ? result.errors : {};
+      onValidationError?.(getFirstErrorSection(nextErrors));
       return;
     }
     try {
@@ -67,11 +108,7 @@ function SaveBar({ onSubmit, onValidationError }) {
             Reset
           </Button>
           <Button type="button" onClick={handleSave} disabled={saving}>
-            {saving
-              ? 'Saving…'
-              : isEdit
-                ? 'Update Customer'
-                : 'Save Customer'}
+            {saving ? 'Saving…' : isEdit ? `Update ${entityConfig.singular}` : `Save ${entityConfig.singular}`}
           </Button>
         </div>
       </CardContent>
@@ -79,7 +116,8 @@ function SaveBar({ onSubmit, onValidationError }) {
   );
 }
 
-export function CustomerFormContent({ initialCustomer = null, onSubmit }) {
+export function CustomerFormContent({ initialCustomer = null, onSubmit, entityType = 'customer' }) {
+  const entityConfig = getEntityConfig(entityType);
   const isMobile = useIsMobile();
   const containerRef = useRef(null);
   const scrollContainerRef = useRef(null);
@@ -162,14 +200,16 @@ export function CustomerFormContent({ initialCustomer = null, onSubmit }) {
     } else {
       const top = Math.max(
         0,
-        targetEl.getBoundingClientRect().top + (window.scrollY || document.documentElement.scrollTop) - 80
+        targetEl.getBoundingClientRect().top +
+          (window.scrollY || document.documentElement.scrollTop) -
+          80
       );
       window.scrollTo({ top, behavior: 'smooth' });
     }
   }, []);
 
   return (
-    <CustomerFormProvider initialCustomer={initialCustomer}>
+    <CustomerFormProvider initialCustomer={initialCustomer} entityType={entityType}>
       <div ref={containerRef} className="flex items-start grow gap-5 lg:gap-7.5">
         {!isMobile && (
           <div className="w-[230px] shrink-0 sticky top-6 self-start">
@@ -202,20 +242,27 @@ export function CustomerFormContent({ initialCustomer = null, onSubmit }) {
             <ContactDetails />
           </div>
           <div
-            onClickCapture={() => setActiveSection('contact_login')}
-            onFocusCapture={() => setActiveSection('contact_login')}
-          >
-            <LoginAccount />
-          </div>
-          <div
             onClickCapture={() => setActiveSection('addresses')}
             onFocusCapture={() => setActiveSection('addresses')}
           >
-            <BuySupplyAddresses />
+            <BuyShipAddresses />
+          </div>
+          <div
+            onClickCapture={() => setActiveSection('role_based_fields')}
+            onFocusCapture={() => setActiveSection('role_based_fields')}
+          >
+            <RoleBasedFields />
+          </div>
+          <div
+            onClickCapture={() => setActiveSection('custom_fields')}
+            onFocusCapture={() => setActiveSection('custom_fields')}
+          >
+            <CustomerCustomFields entityType={entityType} />
           </div>
           <SaveBar
+            entityConfig={entityConfig}
             onSubmit={onSubmit}
-            onValidationError={() => scrollToSection('company_basic')}
+            onValidationError={(sectionId) => scrollToSection(sectionId || 'company_basic')}
           />
         </div>
       </div>

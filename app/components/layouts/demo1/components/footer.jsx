@@ -5,19 +5,16 @@ import { Container } from '@/components/common/container';
 
 export function Footer() {
   const currentYear = new Date().getFullYear();
-
+  const appName = process.env.NEXT_PUBLIC_APP_NAME || "Rangdhara ERP";
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "/";
   return (
     <footer className="footer">
       <Container>
         <div className="flex flex-col md:flex-row justify-center md:justify-between items-center gap-3 py-5">
           <div className="flex order-2 md:order-1  gap-2 font-normal text-sm">
             <span className="text-muted-foreground">{currentYear} &copy;</span>
-            <a
-              href="https://keenthemes.com"
-              target="_blank"
-              className="text-secondary-foreground hover:text-primary">
-
-              Keenthemes Inc.
+            <a href={process.env.NEXT_PUBLIC_APP_URL || "/"} target="_blank" rel="noopener noreferrer" className="text-secondary-foreground hover:text-primary"  >
+              {process.env.NEXT_PUBLIC_APP_NAME || "Rangdhara ERP"}
             </a>
           </div>
           <nav className="flex order-1 md:order-2 gap-4 font-normal text-sm text-muted-foreground">
@@ -43,7 +40,7 @@ export function Footer() {
               FAQ
             </a>
             <a
-              href="https://devs.keenthemes.com"
+              href=""
               target="_blank"
               className="hover:text-primary">
 

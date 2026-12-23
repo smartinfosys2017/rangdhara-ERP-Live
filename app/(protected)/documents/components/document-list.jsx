@@ -21,8 +21,15 @@ import {
     X,
     FileSpreadsheet,
     XCircle,
-    ShieldAlert,
-    FilePlus2, History,
+    FilePlus2,
+    Share2,
+    Link2,
+    FileSignature,
+    Download,
+    ShieldCheck,
+    History,
+    Bell,
+    Archive,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -65,7 +72,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 
-import DocumentAddDialog, { UrlField, getUrlError } from "./document-add-dialog";
+import DocumentAddDialog from "./document-add-dialog";
 import DocumentEditDialog from "./document-edit-dialog";
 import DocumentViewDialog from "./document-view-dialog";
 import DocumentVersionDialog from "./document-version-dialog";
@@ -74,15 +81,19 @@ import { DocumentFiltersSheet } from "./sheet/filters-sheet";
 import DocumentsActiveDialog from "./documents-active-dialog";
 import DocumentsInactiveDialog from "./documents-inactive-dialog";
 import DocumentsDeleteDialog from "./documents-delete-dialog";
-import { getDocumentUploadUrl } from "@/lib/document-files";
+import { getDocumentUploadUrl } from "@/lib/document/document-files";
+import { getExpiryState } from "./document-versions-section";
+import DocumentReminderDialog from "./document-reminder-dialog";
 
 const API_URL = "/api/documents";
 const SYNC_URL = "/api/sync/document-local"; // change if your sync route is different
 const PAGE_URL = "/documents";
 const QUERY_KEY = "documents";
-const VERSIONS_QUERY_KEY = "document-versions";
-const MAX_FILES = 10;
 const TEMPORARILY_DISABLE_SYNC = true;
+
+// Stable empty array so memo dependencies don't change while data loads.
+const EMPTY_ARRAY = [];
+
 // ===================================================
 // HELPERS
 // ===================================================
@@ -162,6 +173,8 @@ const createDocumentNotification = async ({
     }
 };
 
+const toArray = (value) => (Array.isArray(value) ? value : []);
+
 const formatDate = (value) => {
     if (!value) return "-";
 
@@ -170,47 +183,9 @@ const formatDate = (value) => {
     return Number.isNaN(date.getTime()) ? "-" : date.toLocaleDateString();
 };
 
-// yyyy-mm-dd for <input type="date" />
-const toDateInput = (value) => {
-    if (!value) return "";
-
-    const date = new Date(value);
-
-    return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
-};
-
 // Shows "Lifetime" instead of a date for lifetime documents / versions.
 const formatValidUntil = (item) =>
     item?.isLifetime ? "Lifetime" : formatDate(item?.validUntil);
-
-// Returns { label, className } when expired or expiring within 30 days.
-const getExpiryState = (item) => {
-    if (!item || item.isLifetime || !item.validUntil) return null;
-
-    const end = new Date(item.validUntil);
-
-    if (Number.isNaN(end.getTime())) return null;
-
-    end.setHours(23, 59, 59, 999);
-
-    const days = Math.ceil((end.getTime() - Date.now()) / 86400000);
-
-    if (days < 0) {
-        return {
-            label: "Expired",
-            className: "border-red-300 text-red-600",
-        };
-    }
-
-    if (days <= 30) {
-        return {
-            label: `${days}d left`,
-            className: "border-amber-300 text-amber-600",
-        };
-    }
-
-    return null;
-};
 
 const parseCustomFields = (value) => {
     if (!value) return {};
@@ -245,35 +220,172 @@ const formatCustomFieldValue = (value) => {
     return String(value);
 };
 
-const formatAttachmentLinks = (attachments) => {
-    const baseUrl =
-        typeof window !== "undefined" ? window.location.origin : "";
+// Unique custom field keys across a list of records.
+const getCustomFieldKeys = (items) => {
+    const keys = new Set();
 
-    return toArray(attachments)
-        .map((file) => {
-            const storedUrl =
-                typeof file === "string"
-                    ? file
-                    : file?.url ||
-                    file?.fileUrl ||
-                    file?.documentUrl ||
-                    file?.path ||
-                    file?.filePath ||
-                    "";
+    items.forEach((item) =>
+        Object.keys(parseCustomFields(item.customFields)).forEach((key) =>
+            keys.add(key),
+        ),
+    );
 
-            if (!storedUrl) return "";
-
-            const relativeUrl = getDocumentUploadUrl(storedUrl);
-
-            return relativeUrl
-                ? `${baseUrl}${relativeUrl}`
-                : "";
-        })
-        .filter(Boolean)
-        .join("\n") || "-";
+    return [...keys];
 };
 
-const toArray = (value) => (Array.isArray(value) ? value : []);
+const formatAttachmentLinks = (attachments) => {
+    const baseUrl = typeof window !== "undefined" ? window.location.origin : "";
+
+    return (
+        toArray(attachments)
+            .map((file) => {
+                const storedUrl =
+                    typeof file === "string"
+                        ? file
+                        : file?.url ||
+                        file?.fileUrl ||
+                        file?.documentUrl ||
+                        file?.path ||
+                        file?.filePath ||
+                        "";
+
+                if (!storedUrl) return "";
+
+                const url = getDocumentUploadUrl(storedUrl);
+
+                if (!url) return "";
+
+                return /^https?:\/\//i.test(url) ? url : `${baseUrl}${url}`;
+            })
+            .filter(Boolean)
+            .join("\n") || "-"
+    );
+};
+
+const getAttachmentFileName = (file) => {
+    const filePath = file?.path || file?.url || "";
+
+    return decodeURIComponent(filePath.split("/").pop() || "");
+};
+
+const HTML_ESCAPES = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+};
+
+const escapeHtml = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
+
+// One definition drives BOTH the Excel export and the print report.
+const getDocumentReportColumns = (items) => [
+    {
+        key: "categoryName",
+        label: "Document Category",
+        value: (item) => item.categoryName || "-",
+    },
+    {
+        key: "documentTitle",
+        label: "Document Title",
+        value: (item) => item.documentTitle || "-",
+    },
+    {
+        key: "documentUrl",
+        label: "Document URL",
+        value: (item) => item.documentUrl || "-",
+    },
+    {
+        key: "description",
+        label: "Description",
+        value: (item) => item.description || "-",
+    },
+    {
+        key: "documentNumber",
+        label: "Document Number",
+        value: (item) => item.documentNumber || "-",
+    },
+    {
+        key: "versionDocumentUrl",
+        label: "Version Document URL",
+        value: (item) => item.versionDocumentUrl || "-",
+    },
+    {
+        key: "documentDescription",
+        label: "Document Description",
+        value: (item) => item.documentDescription || "-",
+    },
+    {
+        key: "issueDate",
+        label: "Issue Date",
+        value: (item) => formatDate(item.issueDate),
+    },
+    {
+        key: "validUntil",
+        label: "Valid Until",
+        value: (item) => formatValidUntil(item),
+    },
+    {
+        key: "attachments",
+        label: "Attachments",
+        value: (item) => formatAttachmentLinks(item.attachments),
+    },
+    {
+        key: "tags",
+        label: "Tags",
+        value: (item) => toArray(item.tags).join(", ") || "-",
+    },
+
+    // Dynamic custom fields
+    ...getCustomFieldKeys(items).map((key) => ({
+        key: `custom_${key}`,
+        label: formatCustomFieldLabel(key),
+        value: (item) =>
+            formatCustomFieldValue(parseCustomFields(item.customFields)[key]),
+    })),
+
+    {
+        key: "status",
+        label: "Status",
+        value: (item) => (item.status ? "Active" : "Inactive"),
+    },
+    {
+        key: "createdAt",
+        label: "Created Date",
+        value: (item) => formatDate(item.createdAt),
+    },
+    {
+        key: "createdByName",
+        label: "Created By",
+        value: (item) => item.createdByName || "-",
+    },
+    {
+        key: "updatedAt",
+        label: "Updated Date",
+        value: (item) => formatDate(item.updatedAt),
+    },
+    {
+        key: "updatedByName",
+        label: "Updated By",
+        value: (item) => item.updatedByName || "-",
+    },
+];
+
+const resetPageIndex = (prev) =>
+    prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 };
+
+// Sortable / hideable column header
+const sortHeader =
+    (title) =>
+        ({ column }) => (
+            <DataGridColumnHeader title={title} column={column} visibility />
+        );
+
+const dateSkeletonMeta = (headerTitle) => ({
+    headerTitle,
+    skeleton: <Skeleton className="h-7 w-24" />,
+});
 
 // Clickable URL for table cells. Shows "-" when there is no URL.
 const UrlLink = ({ href }) => {
@@ -292,6 +404,35 @@ const UrlLink = ({ href }) => {
         </a>
     );
 };
+
+async function downloadDocument(item) {
+    const id = `download-${item.id}`;
+    toast.loading("Preparing download...", { id });
+
+    try {
+        const response = await apiFetch(`/api/documents/${encodeURIComponent(item.id)}/download`);
+
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({}));
+            throw new Error(result.message || "Download failed.");
+        }
+
+        const url = URL.createObjectURL(await response.blob());
+        const link = window.document.createElement("a");
+        link.href = url;
+        const disposition = response.headers.get("Content-Disposition") || "";
+        const encoded = disposition.split("filename*=UTF-8''")[1];
+        link.download = encoded ? decodeURIComponent(encoded) : "download";
+        window.document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+        toast.success("Download started.", { id });
+    } catch (error) {
+        toast.error(error.message || "Download failed.", { id });
+    }
+}
 
 // ===================================================
 // COMPONENT
@@ -312,10 +453,7 @@ const DocumentList = () => {
     const canDelete = can("documents.delete", userPermissions);
 
     // Table state
-    const [pagination, setPagination] = useState({
-        pageIndex: 0,
-        pageSize: 10,
-    });
+    const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
     const [sorting, setSorting] = useState([{ id: "documentNumber", desc: true }]);
 
     // Search and filters
@@ -329,16 +467,58 @@ const DocumentList = () => {
     const [updatedTo, setUpdatedTo] = useState("");
     const [createdByFilter, setCreatedByFilter] = useState("");
     const [updatedByFilter, setUpdatedByFilter] = useState("");
+    const [issueDateFrom, setIssueDateFrom] = useState("");
+    const [issueDateTo, setIssueDateTo] = useState("");
+    const [validUntilFrom, setValidUntilFrom] = useState("");
+    const [validUntilTo, setValidUntilTo] = useState("");
+    const [reminderDialogOpen, setReminderDialogOpen] = useState(false);
+    const handleViewVersionHistory = useCallback((document) => {
+        setSelectedDocument(document);
+        setViewDialogOpen(true);
+    }, []);
+
+    // One string that changes whenever any filter changes.
+    // Used for the query key and the "reset page / selection" effects.
+    const filterKey = useMemo(
+        () =>
+            JSON.stringify([
+                searchQuery,
+                statusFilter,
+                createdFrom,
+                createdTo,
+                updatedFrom,
+                updatedTo,
+                issueDateFrom,
+                issueDateTo,
+                validUntilFrom,
+                validUntilTo,
+                createdByFilter,
+                updatedByFilter,
+            ]),
+        [
+            searchQuery,
+            statusFilter,
+            createdFrom,
+            createdTo,
+            updatedFrom,
+            updatedTo,
+            issueDateFrom,
+            issueDateTo,
+            validUntilFrom,
+            validUntilTo,
+            createdByFilter,
+            updatedByFilter,
+        ],
+    );
+
     // Selection and bulk actions
     const [selectedIds, setSelectedIds] = useState([]);
     const [bulkLoading, setBulkLoading] = useState(false);
-    // Right-click row context menu
-    const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
-    const [issueDateFrom, setIssueDateFrom] = useState("");
-    const [issueDateTo, setIssueDateTo] = useState("");
+    // Right-click row context menu: { x, y, item }
+    const [contextMenu, setContextMenu] = useState(null);
 
-    const [validUntilFrom, setValidUntilFrom] = useState("");
-    const [validUntilTo, setValidUntilTo] = useState("");
+    const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
     // Connection state
     const [isOnline, setIsOnline] = useState(
         typeof navigator === "undefined" ? true : navigator.onLine,
@@ -362,7 +542,6 @@ const DocumentList = () => {
 
     // Versioning dialogs
     const [versionDialogOpen, setVersionDialogOpen] = useState(false);
-    const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
 
     // Email report
     const [emailDialogOpen, setEmailDialogOpen] = useState(false);
@@ -433,19 +612,6 @@ const DocumentList = () => {
         }
     }, []);
 
-    // Unique custom field keys across a list of production records.
-    const getCustomFieldKeys = (items) => {
-        const keys = new Set();
-
-        items.forEach((item) =>
-            Object.keys(parseCustomFields(item.customFields)).forEach((key) =>
-                keys.add(key),
-            ),
-        );
-
-        return [...keys];
-    };
-
     const checkDbStatus = useCallback(async () => {
         if (typeof navigator !== "undefined" && !navigator.onLine) {
             setDbStatus((prev) => ({ ...prev, online: false, loading: false }));
@@ -475,7 +641,6 @@ const DocumentList = () => {
             setCheckingDb(false);
         }
     }, []);
-
 
     // Shared filter params (used by list, export, print and copy checks)
     const buildParams = useCallback(
@@ -535,18 +700,7 @@ const DocumentList = () => {
             pagination.pageIndex,
             pagination.pageSize,
             sorting,
-            searchQuery,
-            statusFilter,
-            createdFrom,
-            createdTo,
-            updatedFrom,
-            updatedTo,
-            issueDateFrom,
-            issueDateTo,
-            validUntilFrom,
-            validUntilTo,
-            createdByFilter,
-            updatedByFilter,
+            filterKey,
         ],
         queryFn: fetchDocuments,
         staleTime: 0,
@@ -554,7 +708,7 @@ const DocumentList = () => {
 
     // API returns only real documents (isCategory = false), each flattened with
     // its current version.
-    const documents = data?.data || [];
+    const documents = data?.data || EMPTY_ARRAY;
     const totalRecords = Number(data?.pagination?.total || 0);
 
     // ===================================================
@@ -572,20 +726,20 @@ const DocumentList = () => {
     );
 
     // Protected (system) documents cannot be deleted.
-    const deletableSelectedIds = useMemo(() => {
-        const selectedSet = new Set(selectedIds.map(String));
-
-        return documents
-            .filter(
-                (document) =>
-                    selectedSet.has(String(document.id)) && !document.isProduction,
-            )
-            .map((document) => String(document.id));
-    }, [documents, selectedIds]);
+    const deletableSelectedIds = useMemo(
+        () =>
+            documents
+                .filter(
+                    (document) =>
+                        selectedSet.has(String(document.id)) && !document.isProduction,
+                )
+                .map((document) => String(document.id)),
+        [documents, selectedSet],
+    );
 
     const allCurrentPageSelected =
         currentPageIds.length > 0 &&
-        currentPageIds.every((id) => selectedIds.includes(id));
+        currentPageIds.every((id) => selectedSet.has(id));
 
     // ===================================================
     // REPORT (EXPORT / PRINT / EMAIL)
@@ -594,7 +748,6 @@ const DocumentList = () => {
     // Selected rows on the current page, or all rows matching the filters.
     const getDocumentReportRows = useCallback(async () => {
         if (selectedIds.length > 0) {
-            const selectedSet = new Set(selectedIds.map(String));
             return documents.filter((document) =>
                 selectedSet.has(String(document.id)),
             );
@@ -610,41 +763,29 @@ const DocumentList = () => {
         }
 
         return result.data || [];
-    }, [selectedIds, documents, buildParams]);
-
+    }, [selectedIds, selectedSet, documents, buildParams]);
 
     const buildDocumentExcel = useCallback((items) => {
         const columns = getDocumentReportColumns(items);
 
         const rows = items.map((item) =>
             Object.fromEntries(
-                columns.map((column) => [
-                    column.label,
-                    column.value(item),
-                ]),
+                columns.map((column) => [column.label, column.value(item)]),
             ),
         );
 
         const worksheet = XLSX.utils.json_to_sheet(rows);
 
         worksheet["!cols"] = columns.map((column) => ({
-            wch: Math.min(
-                40,
-                Math.max(15, column.label.length + 5),
-            ),
+            wch: Math.min(40, Math.max(15, column.label.length + 5)),
         }));
 
         const workbook = XLSX.utils.book_new();
 
-        XLSX.utils.book_append_sheet(
-            workbook,
-            worksheet,
-            "Documents",
-        );
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Documents");
 
         return workbook;
     }, []);
-
 
     const downloadDocumentExcel = useCallback(
         (items, filename = "documents.xlsx") => {
@@ -678,105 +819,6 @@ const DocumentList = () => {
         }
     }, [getDocumentReportRows, downloadDocumentExcel]);
 
-    const getDocumentReportColumns = (items) => {
-        const customKeys = getCustomFieldKeys(items);
-
-        return [
-            {
-                key: "categoryName",
-                label: "Document Category",
-                value: (item) => item.categoryName || "-",
-            },
-            {
-                key: "documentTitle",
-                label: "Document Title",
-                value: (item) => item.documentTitle || "-",
-            },
-            {
-                key: "documentUrl",
-                label: "Document URL",
-                value: (item) => item.documentUrl || "-",
-            },
-            {
-                key: "description",
-                label: "Description",
-                value: (item) => item.description || "-",
-            },
-            {
-                key: "documentNumber",
-                label: "Document Number",
-                value: (item) => item.documentNumber || "-",
-            },
-            {
-                key: "versionDocumentUrl",
-                label: "Version Document URL",
-                value: (item) => item.versionDocumentUrl || "-",
-            },
-            {
-                key: "documentDescription",
-                label: "Document Description",
-                value: (item) => item.documentDescription || "-",
-            },
-            {
-                key: "issueDate",
-                label: "Issue Date",
-                value: (item) => formatDate(item.issueDate),
-            },
-            {
-                key: "validUntil",
-                label: "Valid Until",
-                value: (item) => formatValidUntil(item),
-            },
-            {
-                key: "attachments",
-                label: "Attachments",
-                value: (item) => formatAttachmentLinks(item.attachments),
-            },
-            {
-                key: "tags",
-                label: "Tags",
-                value: (item) => toArray(item.tags).join(", ") || "-",
-            },
-
-            // Dynamic custom fields
-            ...customKeys.map((key) => ({
-                key: `custom_${key}`,
-                label: formatCustomFieldLabel(key),
-                value: (item) => {
-                    const customFields = parseCustomFields(item.customFields);
-                    return formatCustomFieldValue(customFields[key]);
-                },
-            })),
-
-            {
-                key: "status",
-                label: "Status",
-                value: (item) => item.status ? "Active" : "Inactive",
-            },
-            {
-                key: "createdAt",
-                label: "Created Date",
-                value: (item) => formatDate(item.createdAt),
-            },
-            {
-                key: "createdByName",
-                label: "Created By",
-                value: (item) => item.createdByName || "-",
-            },
-            {
-                key: "updatedAt",
-                label: "Updated Date",
-                value: (item) => formatDate(item.updatedAt),
-            },
-            {
-                key: "updatedByName",
-                label: "Updated By",
-                value: (item) => item.updatedByName || "-",
-            },
-        ];
-    };
-
-
     const handlePrintDocuments = useCallback(async () => {
         try {
             const items = await getDocumentReportRows();
@@ -786,47 +828,23 @@ const DocumentList = () => {
                 return;
             }
 
-            const escapeHtml = (value) =>
-                String(value ?? "").replace(
-                    /[&<>"']/g,
-                    (char) =>
-                        ({
-                            "&": "&amp;",
-                            "<": "&lt;",
-                            ">": "&gt;",
-                            '"': "&quot;",
-                            "'": "&#39;",
-                        })[char],
-                );
-
             const columns = getDocumentReportColumns(items);
 
             const headers = columns
-                .map(
-                    (column) =>
-                        `<th>${escapeHtml(column.label)}</th>`,
-                )
+                .map((column) => `<th>${escapeHtml(column.label)}</th>`)
                 .join("");
 
             const rows = items
                 .map((item) => {
                     const cells = columns
-                        .map((column) => {
-                            const value = column.value(item);
-
-                            return `<td>${escapeHtml(value)}</td>`;
-                        })
+                        .map((column) => `<td>${escapeHtml(column.value(item))}</td>`)
                         .join("");
 
                     return `<tr>${cells}</tr>`;
                 })
                 .join("");
 
-            const printWindow = window.open(
-                "",
-                "_blank",
-                "width=1200,height=800",
-            );
+            const printWindow = window.open("", "_blank", "width=1200,height=800");
 
             if (!printWindow) {
                 toast.error("Please allow pop-ups to print the report");
@@ -1135,42 +1153,12 @@ const DocumentList = () => {
     }, []);
 
     useEffect(() => {
-        setPagination((prev) =>
-            prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
-        );
-    }, [
-        statusFilter,
-        createdFrom,
-        createdTo,
-        updatedFrom,
-        updatedTo,
-        issueDateFrom,
-        issueDateTo,
-        validUntilFrom,
-        validUntilTo,
-        createdByFilter,
-        updatedByFilter,
-        searchQuery,
-    ]);
+        setPagination(resetPageIndex);
+    }, [filterKey]);
 
     useEffect(() => {
         setSelectedIds([]);
-    }, [
-        pagination.pageIndex,
-        pagination.pageSize,
-        searchQuery,
-        statusFilter,
-        createdFrom,
-        createdTo,
-        updatedFrom,
-        updatedTo,
-        issueDateFrom,
-        issueDateTo,
-        validUntilFrom,
-        validUntilTo,
-        createdByFilter,
-        updatedByFilter,
-    ]);
+    }, [pagination.pageIndex, pagination.pageSize, filterKey]);
 
     const toggleRowSelection = useCallback((id) => {
         const normalizedId = String(id);
@@ -1185,7 +1173,8 @@ const DocumentList = () => {
     const toggleCurrentPageSelection = useCallback(() => {
         setSelectedIds((prev) => {
             if (allCurrentPageSelected) {
-                return prev.filter((id) => !currentPageIds.includes(id));
+                const pageIds = new Set(currentPageIds);
+                return prev.filter((id) => !pageIds.has(id));
             }
 
             return [...new Set([...prev, ...currentPageIds])];
@@ -1408,7 +1397,6 @@ const DocumentList = () => {
         getExistingDocumentTitles,
         resetCopyState,
         refreshDocuments,
-        syncDocuments,
     ]);
 
     // ===================================================
@@ -1417,7 +1405,7 @@ const DocumentList = () => {
 
     const handleToggleDocumentStatus = useCallback(
         async (document) => {
-            const nextStatus = !Boolean(document.status);
+            const nextStatus = !document.status;
 
             try {
                 const response = await apiFetch(API_URL, {
@@ -1443,7 +1431,7 @@ const DocumentList = () => {
                 showErrorToast(error.message);
             }
         },
-        [refreshDocuments, syncDocuments],
+        [refreshDocuments],
     );
 
     const handleBulkStatus = useCallback(
@@ -1495,7 +1483,7 @@ const DocumentList = () => {
                 setBulkLoading(false);
             }
         },
-        [selectedIds, canManage, canEdit, refreshDocuments, syncDocuments],
+        [selectedIds, canManage, canEdit, refreshDocuments],
     );
 
     // ===================================================
@@ -1568,13 +1556,7 @@ const DocumentList = () => {
         } finally {
             setBulkLoading(false);
         }
-    }, [
-        selectedIds,
-        bulkLoading,
-        deletableSelectedIds,
-        refreshDocuments,
-        syncDocuments,
-    ]);
+    }, [selectedIds, bulkLoading, deletableSelectedIds, refreshDocuments]);
 
     // ===================================================
     // ONLINE / DB STATUS
@@ -1608,11 +1590,12 @@ const DocumentList = () => {
 
         return () => clearInterval(interval);
     }, [checkDbStatus]);
+
     // Shared menu items: used by both the "..." button menu and the right-click menu
     const renderRowActionItems = useCallback(
         (document) => (
             <>
-                {canView && (
+                {/* {canView && (
                     <DropdownMenuItem
                         onClick={() => {
                             setSelectedDocument(document);
@@ -1622,19 +1605,7 @@ const DocumentList = () => {
                         <Eye className="mr-2 size-4" />
                         View
                     </DropdownMenuItem>
-                )}
-
-                {/* {canView && (
-                                    <DropdownMenuItem
-                                        onClick={() => {
-                                            setSelectedDocument(document);
-                                            setHistoryDialogOpen(true);
-                                        }}
-                                    >
-                                        <History className="mr-2 size-4" />
-                                        Version History
-                                    </DropdownMenuItem>
-                                )} */}
+                )} */}
 
                 {canEdit && (
                     <DropdownMenuItem
@@ -1649,46 +1620,124 @@ const DocumentList = () => {
                 )}
 
                 {(canManage || canEdit) && (
-                    <DropdownMenuItem
-                        disabled={Boolean(document.isLifetime)}
-                        onClick={() => {
-                            setSelectedDocument(document);
-                            setVersionDialogOpen(true);
-                        }}
-                    >
-                        <FilePlus2 className="mr-2 size-4" />
-                        Add Version
-                    </DropdownMenuItem>
+                    <>
+                        <DropdownMenuItem
+                            disabled={Boolean(document.isLifetime)}
+                            onClick={() => {
+                                setSelectedDocument(document);
+                                setVersionDialogOpen(true);
+                            }}
+                        >
+                            <FilePlus2 className="mr-2 size-4" />
+                            Add Version
+                        </DropdownMenuItem>
+
+                        <DropdownMenuItem
+                            onClick={() => void handleCopyDocument(document)}
+                        >
+                            <Copy className="mr-2 size-4" />
+                            Copy
+                        </DropdownMenuItem>
+
+                        <DropdownMenuItem
+                            onClick={() => void handleToggleDocumentStatus(document)}
+                        >
+                            {document.status ? (
+                                <XCircle className="mr-2 size-4" />
+                            ) : (
+                                <CheckCircle className="mr-2 size-4" />
+                            )}
+                            Mark {document.status ? "Inactive" : "Active"}
+                        </DropdownMenuItem>
+                    </>
                 )}
 
-                {(canManage || canEdit) && (
-                    <DropdownMenuItem
-                        onClick={() => void handleCopyDocument(document)}
-                    >
-                        <Copy className="mr-2 size-4" />
-                        Copy
-                    </DropdownMenuItem>
+                {/* Sharing */}
+                {canView && (
+                    <>
+                        <DropdownMenuSeparator />
+
+                        <DropdownMenuItem
+                        // onClick={() => handleShareDocument(document)}
+                        >
+                            <Share2 className="mr-2 size-4" />
+                            Share
+                        </DropdownMenuItem>
+
+                        <DropdownMenuItem
+                        // onClick={() => handleGetShareableLink(document)}
+                        >
+                            <Link2 className="mr-2 size-4" />
+                            Get Shareable Link
+                        </DropdownMenuItem>
+                    </>
                 )}
 
-                {(canManage || canEdit) && (
-                    <DropdownMenuItem
-                        onClick={() => void handleToggleDocumentStatus(document)}
-                    >
-                        {document.status ? (
-                            <XCircle className="mr-2 size-4" />
-                        ) : (
-                            <CheckCircle className="mr-2 size-4" />
+                {/* Document Actions */}
+                {canView && (
+                    <>
+                        <DropdownMenuSeparator />
+
+                        <DropdownMenuItem
+                        // onClick={() => handleDocumentSignature(document)}
+                        >
+                            <FileSignature className="mr-2 size-4" />
+                            Document Signature
+                        </DropdownMenuItem>
+
+                        <DropdownMenuItem onClick={() => void downloadDocument(document)}>
+                            <Download className="mr-2 size-4" />
+                            Download
+                        </DropdownMenuItem>
+
+                        <DropdownMenuItem
+                        // onClick={() => handleAddWatermark(document)}
+                        >
+                            <ShieldCheck className="mr-2 size-4" />
+                            Add Watermark
+                        </DropdownMenuItem>
+
+                        <DropdownMenuItem
+                            onClick={() => {
+                                setSelectedDocument(document);
+                                setViewDialogOpen(true);
+                            }}
+                        >
+                            <History className="mr-2 size-4" />
+                            View Version History
+                        </DropdownMenuItem>
+
+                        {(canManage || canEdit) && (
+                            <DropdownMenuItem
+                                onClick={() => {
+                                    setSelectedDocument(document);
+                                    setReminderDialogOpen(true);
+                                }}
+                            >
+                                <Bell className="mr-2 size-4" />
+                                Add Reminder
+                            </DropdownMenuItem>
                         )}
-                        Mark {document.status ? "Inactive" : "Active"}
+                    </>
+                )}
+
+                {/* Archive */}
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem
+                    // onClick={() => handleArchiveDocument(document)}
+                    >
+                        <Archive className="mr-2 size-4" />
+                        Archive
                     </DropdownMenuItem>
                 )}
 
+                {/* Delete */}
                 {canDelete && (
                     <>
                         <DropdownMenuSeparator />
+
                         <DropdownMenuItem
                             className="text-destructive"
-                            // disabled={Boolean(document.isProduction)}
                             onClick={() => handleDelete(document)}
                         >
                             <Trash2 className="mr-2 size-4" />
@@ -1706,11 +1755,22 @@ const DocumentList = () => {
             handleDelete,
             handleCopyDocument,
             handleToggleDocumentStatus,
-        ],
+            // handleShareDocument,
+            // handleGetShareableLink,
+            // handleDocumentSignature,
+            // handleDownloadDocument,
+            // handleAddWatermark,
+            handleViewVersionHistory,
+            // handleAddReminder,
+            // handleArchiveDocument,
+        ]
     );
+
     // ===================================================
     // COLUMNS
     // ===================================================
+
+    const hasDocuments = documents.length > 0;
 
     const columns = useMemo(
         () => [
@@ -1722,7 +1782,7 @@ const DocumentList = () => {
                         checked={allCurrentPageSelected}
                         onClick={(event) => event.stopPropagation()}
                         onCheckedChange={toggleCurrentPageSelection}
-                        disabled={!documents.length || bulkLoading}
+                        disabled={!hasDocuments || bulkLoading}
                     />
                 ),
                 cell: ({ row }) => {
@@ -1732,7 +1792,7 @@ const DocumentList = () => {
                     return (
                         <Checkbox
                             aria-label={`Select ${document.documentTitle}`}
-                            checked={selectedIds.includes(id)}
+                            checked={selectedSet.has(id)}
                             onClick={(event) => event.stopPropagation()}
                             onCheckedChange={() => toggleRowSelection(id)}
                             disabled={bulkLoading}
@@ -1744,15 +1804,38 @@ const DocumentList = () => {
                 enableHiding: false,
             },
             {
+                id: "actions",
+                header: "Actions",
+                cell: ({ row }) => {
+                    const document = row.original;
+
+                    return (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    title="Actions"
+                                    type="button"
+                                    mode="icon"
+                                    variant="ghost"
+                                    aria-label={`Actions for ${document.documentTitle}`}
+                                >
+                                    <Ellipsis />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <ScrollArea
+                                className="w-full whitespace-nowrap rounded-md"
+                            ></ScrollArea>
+                            <DropdownMenuContent align="start" className="min-w-[180px] max-h-[350px] overflow-y-auto overflow-x-hidden">
+                                {renderRowActionItems(document)}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    );
+                },
+            },
+            {
                 accessorKey: "categoryName",
                 id: "categoryName",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Document Category"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Document Category"),
                 cell: ({ row }) => (
                     <span className="font-medium">
                         {row.original.categoryName || "-"}
@@ -1764,25 +1847,12 @@ const DocumentList = () => {
             {
                 accessorKey: "documentTitle",
                 id: "documentTitle",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Title"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Title"),
                 cell: ({ row }) => (
                     <div className="flex items-center flex-wrap gap-2">
                         <span className="font-medium">
                             {row.original.documentTitle || "-"}
                         </span>
-
-                        {/* {row.original.isProduction && (
-                            <Badge variant="outline">
-                                <ShieldAlert className="text-destructive" />
-                                System
-                            </Badge>
-                        )} */}
                     </div>
                 ),
                 size: 250,
@@ -1791,13 +1861,7 @@ const DocumentList = () => {
                 // Document-level URL
                 accessorKey: "documentUrl",
                 id: "documentUrl",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Document URL"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Document URL"),
                 cell: ({ row }) => <UrlLink href={row.original.documentUrl} />,
                 size: 240,
                 enableSorting: true,
@@ -1807,13 +1871,7 @@ const DocumentList = () => {
                 // Document-level description
                 accessorKey: "description",
                 id: "description",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Description"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Description"),
                 cell: ({ row }) => (
                     <span
                         className="block max-w-[300px] truncate"
@@ -1828,13 +1886,7 @@ const DocumentList = () => {
             {
                 accessorKey: "documentNumber",
                 id: "documentNumber",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Document Number"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Document Number"),
                 cell: ({ row }) => <span>{row.original.documentNumber || "-"}</span>,
                 size: 180,
             },
@@ -1842,16 +1894,8 @@ const DocumentList = () => {
                 // Version-level URL (current version)
                 accessorKey: "versionDocumentUrl",
                 id: "versionDocumentUrl",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Version Document URL"
-                        column={column}
-                        visibility
-                    />
-                ),
-                cell: ({ row }) => (
-                    <UrlLink href={row.original.versionDocumentUrl} />
-                ),
+                header: sortHeader("Version Document URL"),
+                cell: ({ row }) => <UrlLink href={row.original.versionDocumentUrl} />,
                 size: 240,
                 enableSorting: true,
                 meta: { headerTitle: "Version Document URL" },
@@ -1860,13 +1904,7 @@ const DocumentList = () => {
                 // Version-level description
                 accessorKey: "documentDescription",
                 id: "documentDescription",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Document Description"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Document Description"),
                 cell: ({ row }) => (
                     <span
                         className="block max-w-[300px] truncate"
@@ -1881,30 +1919,15 @@ const DocumentList = () => {
             {
                 accessorKey: "issueDate",
                 id: "issueDate",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Issue Date"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Issue Date"),
                 cell: ({ row }) => formatDate(row.original.issueDate),
                 size: 140,
-                meta: {
-                    headerTitle: "Issue Date",
-                    skeleton: <Skeleton className="h-7 w-24" />,
-                },
+                meta: dateSkeletonMeta("Issue Date"),
             },
             {
                 accessorKey: "validUntil",
                 id: "validUntil",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Valid Until"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Valid Until"),
                 cell: ({ row }) => {
                     const expiry = getExpiryState(row.original);
 
@@ -1925,40 +1948,55 @@ const DocumentList = () => {
                     );
                 },
                 size: 200,
-                meta: {
-                    headerTitle: "Valid Until",
-                    skeleton: <Skeleton className="h-7 w-24" />,
-                },
+                meta: dateSkeletonMeta("Valid Until"),
             },
             {
                 id: "attachments",
-                accessorFn: (row) => toArray(row.attachments).length,
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Attachments"
-                        column={column}
-                        visibility
-                    />
-                ),
+                accessorFn: (row) =>
+                    toArray(row.attachments)
+                        .map((file) => file.name)
+                        .filter(Boolean)
+                        .join(", "),
+                header: sortHeader("Attachments"),
                 cell: ({ row }) => {
                     const files = toArray(row.original.attachments);
 
+                    if (!files.length) {
+                        return <span className="text-muted-foreground">-</span>;
+                    }
+
+                    const visibleFiles = files.slice(0, 3);
+                    const hiddenFiles = files.slice(3);
+
                     return (
-                        <Badge variant="outline">
-                            {files.length} {files.length === 1 ? "File" : "Files"}
-                        </Badge>
+                        <div className="flex flex-col gap-1">
+                            {visibleFiles.map((file, index) => (
+                                <span key={file.id || index}>
+                                    {getAttachmentFileName(file)}
+                                </span>
+                            ))}
+
+                            {hiddenFiles.length > 0 && (
+                                <span
+                                    className="ms-1 text-xs text-muted-foreground"
+                                    title={hiddenFiles
+                                        .map((file) => getAttachmentFileName(file))
+                                        .join("\n")}
+                                >
+                                    {hiddenFiles.length} more
+                                </span>
+                            )}
+                        </div>
                     );
                 },
-                size: 130,
+                size: 280,
                 enableSorting: true,
                 meta: { headerTitle: "Attachments" },
             },
             {
                 accessorKey: "tags",
                 id: "tags",
-                header: ({ column }) => (
-                    <DataGridColumnHeader title="Tags" column={column} visibility />
-                ),
+                header: sortHeader("Tags"),
                 cell: ({ row }) => {
                     const tags = toArray(row.original.tags);
 
@@ -1972,7 +2010,9 @@ const DocumentList = () => {
                                 </Badge>
                             ))}
                             {tags.length > 3 && (
-                                <span className="text-muted-foreground text-xs ms-1">{tags.length - 3} more</span>
+                                <span className="text-muted-foreground text-xs ms-1">
+                                    {tags.length - 3} more
+                                </span>
                             )}
                         </div>
                     );
@@ -1981,45 +2021,24 @@ const DocumentList = () => {
                 enableSorting: true,
                 meta: { headerTitle: "Tags" },
             },
-            // ===================================================
-            // DYNAMIC CUSTOM FIELDS COLUMNS
-            // ===================================================
 
+            // DYNAMIC CUSTOM FIELDS COLUMNS
             ...customFieldKeys.map((key) => ({
                 id: `customFields.${key}`,
-
-                accessorFn: (row) => {
-                    const customFields = parseCustomFields(row.customFields);
-                    return customFields[key];
-                },
-
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title={formatCustomFieldLabel(key)}
-                        column={column}
-                        visibility
-                    />
-                ),
-
-                meta: {
-                    headerTitle: formatCustomFieldLabel(key),
-                },
-
+                accessorFn: (row) => parseCustomFields(row.customFields)[key],
+                header: sortHeader(formatCustomFieldLabel(key)),
+                meta: { headerTitle: formatCustomFieldLabel(key) },
                 cell: ({ row }) => {
-                    const customFields = parseCustomFields(
-                        row.original.customFields
+                    const value = formatCustomFieldValue(
+                        parseCustomFields(row.original.customFields)[key],
                     );
 
                     return (
-                        <span
-                            className="block max-w-[220px] truncate"
-                            title={formatCustomFieldValue(customFields[key])}
-                        >
-                            {formatCustomFieldValue(customFields[key])}
+                        <span className="block max-w-[220px] truncate" title={value}>
+                            {value}
                         </span>
                     );
                 },
-
                 size: 180,
                 enableSorting: true,
                 enableHiding: true,
@@ -2027,9 +2046,7 @@ const DocumentList = () => {
             {
                 accessorKey: "status",
                 id: "status",
-                header: ({ column }) => (
-                    <DataGridColumnHeader title="Status" column={column} visibility />
-                ),
+                header: sortHeader("Status"),
                 cell: ({ row }) => (
                     <span
                         className={
@@ -2046,106 +2063,44 @@ const DocumentList = () => {
             {
                 accessorKey: "createdAt",
                 id: "createdAt",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Created Date"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Created Date"),
                 cell: ({ row }) => formatDate(row.original?.createdAt),
                 size: 150,
                 enableSorting: true,
-                meta: {
-                    headerTitle: "Created Date",
-                    skeleton: <Skeleton className="h-7 w-24" />,
-                },
+                meta: dateSkeletonMeta("Created Date"),
             },
             {
                 accessorKey: "createdByName",
                 id: "createdByName",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Created By"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Created By"),
                 cell: ({ row }) => <span>{row.original.createdByName || "-"}</span>,
                 size: 180,
                 enableSorting: true,
-                meta: {
-                    headerTitle: "Created By",
-                    skeleton: <Skeleton className="h-7 w-24" />,
-                },
+                meta: dateSkeletonMeta("Created By"),
             },
             {
                 accessorKey: "updatedAt",
                 id: "updatedAt",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Updated Date"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Updated Date"),
                 cell: ({ row }) => formatDate(row.original?.updatedAt),
                 size: 150,
                 enableSorting: true,
-                meta: {
-                    headerTitle: "Updated Date",
-                    skeleton: <Skeleton className="h-7 w-24" />,
-                },
+                meta: dateSkeletonMeta("Updated Date"),
             },
             {
                 accessorKey: "updatedByName",
                 id: "updatedByName",
-                header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Updated By"
-                        column={column}
-                        visibility
-                    />
-                ),
+                header: sortHeader("Updated By"),
                 cell: ({ row }) => <span>{row.original.updatedByName || "-"}</span>,
                 size: 180,
                 enableSorting: true,
-                meta: {
-                    headerTitle: "Updated By",
-                    skeleton: <Skeleton className="h-7 w-24" />,
-                },
-            },
-            {
-                id: "actions",
-                header: "Actions",
-                cell: ({ row }) => {
-                    const document = row.original;
-
-                    return (
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button
-                                    type="button"
-                                    mode="icon"
-                                    variant="ghost"
-                                    aria-label={`Actions for ${document.documentTitle}`}
-                                >
-                                    <Ellipsis />
-                                </Button>
-                            </DropdownMenuTrigger>
-
-                            <DropdownMenuContent align="end">
-                                {renderRowActionItems(document)}
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    );
-                },
+                meta: dateSkeletonMeta("Updated By"),
             },
         ],
         [
             allCurrentPageSelected,
-            documents,
-            selectedIds,
+            hasDocuments,
+            selectedSet,
             bulkLoading,
             toggleCurrentPageSelection,
             toggleRowSelection,
@@ -2166,6 +2121,7 @@ const DocumentList = () => {
         manualSorting: true,
         manualFiltering: true,
     });
+
     // Right-click on a body row -> open the same actions menu at the cursor
     const hasRowActions = canView || canEdit || canManage || canDelete;
 
@@ -2186,6 +2142,7 @@ const DocumentList = () => {
         },
         [hasRowActions, documents],
     );
+
     // ===================================================
     // TOOLBAR
     // ===================================================
@@ -2328,6 +2285,7 @@ const DocumentList = () => {
                     handleSearch={handleSearch}
                 />
             </div>
+
             <div className="w-full">
                 {selectedIds.length > 0 && (
                     <div className="flex flex-wrap gap-2">
@@ -2405,7 +2363,10 @@ const DocumentList = () => {
                     {renderToolbar()}
 
                     <CardTable>
-                        <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
+                        <ScrollArea
+                            className="w-full whitespace-nowrap rounded-md"
+                            onContextMenu={handleRowContextMenu}
+                        >
                             <DataGridTable />
                             <ScrollBar
                                 orientation="horizontal"
@@ -2423,6 +2384,7 @@ const DocumentList = () => {
                     </CardFooter>
                 </Card>
             </DataGrid>
+
             {/* Right-click row menu */}
             {contextMenu && (
                 <DropdownMenu
@@ -2440,22 +2402,26 @@ const DocumentList = () => {
                         />
                     </DropdownMenuTrigger>
 
+                    <ScrollArea
+                        className="w-full whitespace-nowrap rounded-md"
+                    ></ScrollArea>
                     <DropdownMenuContent
                         align="start"
                         side="bottom"
                         sideOffset={0}
-                        className="min-w-44"
+                        className="min-w-[180px] max-h-[350px] overflow-y-auto overflow-x-hidden"
                         onCloseAutoFocus={(event) => event.preventDefault()}
                     >
                         {renderRowActionItems(contextMenu.item)}
                     </DropdownMenuContent>
                 </DropdownMenu>
             )}
+
             <DocumentAddDialog
                 open={addDialogOpen}
                 closeDialog={() => setAddDialogOpen(false)}
                 onSuccess={async (newDocument) => {
-                    setAddDialogOpen(false);
+                    // setAddDialogOpen(false);
 
                     await createDocumentNotification({
                         action: "created",
@@ -2503,13 +2469,17 @@ const DocumentList = () => {
                     setEditDialogOpen(false);
                     setSelectedDocument(null);
                 }}
+                onVersionsChanged={async () => {
+                    await refreshDocuments();
+                }}
                 onSuccess={async (updatedDocument) => {
                     await createDocumentNotification({
                         action: "updated",
                         title: "Document Updated",
                         message: `${updatedDocument?.documentTitle || selectedDocument?.documentTitle} has been updated.`,
                         documentId: updatedDocument?.id || selectedDocument?.id,
-                        documentName: updatedDocument?.documentTitle || selectedDocument?.documentTitle,
+                        documentName:
+                            updatedDocument?.documentTitle || selectedDocument?.documentTitle,
                     });
 
                     // await syncDocuments();
@@ -2524,9 +2494,13 @@ const DocumentList = () => {
                     setSelectedDocument(null);
                 }}
                 DocumentItem={selectedDocument}
-                onChanged={() => {
-                    queryClient.invalidateQueries({
-                        queryKey: ["documents"],
+                onChanged={async () => {
+                    await queryClient.invalidateQueries({
+                        queryKey: [QUERY_KEY],
+                    });
+
+                    await queryClient.invalidateQueries({
+                        queryKey: ["document-versions", selectedDocument?.id],
                     });
                 }}
             />
@@ -2540,6 +2514,16 @@ const DocumentList = () => {
                     setDeleteDialogOpen(false);
                     setSelectedDocument(null);
                 }}
+            />
+
+            <DocumentReminderDialog
+                open={reminderDialogOpen}
+                documentItem={selectedDocument}
+                closeDialog={() => {
+                    setReminderDialogOpen(false);
+                    setSelectedDocument(null);
+                }}
+                onSuccess={refreshDocuments}
             />
 
             {/* Email report dialog */}
@@ -2955,4 +2939,5 @@ const DocumentList = () => {
         </>
     );
 };
+
 export default DocumentList;

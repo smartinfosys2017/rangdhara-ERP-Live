@@ -31,43 +31,183 @@ function normalizeCustomFields(value) {
 }
 
 // ======================================================
-// GET CREATOR / UPDATER NAMES
+// GET CREATOR / UPDATER / PARENT / ASSIGNED USER NAMES
 // ======================================================
+
+const getUserDisplayName = (user) =>
+  user?.name?.trim() ||
+  [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim() ||
+  user?.email ||
+  "-";
 
 async function attachUserNames(departments) {
   const userIds = [
     ...new Set(
       departments
-        .flatMap((item) => [item.createby, item.updateby])
+        .flatMap((item) => [
+          item.createby,
+          item.updateby,
+          ...(Array.isArray(item.assignedUserIds) ? item.assignedUserIds : []),
+        ])
         .filter(Boolean)
         .map(String),
     ),
   ];
 
-  const users = userIds.length
-    ? await prisma.user.findMany({
-      where: {
-        id: { in: userIds },
-      },
-      select: {
-        id: true,
-        name: true,
-      },
-    })
-    : [];
+  const parentIds = [
+    ...new Set(
+      departments
+        .map((item) => item.parentId)
+        .filter(Boolean)
+        .map(String),
+    ),
+  ];
+
+  const [users, parents] = await Promise.all([
+    userIds.length
+      ? prisma.user.findMany({
+          where: {
+            id: { in: userIds },
+          },
+          select: {
+            id: true,
+            name: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+          },
+        })
+      : [],
+    parentIds.length
+      ? prisma.department.findMany({
+          where: {
+            id: { in: parentIds },
+          },
+          select: {
+            id: true,
+            name: true,
+          },
+        })
+      : [],
+  ]);
 
   const userMap = new Map(
-    users.map((user) => [
-      String(user.id),
-      user.name || "-",
-    ]),
+    users.map((user) => [String(user.id), user]),
   );
 
-  return departments.map((item) => ({
-    ...item,
-    createdByName: userMap.get(String(item.createby)) || "-",
-    updatedByName: userMap.get(String(item.updateby)) || "-",
-  }));
+  const parentMap = new Map(
+    parents.map((parent) => [String(parent.id), parent.name || "-"]),
+  );
+
+  return departments.map((item) => {
+    const assignedUsers = (Array.isArray(item.assignedUserIds)
+      ? item.assignedUserIds
+      : []
+    )
+      .map((userId) => {
+        const user = userMap.get(String(userId));
+        if (!user) return null;
+        return {
+          id: user.id,
+          name: getUserDisplayName(user),
+          firstName: user.firstName,
+          lastName: user.lastName,
+          email: user.email,
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) =>
+        String(a.name || "").localeCompare(String(b.name || ""), undefined, {
+          sensitivity: "base",
+        }),
+      );
+
+    return {
+      ...item,
+      parentName: item.parentId
+        ? parentMap.get(String(item.parentId)) || "-"
+        : "Root (No Parent)",
+      assignedUsers,
+      createdByName: userMap.get(String(item.createby))
+        ? getUserDisplayName(userMap.get(String(item.createby)))
+        : "-",
+      updatedByName: userMap.get(String(item.updateby))
+        ? getUserDisplayName(userMap.get(String(item.updateby)))
+        : "-",
+    };
+  });
+}
+
+// ======================================================
+// VALIDATE PARENT DEPARTMENT (ref: item_group)
+// ======================================================
+
+async function validateParentDepartment(tx, parentId, currentId = null) {
+  if (!parentId) {
+    return { valid: true };
+  }
+
+  const parent = await tx.department.findFirst({
+    where: {
+      id: parentId,
+    },
+    select: {
+      id: true,
+      name: true,
+    },
+  });
+
+  if (!parent) {
+    return {
+      valid: false,
+      message: "Selected parent department does not exist.",
+    };
+  }
+
+  if (!currentId) {
+    return { valid: true };
+  }
+
+  if (parentId === currentId) {
+    return {
+      valid: false,
+      message: "A department cannot be its own parent.",
+    };
+  }
+
+  const allDepartments = await tx.department.findMany({
+    select: {
+      id: true,
+      parentId: true,
+    },
+  });
+
+  const descendants = new Set();
+  const queue = [currentId];
+
+  while (queue.length > 0) {
+    const currentParentId = queue.shift();
+
+    const children = allDepartments.filter(
+      (department) => department.parentId === currentParentId,
+    );
+
+    for (const child of children) {
+      if (!descendants.has(child.id)) {
+        descendants.add(child.id);
+        queue.push(child.id);
+      }
+    }
+  }
+
+  if (descendants.has(parentId)) {
+    return {
+      valid: false,
+      message: "You cannot select a child department as its parent.",
+    };
+  }
+
+  return { valid: true };
 }
 
 // ======================================================
@@ -84,6 +224,15 @@ const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const isValidUUID = (value) => typeof value === "string" && UUID_REGEX.test(value.trim());
+
+const parseIdList = (values) => [
+  ...new Set(
+    values
+      .flatMap((value) => String(value ?? "").split(","))
+      .map((value) => value.trim())
+      .filter((value) => value && value !== "all"),
+  ),
+];
 // Relations returned to the list / edit dialog
 const departmentInclude = {
   roles: { select: { id: true, name: true } },
@@ -166,6 +315,54 @@ async function parseDepartmentBody(body, { isUpdate = false } = {}) {
 
   if (!isUpdate || hasKey(body, "enableNameInTicketSection")) {
     data.enableNameInTicketSection = Boolean(body.enableNameInTicketSection);
+  }
+
+  // ------------------------------------------------
+  // PARENT DEPARTMENT -> Department.parentId
+  // ------------------------------------------------
+  if (!isUpdate || hasKey(body, "parentId")) {
+    const parentId = text(body.parentId);
+
+    if (parentId && !isValidUUID(parentId)) {
+      return { error: "Selected parent department ID is invalid." };
+    }
+
+    data.parentId = parentId || null;
+  }
+
+  // ------------------------------------------------
+  // ASSIGN USERS (staff role) -> Department.assignedUserIds
+  // ------------------------------------------------
+  if (!isUpdate || hasKey(body, "assignedUserIds")) {
+    const requestedUsers = Array.isArray(body.assignedUserIds)
+      ? [
+          ...new Set(
+            body.assignedUserIds
+              .map((value) => String(value ?? "").trim())
+              .filter(Boolean),
+          ),
+        ]
+      : [];
+
+    if (requestedUsers.length > 0) {
+      const validUsers = await prisma.user.findMany({
+        where: {
+          id: { in: requestedUsers },
+          isTrashed: false,
+          UserRole: {
+            slug: {
+              equals: "staff",
+              mode: "insensitive",
+            },
+          },
+        },
+        select: { id: true },
+      });
+
+      data.assignedUserIds = validUsers.map((user) => user.id);
+    } else {
+      data.assignedUserIds = [];
+    }
   }
 
   // ------------------------------------------------
@@ -253,15 +450,15 @@ export async function GET(request) {
 
     const limit = Math.min(
       Math.max(Number(searchParams.get("limit") || 10), 1),
-      100,
+      10000,
     );
 
     const sort = searchParams.get("sort") || "name";
     const dir = searchParams.get("dir") === "desc" ? "desc" : "asc";
     const query = searchParams.get("query")?.trim() || "";
 
-    const createdBy = searchParams.get("createdBy")?.trim() || "";
-    const updatedBy = searchParams.get("updatedBy")?.trim() || "";
+    const createdByIds = parseIdList(searchParams.getAll("createdBy"));
+    const updatedByIds = parseIdList(searchParams.getAll("updatedBy"));
 
     const description = searchParams.get("description")?.trim() || "";
     const departmentEmail = searchParams.get("departmentEmail")?.trim() || "";
@@ -269,6 +466,8 @@ export async function GET(request) {
     const departmentWhatsapp = searchParams.get("departmentWhatsapp")?.trim() || "";
     const roleId = searchParams.get("roleId")?.trim() || "";
     const staffId = searchParams.get("staffId")?.trim() || "";
+    const parentId = searchParams.get("parentId")?.trim() || "";
+    const assignedUserId = searchParams.get("assignedUserId")?.trim() || "";
     const isDefault = searchParams.get("isDefault")?.trim() || "";
     const status = searchParams.get("status")?.trim() || "all";
     const enableNameInTicketSection =
@@ -293,7 +492,9 @@ export async function GET(request) {
 
         if (
           Number.isNaN(date.getTime()) ||
-          date.toISOString().slice(0, 10) !== value
+          date.toLocaleDateString("en-CA", {
+            timeZone: "Asia/Kolkata",
+          }) !== value
         ) {
           throw new Error(`Invalid ${label} ${type} date.`);
         }
@@ -367,8 +568,17 @@ export async function GET(request) {
       ];
     }
 
-    if (createdBy) where.createby = createdBy;
-    if (updatedBy) where.updateby = updatedBy;
+    if (createdByIds.length === 1) {
+      where.createby = createdByIds[0];
+    } else if (createdByIds.length > 1) {
+      where.createby = { in: createdByIds };
+    }
+
+    if (updatedByIds.length === 1) {
+      where.updateby = updatedByIds[0];
+    } else if (updatedByIds.length > 1) {
+      where.updateby = { in: updatedByIds };
+    }
 
     if (description) {
       where.description = { contains: description, mode: "insensitive" };
@@ -394,6 +604,16 @@ export async function GET(request) {
           OR: [{ id: staffId }, { userId: staffId }],
         },
       };
+    }
+    if (parentId) {
+      if (parentId === "root" || parentId === "none") {
+        where.parentId = null;
+      } else if (isValidUUID(parentId)) {
+        where.parentId = parentId;
+      }
+    }
+    if (assignedUserId) {
+      where.assignedUserIds = { has: assignedUserId };
     }
     if (status === "active") {
       where.status = true;
@@ -423,6 +643,7 @@ export async function GET(request) {
       "id",
       "name",
       "description",
+      "parentId",
       "departmentEmail",
       "departmentMobile",
       "departmentWhatsapp",
@@ -472,11 +693,13 @@ export async function GET(request) {
         departmentWhatsapp,
         roleId,
         staffId,
+        parentId,
+        assignedUserId,
         status,
         isDefault,
         enableNameInTicketSection,
-        createdBy,
-        updatedBy,
+        createdBy: createdByIds,
+        updatedBy: updatedByIds,
         createdFrom,
         createdTo,
         updatedFrom,
@@ -548,6 +771,13 @@ export async function POST(request) {
 
     // CREATE (only one default department allowed)
     const department = await prisma.$transaction(async (tx) => {
+      if (data.parentId) {
+        const parentValidation = await validateParentDepartment(tx, data.parentId);
+        if (!parentValidation.valid) {
+          throw new Error(parentValidation.message);
+        }
+      }
+
       if (data.isDefault) {
         await tx.department.updateMany({
           where: { isDefault: true },
@@ -570,6 +800,8 @@ export async function POST(request) {
       });
     });
 
+    const [enrichedDepartment] = await attachUserNames([department]);
+
     await systemLog({
       event: "create",
       userId: String(user.id),
@@ -586,7 +818,7 @@ export async function POST(request) {
       {
         success: true,
         message: "Department created successfully.",
-        data: department,
+        data: enrichedDepartment,
       },
       { status: 201 },
     );
@@ -694,6 +926,17 @@ export async function PUT(request) {
     }
 
     const department = await prisma.$transaction(async (tx) => {
+      if (hasKey(body, "parentId")) {
+        const parentValidation = await validateParentDepartment(
+          tx,
+          data.parentId,
+          id,
+        );
+        if (!parentValidation.valid) {
+          throw new Error(parentValidation.message);
+        }
+      }
+
       if (data.isDefault) {
         await tx.department.updateMany({
           where: { isDefault: true, NOT: { id } },
@@ -707,6 +950,8 @@ export async function PUT(request) {
         include: departmentInclude,
       });
     });
+
+    const [enrichedDepartment] = await attachUserNames([department]);
 
     await systemLog({
       event: "update",
@@ -723,7 +968,7 @@ export async function PUT(request) {
     return NextResponse.json({
       success: true,
       message: "Department updated successfully.",
-      data: department,
+      data: enrichedDepartment,
     });
   } catch (error) {
     console.error("UPDATE DEPARTMENT ERROR:", error);

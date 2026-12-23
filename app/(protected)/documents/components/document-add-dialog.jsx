@@ -8,10 +8,12 @@ import {
   Check,
   X,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
+import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 
 import { Button } from "@/components/ui/button";
-
 import { SelectSearch } from "@/components/ui/select-search";
 import {
   Dialog,
@@ -38,7 +40,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Command,
@@ -47,21 +48,17 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-
-import {
-  RiCheckboxCircleFill,
-  RiErrorWarningFill,
-} from "@remixicon/react";
-
-import {
-  Alert,
-  AlertIcon,
-  AlertTitle,
-} from "@/components/ui/alert";
+import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 
 import DocumentCustomFields, {
   validateRequiredCustomFields,
 } from "./import-custom-fields";
+import {
+  buildDocumentRelativePath,
+  getDocumentUploadUrl,
+} from "@/lib/document/document-files";
+import DocumentReminderSection from "./document-reminder-section";
+import { DEFAULT_REMINDER, validateReminder } from "@/lib/document/document-reminder";
 
 const DOCUMENTS_API = "/api/documents";
 // Item group API. Adjust the path to wherever your item-group route lives.
@@ -71,6 +68,8 @@ const MAX_FILE_SIZE_MB = 10;
 const MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024;
 const MAX_TAGS = 20;
 const MAX_URL_LENGTH = 2000;
+
+const FILE_ACCEPT = ".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png";
 
 const DEFAULT_FORM = {
   categoryId: null,
@@ -85,11 +84,10 @@ const DEFAULT_FORM = {
   isLifetime: false,
   status: "true",
 };
+
 const isTrue = (value) =>
-  value === true ||
-  value === 1 ||
-  value === "1" ||
-  value === "true";
+  value === true || value === 1 || value === "1" || value === "true";
+
 // Reads a response safely. If the server returns HTML (error page, login
 // redirect, missing route) we get a readable message instead of a JSON crash.
 const readJson = async (response) => {
@@ -116,18 +114,18 @@ const showSuccessToast = (message) => {
         <AlertTitle>{message}</AlertTitle>
       </Alert>
     ),
-    { position: "top-center" }
+    { position: "top-center" },
   );
 };
 
-const showErrorToast = (message) => {
+const showErrorToast = (message, { closable = true } = {}) => {
   toast.custom(
     (t) => (
       <Alert
         variant="mono"
         icon="destructive"
-        close={true}
-        onClose={() => toast.dismiss(t)}
+        close={closable}
+        onClose={closable ? () => toast.dismiss(t) : undefined}
       >
         <AlertIcon>
           <RiErrorWarningFill />
@@ -135,15 +133,13 @@ const showErrorToast = (message) => {
         <AlertTitle>{message}</AlertTitle>
       </Alert>
     ),
-    { position: "top-center" }
+    { position: "top-center" },
   );
 };
 
 // Local date parser.
 const parseDateValue = (value) =>
-  value
-    ? new Date(`${String(value).slice(0, 10)}T00:00:00`)
-    : undefined;
+  value ? new Date(`${String(value).slice(0, 10)}T00:00:00`) : undefined;
 
 // Returns an error message for an invalid URL, or "" when empty / valid.
 // Shared with the edit dialog and the list page.
@@ -213,9 +209,7 @@ export function UrlField({
         />
       </div>
 
-      {error && (
-        <p className="mt-1 text-xs text-destructive">{error}</p>
-      )}
+      {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
     </div>
   );
 }
@@ -229,19 +223,181 @@ export function DateField({
   required = false,
   disabledDates,
   disabled = false,
+  defaultMonth,
 }) {
   const selectedDate = parseDateValue(value);
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const toDateOnly = (value) => {
+    if (!value) return undefined;
+
+    const date =
+      value instanceof Date
+        ? new Date(value)
+        : parseDateValue(value);
+
+    if (!date || Number.isNaN(date.getTime())) return undefined;
+
+    date.setHours(0, 0, 0, 0);
+    return date;
+  };
+
+  const minDate = toDateOnly(disabledDates?.before);
+  const maxDate = toDateOnly(disabledDates?.after);
+
+  const getInitialCalendarMonth = () => {
+    const selected = toDateOnly(selectedDate);
+    const minimum = minDate;
+    const fallback = toDateOnly(defaultMonth) || today;
+
+    const date =
+      selected && (!minimum || selected >= minimum)
+        ? selected
+        : minimum || fallback;
+
+    return new Date(date.getFullYear(), date.getMonth(), 1);
+  };
+
+  const [calendarMonth, setCalendarMonth] = useState(
+    getInitialCalendarMonth
+  );
+
+  const [view, setView] = useState("days");
+
+  const [yearStart, setYearStart] = useState(() => {
+    const year = getInitialCalendarMonth().getFullYear();
+    return Math.floor(year / 12) * 12;
+  });
+
+  const currentYear = calendarMonth.getFullYear();
+  const currentMonth = calendarMonth.getMonth();
+
+  const months = Array.from({ length: 12 }, (_, index) =>
+    format(new Date(2020, index, 1), "MMM")
+  );
+
+  const years = Array.from({ length: 12 }, (_, index) => yearStart + index);
+
+  const firstDay = new Date(currentYear, currentMonth, 1);
+  const lastDay = new Date(currentYear, currentMonth + 1, 0);
+
+  const calendarStart = new Date(
+    currentYear,
+    currentMonth,
+    1 - firstDay.getDay()
+  );
+
+  const calendarEnd = new Date(
+    currentYear,
+    currentMonth,
+    lastDay.getDate() + (6 - lastDay.getDay())
+  );
+
+  const calendarDays = [];
+
+  for (
+    let date = new Date(calendarStart);
+    date <= calendarEnd;
+    date.setDate(date.getDate() + 1)
+  ) {
+    calendarDays.push(new Date(date));
+  }
+
+  const isDateDisabled = (date) => {
+    const selected = toDateOnly(date);
+
+    if (!selected) return true;
+    if (minDate && selected < minDate) return true;
+    if (maxDate && selected > maxDate) return true;
+
+    return false;
+  };
+
+  const handleToday = () => {
+    if (disabled || isDateDisabled(today)) return;
+
+    setCalendarMonth(new Date(today.getFullYear(), today.getMonth(), 1));
+    setView("days");
+    onChange(format(today, "yyyy-MM-dd"));
+  };
+
+  const handleDateSelect = (date) => {
+    if (disabled || isDateDisabled(date)) return;
+
+    onChange(format(date, "yyyy-MM-dd"));
+  };
+
+  const changeMonth = (month) => {
+    setCalendarMonth(new Date(currentYear, month, 1));
+    setView("days");
+  };
+
+  const changeYear = (year) => {
+    setCalendarMonth(new Date(year, currentMonth, 1));
+    setView("months");
+  };
+
+  const handlePrevious = () => {
+    if (view === "years") {
+      setYearStart((previous) => previous - 12);
+    } else if (view === "months") {
+      setCalendarMonth(new Date(currentYear - 1, currentMonth, 1));
+    } else {
+      setCalendarMonth(new Date(currentYear, currentMonth - 1, 1));
+    }
+  };
+
+  const handleNext = () => {
+    if (view === "years") {
+      setYearStart((previous) => previous + 12);
+    } else if (view === "months") {
+      setCalendarMonth(new Date(currentYear + 1, currentMonth, 1));
+    } else {
+      setCalendarMonth(new Date(currentYear, currentMonth + 1, 1));
+    }
+  };
+
+  const isSameDate = (date1, date2) =>
+    date1 &&
+    date2 &&
+    date1.getFullYear() === date2.getFullYear() &&
+    date1.getMonth() === date2.getMonth() &&
+    date1.getDate() === date2.getDate();
+
+  const getHeaderLabel = () => {
+    if (view === "years") {
+      return `${yearStart} - ${yearStart + 11}`;
+    }
+
+    if (view === "months") {
+      return currentYear;
+    }
+
+    return format(calendarMonth, "MMMM yyyy");
+  };
 
   return (
     <div>
       <label className="mb-2 block text-sm font-medium">
         {label}
-        {required && (
-          <span className="text-destructive"> *</span>
-        )}
+        {required && <span className="text-destructive"> *</span>}
       </label>
 
-      <Popover>
+      <Popover
+        onOpenChange={(open) => {
+          if (open) {
+            const initialDate = getInitialCalendarMonth();
+
+            setCalendarMonth(initialDate);
+            setView("days");
+            setYearStart(
+              Math.floor(initialDate.getFullYear() / 12) * 12
+            );
+          }
+        }}
+      >
         <PopoverTrigger asChild>
           <Button
             type="button"
@@ -252,33 +408,144 @@ export function DateField({
             <CalendarIcon className="size-4 text-muted-foreground" />
             {selectedDate
               ? format(selectedDate, "dd MMM yyyy")
-              : "Select date"}
-
+              : "Select Date"}
           </Button>
         </PopoverTrigger>
 
         <PopoverContent
-          className="w-auto p-0"
           align="start"
+          className="w-[220px] rounded-sm border border-border bg-popover p-2 text-popover-foreground shadow-md"
         >
-          <Calendar
-            mode="single"
-            selected={selectedDate}
-            onSelect={(date) =>
-              onChange(
-                date ? format(date, "yyyy-MM-dd") : ""
-              )
-            }
-            disabled={disabled || disabledDates}
-            initialFocus
-          />
+          <div className="mb-2 flex h-8 items-center justify-between">
+            <button
+              type="button"
+              onClick={handlePrevious}
+              className="flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              aria-label="Previous"
+            >
+              <ChevronLeft className="size-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (view === "days") setView("months");
+                else if (view === "months") setView("years");
+              }}
+              className="rounded-sm px-2 py-1 text-sm font-semibold hover:bg-accent"
+            >
+              {getHeaderLabel()}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleNext}
+              className="flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              aria-label="Next"
+            >
+              <ChevronRight className="size-4" />
+            </button>
+          </div>
+
+          {view === "years" && (
+            <div className="grid grid-cols-3 gap-1">
+              {years.map((year) => (
+                <button
+                  key={year}
+                  type="button"
+                  onClick={() => changeYear(year)}
+                  className={`flex h-10 items-center justify-center rounded-sm text-sm transition-colors ${year === currentYear
+                    ? "bg-primary text-primary-foreground"
+                    : "text-foreground hover:bg-accent"
+                    }`}
+                >
+                  {year}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {view === "months" && (
+            <div className="grid grid-cols-3 gap-1">
+              {months.map((month, index) => (
+                <button
+                  key={month}
+                  type="button"
+                  onClick={() => changeMonth(index)}
+                  className={`flex h-10 items-center justify-center rounded-sm text-sm transition-colors ${index === currentMonth
+                    ? "bg-primary text-primary-foreground"
+                    : "text-foreground hover:bg-accent"
+                    }`}
+                >
+                  {month}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {view === "days" && (
+            <>
+              <div className="mb-1 grid grid-cols-7">
+                {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(
+                  (day) => (
+                    <div
+                      key={day}
+                      className="flex h-7 items-center justify-center text-[11px] font-semibold text-muted-foreground"
+                    >
+                      {day}
+                    </div>
+                  )
+                )}
+              </div>
+
+              <div className="grid grid-cols-7 gap-y-0.5">
+                {calendarDays.map((date) => {
+                  const isCurrentMonth = date.getMonth() === currentMonth;
+                  const isSelected = isSameDate(date, selectedDate);
+                  const isToday = isSameDate(date, today);
+                  const dateDisabled = isDateDisabled(date);
+
+                  return (
+                    <button
+                      key={`${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`}
+                      type="button"
+                      disabled={disabled || dateDisabled}
+                      onClick={() => handleDateSelect(date)}
+                      className={`flex size-7 items-center justify-center rounded-sm text-[13px] transition-colors ${isSelected
+                        ? "bg-primary text-primary-foreground"
+                        : "text-foreground hover:bg-accent"
+                        } ${!isCurrentMonth && !isSelected
+                          ? "text-muted-foreground/50"
+                          : ""
+                        } ${isToday && !isSelected ? "font-bold" : ""
+                        } ${dateDisabled
+                          ? "cursor-not-allowed opacity-30"
+                          : ""
+                        }`}
+                    >
+                      {date.getDate()}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          <div className="mt-1 border-t border-border pt-1">
+            <button
+              type="button"
+              disabled={disabled || isDateDisabled(today)}
+              onClick={handleToday}
+              className="flex h-7 w-full items-center justify-center rounded-sm text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Today
+            </button>
+          </div>
         </PopoverContent>
       </Popover>
 
       {error && (
-        <p className="mt-1 text-xs text-destructive">
-          {error}
-        </p>
+        <p className="mt-1 text-sm text-destructive">{error}</p>
       )}
     </div>
   );
@@ -308,7 +575,7 @@ const buildCategoryOptions = (records) => {
     });
 
     (childrenOf.get(String(node.id)) || []).forEach((child) =>
-      walk(child, depth + 1)
+      walk(child, depth + 1),
     );
   };
 
@@ -327,6 +594,7 @@ export function DocumentCategorySelect({
   selectedLabel = "",
   disabled = false,
   error = false,
+  onLabelChange,
 }) {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -362,7 +630,7 @@ export function DocumentCategorySelect({
 
         if (!response.ok || !result?.success) {
           throw new Error(
-            result?.message || "Failed to load document categories."
+            result?.message || "Failed to load document categories.",
           );
         }
 
@@ -376,7 +644,9 @@ export function DocumentCategorySelect({
           const { roots } = buildCategoryOptions(list);
 
           const defaultCategory =
-            list.find((category) => isTrue(category.isDocument) && !category.parentId) ||
+            list.find(
+              (category) => isTrue(category.isDocument) && !category.parentId,
+            ) ||
             list.find((category) => isTrue(category.isDefault)) ||
             roots[0];
 
@@ -387,9 +657,7 @@ export function DocumentCategorySelect({
       } catch (error) {
         if (!cancelled) {
           console.error("LOAD DOCUMENT CATEGORIES ERROR:", error);
-          showErrorToast(
-            error.message || "Failed to load document categories."
-          );
+          showErrorToast(error.message || "Failed to load document categories.");
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -418,6 +686,13 @@ export function DocumentCategorySelect({
     return built;
   }, [records, value, selectedLabel]);
 
+  useEffect(() => {
+    const match = options.find((o) => o.value === String(value));
+    // remove the "— " depth prefix so it equals groupName
+    onLabelChange?.(match ? match.label.replace(/^[—\s]+/, "") : "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [options, value]);
+
   return (
     <SelectSearch
       options={options}
@@ -431,6 +706,7 @@ export function DocumentCategorySelect({
     />
   );
 }
+
 // Searchable, paginated dropdown (also used by the edit dialog).
 export function PaginatedSearchSelect({
   endpoint,
@@ -475,7 +751,7 @@ export function PaginatedSearchSelect({
 
       return `${endpoint}${separator}${params.toString()}`;
     },
-    [endpoint, debouncedQuery]
+    [endpoint, debouncedQuery],
   );
 
   useEffect(() => {
@@ -493,28 +769,21 @@ export function PaginatedSearchSelect({
         const result = await response.json();
 
         if (!response.ok || !result?.success) {
-          throw new Error(
-            result?.message || "Failed to load options."
-          );
+          throw new Error(result?.message || "Failed to load options.");
         }
 
         if (cancelled) return;
 
-        const records = Array.isArray(result.data)
-          ? result.data
-          : [];
+        const records = Array.isArray(result.data) ? result.data : [];
 
         setOptions(records);
         setPage(Number(result.pagination?.page) || 1);
-        setTotalPages(
-          Number(result.pagination?.totalPages) || 1
-        );
+        setTotalPages(Number(result.pagination?.totalPages) || 1);
 
-        // Select the item group where isDocument is true by default
         // Select the item group where isDocument is true by default.
         if (!value) {
-          const defaultCategory = records.find(
-            (category) => isTrue(category.isDocument)
+          const defaultCategory = records.find((category) =>
+            isTrue(category.isDocument),
           );
 
           if (defaultCategory) {
@@ -539,6 +808,7 @@ export function PaginatedSearchSelect({
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, buildUrl]);
 
   const loadMore = async () => {
@@ -553,32 +823,22 @@ export function PaginatedSearchSelect({
       const result = await response.json();
 
       if (!response.ok || !result?.success) {
-        throw new Error(
-          result?.message || "Failed to load more options."
-        );
+        throw new Error(result?.message || "Failed to load more options.");
       }
 
-      const records = Array.isArray(result.data)
-        ? result.data
-        : [];
+      const records = Array.isArray(result.data) ? result.data : [];
 
       setOptions((previous) => {
-        const existingIds = new Set(
-          previous.map((option) => String(option.id))
-        );
+        const existingIds = new Set(previous.map((option) => String(option.id)));
 
         return [
           ...previous,
-          ...records.filter(
-            (option) => !existingIds.has(String(option.id))
-          ),
+          ...records.filter((option) => !existingIds.has(String(option.id))),
         ];
       });
 
       setPage(Number(result.pagination?.page) || nextPage);
-      setTotalPages(
-        Number(result.pagination?.totalPages) || totalPages
-      );
+      setTotalPages(Number(result.pagination?.totalPages) || totalPages);
     } catch (error) {
       console.error("DROPDOWN LOAD MORE ERROR:", error);
       toast.error(error.message || "Failed to load more options.");
@@ -588,12 +848,8 @@ export function PaginatedSearchSelect({
   };
 
   const selectedOption =
-    options.find(
-      (option) => String(option.id) === String(value)
-    ) ||
-    (chosen && String(chosen.id) === String(value)
-      ? chosen
-      : null);
+    options.find((option) => String(option.id) === String(value)) ||
+    (chosen && String(chosen.id) === String(value) ? chosen : null);
 
   const handleSelect = (option) => {
     setChosen(option);
@@ -679,8 +935,7 @@ export function PaginatedSearchSelect({
             ) : options.length > 0 ? (
               <>
                 {options.map((option) => {
-                  const isSelected =
-                    String(value) === String(option.id);
+                  const isSelected = String(value) === String(option.id);
 
                   return (
                     <CommandItem
@@ -694,9 +949,7 @@ export function PaginatedSearchSelect({
                           }`}
                       />
 
-                      <span className="truncate">
-                        {getLabel(option)}
-                      </span>
+                      <span className="truncate">{getLabel(option)}</span>
                     </CommandItem>
                   );
                 })}
@@ -708,9 +961,7 @@ export function PaginatedSearchSelect({
                 )}
               </>
             ) : (
-              <CommandEmpty>
-                No document categories found.
-              </CommandEmpty>
+              <CommandEmpty>No document categories found.</CommandEmpty>
             )}
           </CommandList>
         </Command>
@@ -719,12 +970,12 @@ export function PaginatedSearchSelect({
   );
 }
 
+// Error text under a field
+const FieldError = ({ message }) =>
+  message ? <p className="mt-1 text-xs text-destructive">{message}</p> : null;
+
 // Add document dialog. Editing lives in document-edit-dialog.jsx.
-export default function DocumentAddDialog({
-  open,
-  closeDialog,
-  onSuccess,
-}) {
+export default function DocumentAddDialog({ open, closeDialog, onSuccess }) {
   const [form, setForm] = useState({ ...DEFAULT_FORM });
 
   // Tags.
@@ -732,9 +983,7 @@ export default function DocumentAddDialog({
   const [tagInput, setTagInput] = useState("");
 
   // Custom fields template.
-  const [customFieldDefinitions, setCustomFieldDefinitions] =
-    useState([]);
-
+  const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
   const [customFields, setCustomFields] = useState({});
 
   const [errors, setErrors] = useState({});
@@ -742,26 +991,62 @@ export default function DocumentAddDialog({
 
   // Attachments.
   const [newFiles, setNewFiles] = useState([]);
+  const [reminder, setReminder] = useState({ ...DEFAULT_REMINDER });
 
-  // Start with a clean form every time the dialog opens.
-  useEffect(() => {
-    if (!open) return;
+  const [categoryName, setCategoryName] = useState("");
+  const stampsRef = useRef(new Map()); // File -> timestamp, fixed once the file is selected
 
+  const getStamp = useCallback((file) => {
+    if (!stampsRef.current.has(file)) {
+      stampsRef.current.set(file, Date.now() + stampsRef.current.size);
+    }
+    return stampsRef.current.get(file);
+  }, []);
+
+  const getFinalAttachmentPath = useCallback(
+    (file) => {
+      if (
+        !categoryName ||
+        !form.documentNumber.trim() ||
+        !form.documentTitle.trim()
+      ) {
+        return "";
+      }
+
+      return getDocumentUploadUrl(
+        buildDocumentRelativePath({
+          categoryName,
+          documentNumber: form.documentNumber.trim(),
+          documentTitle: form.documentTitle.trim(),
+          originalName: file.name,
+          stamp: getStamp(file),
+        }),
+      );
+    },
+    [categoryName, form.documentNumber, form.documentTitle, getStamp],
+  );
+
+  // Clears the form, tags, files, custom field values and errors.
+  const resetForm = useCallback(() => {
+    stampsRef.current = new Map();
     setForm({ ...DEFAULT_FORM });
     setTags([]);
     setTagInput("");
     setNewFiles([]);
     setCustomFields({});
     setErrors({});
-  }, [open]);
+    setReminder({ ...DEFAULT_REMINDER });
+  }, []);
+
+  // Start with a clean form every time the dialog opens.
+  useEffect(() => {
+    if (open) resetForm();
+  }, [open, resetForm]);
 
   // Update form.
   const updateField = (field, value) => {
     setForm((previous) => {
-      const updated = {
-        ...previous,
-        [field]: value,
-      };
+      const updated = { ...previous, [field]: value };
 
       if (field === "isLifetime" && value) {
         updated.validUntil = "";
@@ -773,9 +1058,7 @@ export default function DocumentAddDialog({
     setErrors((previous) => ({
       ...previous,
       [field]: "",
-      ...(field === "isLifetime"
-        ? { validUntil: "" }
-        : {}),
+      ...(field === "isLifetime" ? { validUntil: "" } : {}),
     }));
   };
 
@@ -793,14 +1076,10 @@ export default function DocumentAddDialog({
 
       incoming.forEach((tag) => {
         const exists = next.some(
-          (value) =>
-            value.toLowerCase() === tag.toLowerCase()
+          (value) => value.toLowerCase() === tag.toLowerCase(),
         );
 
-        if (
-          !exists &&
-          next.length < MAX_TAGS
-        ) {
+        if (!exists && next.length < MAX_TAGS) {
           next.push(tag.slice(0, 50));
         }
       });
@@ -812,51 +1091,48 @@ export default function DocumentAddDialog({
   };
 
   const removeTag = (tag) => {
-    setTags((previous) =>
-      previous.filter((value) => value !== tag)
-    );
+    setTags((previous) => previous.filter((value) => value !== tag));
   };
 
   const handleTagKeyDown = (event) => {
-    if (
-      event.key === "Enter" ||
-      event.key === ","
-    ) {
+    if (event.key === "Enter" || event.key === ",") {
       event.preventDefault();
       addTags(tagInput);
-    } else if (
-      event.key === "Backspace" &&
-      !tagInput &&
-      tags.length > 0
-    ) {
+    } else if (event.key === "Backspace" && !tagInput && tags.length > 0) {
       setTags((previous) => previous.slice(0, -1));
     }
   };
+
+  // Valid-until calendar: dates up to and including the issue date are disabled.
+  const validUntilMinDate = useMemo(() => {
+    if (!form.issueDate) return undefined;
+
+    const date = parseDateValue(form.issueDate);
+
+    if (!date || Number.isNaN(date.getTime())) return undefined;
+
+    // The Valid Until date must be after the Issue Date.
+    date.setDate(date.getDate() + 1);
+
+    return date;
+  }, [form.issueDate]);
 
   // Validation.
   const validate = () => {
     const newErrors = {};
 
-    const documentTitle =
-      form.documentTitle?.trim() || "";
-
-    const description =
-      form.description?.trim() || "";
-
-    const documentNumber =
-      form.documentNumber?.trim() || "";
+    const documentTitle = form.documentTitle?.trim() || "";
+    const description = form.description?.trim() || "";
+    const documentNumber = form.documentNumber?.trim() || "";
 
     if (!form.categoryId) {
-      newErrors.categoryId =
-        "Document category is required.";
+      newErrors.categoryId = "Document category is required.";
     }
 
     if (!documentTitle) {
-      newErrors.documentTitle =
-        "Document title is required.";
+      newErrors.documentTitle = "Document title is required.";
     } else if (documentTitle.length > 255) {
-      newErrors.documentTitle =
-        "Document title must not exceed 255 characters.";
+      newErrors.documentTitle = "Document title must not exceed 255 characters.";
     }
 
     const documentUrlError = getUrlError(form.documentUrl);
@@ -866,13 +1142,11 @@ export default function DocumentAddDialog({
     }
 
     if (!description) {
-      newErrors.description =
-        "Description is required.";
+      newErrors.description = "Description is required.";
     }
 
     if (!documentNumber) {
-      newErrors.documentNumber =
-        "Document number is required.";
+      newErrors.documentNumber = "Document number is required.";
     } else if (documentNumber.length > 100) {
       newErrors.documentNumber =
         "Document number must not exceed 100 characters.";
@@ -889,30 +1163,16 @@ export default function DocumentAddDialog({
       form.validUntil &&
       new Date(form.validUntil) < new Date(form.issueDate)
     ) {
-      newErrors.validUntil =
-        "Valid until cannot be earlier than the issue date.";
+      newErrors.validUntil = "Valid until cannot be earlier than the issue date.";
     }
+
+    const reminderErrors = validateReminder(reminder, form);
+    if (Object.keys(reminderErrors).length) newErrors.reminder = reminderErrors;
 
     setErrors(newErrors);
 
     if (Object.keys(newErrors).length > 0) {
-      toast.custom(
-        () => (
-          <Alert
-            variant="mono"
-            icon="destructive"
-            close={false}
-          >
-            <AlertIcon>
-              <RiErrorWarningFill />
-            </AlertIcon>
-            <AlertTitle>
-              Please check the required fields.
-            </AlertTitle>
-          </Alert>
-        ),
-        { position: "top-center" }
-      );
+      showErrorToast("Please check the required fields.", { closable: false });
 
       return false;
     }
@@ -920,19 +1180,26 @@ export default function DocumentAddDialog({
     return true;
   };
 
+  // Close and reset.
+  const handleClose = () => {
+    resetForm();
+    setCustomFieldDefinitions([]);
+
+    closeDialog?.();
+  };
+
   // Save document.
   const handleSave = async () => {
     if (saving || !validate()) return;
 
-    const missingCustomFields =
-      validateRequiredCustomFields(
-        customFieldDefinitions,
-        customFields
-      );
+    const missingCustomFields = validateRequiredCustomFields(
+      customFieldDefinitions,
+      customFields,
+    );
 
     if (missingCustomFields.length > 0) {
       showErrorToast(
-        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`
+        `Please fill in required custom fields: ${missingCustomFields.join(", ")}`,
       );
 
       return;
@@ -946,7 +1213,7 @@ export default function DocumentAddDialog({
 
       documentNumber: form.documentNumber.trim(),
       versionDocumentUrl: form.versionDocumentUrl.trim() || null,
-
+      attachmentStamps: newFiles.map(getStamp),
       documentDescription: form.documentDescription.trim() || null,
       issueDate: form.issueDate || null,
       validUntil: form.isLifetime ? null : form.validUntil || null,
@@ -954,6 +1221,7 @@ export default function DocumentAddDialog({
       tags,
       status: form.status === "true",
       customFields: customFields ?? {},
+      reminder,
     };
 
     const formData = new FormData();
@@ -975,46 +1243,22 @@ export default function DocumentAddDialog({
       const result = await readJson(response);
 
       if (!response.ok || !result.success) {
-        throw new Error(
-          result.message ||
-          "Failed to save document."
-        );
+        throw new Error(result.message || "Failed to save document.");
       }
 
       showSuccessToast("Document added successfully.");
 
       onSuccess?.(result.data);
 
-      handleClose();
+      // handleClose();
+      resetForm();
     } catch (error) {
-      console.error(
-        "DOCUMENT SAVE ERROR:",
-        error
-      );
+      console.error("DOCUMENT SAVE ERROR:", error);
 
-      showErrorToast(
-        error.message ||
-        "Failed to save document."
-      );
+      showErrorToast(error.message || "Failed to save document.");
     } finally {
       setSaving(false);
     }
-  };
-
-  // Close and reset.
-  const handleClose = () => {
-    setErrors({});
-    setCustomFields({});
-    setCustomFieldDefinitions([]);
-
-    setNewFiles([]);
-
-    setTags([]);
-    setTagInput("");
-
-    setForm({ ...DEFAULT_FORM });
-
-    closeDialog?.();
   };
 
   return (
@@ -1033,19 +1277,14 @@ export default function DocumentAddDialog({
         <DialogHeader>
           <DialogTitle>Add Document</DialogTitle>
 
-          <DialogDescription>
-            Create a new document.
-          </DialogDescription>
+          <DialogDescription>Create a new document.</DialogDescription>
         </DialogHeader>
 
         <DialogBody className="space-y-6">
-
           {/* DOCUMENT DETAILS */}
           <div className="space-y-4">
             <div className="border-b pb-2">
-              <h3 className="text-base font-semibold">
-                Document Details
-              </h3>
+              <h3 className="text-base font-semibold">Document Details</h3>
 
               <p className="text-sm text-muted-foreground">
                 Enter the basic document information.
@@ -1053,7 +1292,6 @@ export default function DocumentAddDialog({
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-
               {/* DOCUMENT CATEGORY */}
               <div>
                 <label className="mb-2 block text-sm font-medium">
@@ -1067,13 +1305,10 @@ export default function DocumentAddDialog({
                   selectDefault
                   disabled={saving}
                   error={Boolean(errors.categoryId)}
+                  onLabelChange={setCategoryName}
                 />
 
-                {errors.categoryId && (
-                  <p className="mt-1 text-xs text-destructive">
-                    {errors.categoryId}
-                  </p>
-                )}
+                <FieldError message={errors.categoryId} />
               </div>
 
               {/* TITLE */}
@@ -1086,19 +1321,10 @@ export default function DocumentAddDialog({
                 <Input
                   value={form.documentTitle}
                   placeholder="Enter document title"
-                  onChange={(e) =>
-                    updateField(
-                      "documentTitle",
-                      e.target.value
-                    )
-                  }
+                  onChange={(e) => updateField("documentTitle", e.target.value)}
                 />
 
-                {errors.documentTitle && (
-                  <p className="mt-1 text-xs text-destructive">
-                    {errors.documentTitle}
-                  </p>
-                )}
+                <FieldError message={errors.documentTitle} />
               </div>
 
               {/* DOCUMENT URL */}
@@ -1121,19 +1347,10 @@ export default function DocumentAddDialog({
                   rows={2}
                   placeholder="Enter description"
                   value={form.description}
-                  onChange={(e) =>
-                    updateField(
-                      "description",
-                      e.target.value
-                    )
-                  }
+                  onChange={(e) => updateField("description", e.target.value)}
                 />
 
-                {errors.description && (
-                  <p className="mt-1 text-xs text-destructive">
-                    {errors.description}
-                  </p>
-                )}
+                <FieldError message={errors.description} />
               </div>
             </div>
           </div>
@@ -1141,9 +1358,7 @@ export default function DocumentAddDialog({
           {/* VERSIONING */}
           <div className="space-y-4 border-t pt-5">
             <div>
-              <h3 className="text-base font-semibold">
-                Versioning
-              </h3>
+              <h3 className="text-base font-semibold">Versioning</h3>
 
               <p className="text-sm text-muted-foreground">
                 New version with document number.
@@ -1151,7 +1366,6 @@ export default function DocumentAddDialog({
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-
               {/* DOCUMENT NUMBER */}
               <div>
                 <label className="mb-2 block text-sm font-medium">
@@ -1162,28 +1376,17 @@ export default function DocumentAddDialog({
                 <Input
                   value={form.documentNumber}
                   placeholder="Enter document number"
-                  onChange={(e) =>
-                    updateField(
-                      "documentNumber",
-                      e.target.value
-                    )
-                  }
+                  onChange={(e) => updateField("documentNumber", e.target.value)}
                 />
 
-                {errors.documentNumber && (
-                  <p className="mt-1 text-xs text-destructive">
-                    {errors.documentNumber}
-                  </p>
-                )}
+                <FieldError message={errors.documentNumber} />
               </div>
 
               {/* VERSION DOCUMENT URL */}
               <UrlField
                 label="Document URL"
                 value={form.versionDocumentUrl}
-                onChange={(value) =>
-                  updateField("versionDocumentUrl", value)
-                }
+                onChange={(value) => updateField("versionDocumentUrl", value)}
                 error={errors.versionDocumentUrl}
                 disabled={saving}
               />
@@ -1192,9 +1395,7 @@ export default function DocumentAddDialog({
               <DateField
                 label="Issue Date"
                 value={form.issueDate}
-                onChange={(value) =>
-                  updateField("issueDate", value)
-                }
+                onChange={(value) => updateField("issueDate", value)}
                 error={errors.issueDate}
               />
 
@@ -1205,16 +1406,13 @@ export default function DocumentAddDialog({
                   value={form.validUntil}
                   onChange={(value) => updateField("validUntil", value)}
                   error={errors.validUntil}
-                  disabled={form.isLifetime}
                   disabledDates={
-                    form.issueDate
-                      ? {
-                        before: new Date(
-                          parseDateValue(form.issueDate).getTime() + 24 * 60 * 60 * 1000
-                        ),
-                      }
+                    validUntilMinDate
+                      ? { before: validUntilMinDate }
                       : undefined
                   }
+                  defaultMonth={validUntilMinDate}
+                  disabled={form.isLifetime || saving}
                 />
 
                 {/* LIFETIME */}
@@ -1242,10 +1440,7 @@ export default function DocumentAddDialog({
                   placeholder="Enter document description"
                   value={form.documentDescription}
                   onChange={(e) =>
-                    updateField(
-                      "documentDescription",
-                      e.target.value
-                    )
+                    updateField("documentDescription", e.target.value)
                   }
                 />
               </div>
@@ -1255,37 +1450,46 @@ export default function DocumentAddDialog({
                 <FileUpload
                   value={newFiles}
                   onFilesChange={setNewFiles}
+                  getFinalFilePath={getFinalAttachmentPath}
                   maxFiles={MAX_FILES}
                   maxSize={MAX_FILE_SIZE}
-                  accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
+                  accept={FILE_ACCEPT}
                   multiple
                   label="Attachments"
                   description="Drag and drop files here or browse"
                 />
               </div>
             </div>
+
+            <div className="md:col-span-2 xl:col-span-4">
+              <DocumentReminderSection
+                value={reminder}
+                onChange={(next) => {
+                  setReminder(next);
+                  setErrors((previous) => ({ ...previous, reminder: undefined }));
+                }}
+                errors={errors.reminder}
+                validUntil={form.validUntil}
+                isLifetime={form.isLifetime}
+                disabled={saving}
+              />
+            </div>
+
           </div>
 
           {/* ADDITIONAL DETAILS */}
           <div className="space-y-4 border-t pt-5">
-            <h3 className="text-base font-semibold">
-              Additional Details
-            </h3>
+            <h3 className="text-base font-semibold">Additional Details</h3>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-
               {/* TAGS */}
               <div className="md:col-span-2">
-                <label className="mb-2 block text-sm font-medium">
-                  Tags
-                </label>
+                <label className="mb-2 block text-sm font-medium">Tags</label>
 
                 <Input
                   value={tagInput}
                   placeholder="Type a tag and press Enter"
-                  onChange={(e) =>
-                    setTagInput(e.target.value)
-                  }
+                  onChange={(e) => setTagInput(e.target.value)}
                   onKeyDown={handleTagKeyDown}
                   onBlur={() => addTags(tagInput)}
                 />
@@ -1293,14 +1497,11 @@ export default function DocumentAddDialog({
                 {tags.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-2">
                     {tags.map((tag) => (
-                      <Badge
-                        key={tag}
-                        variant="secondary"
-                        className="gap-1"
-                      >
+                      <Badge key={tag} variant="secondary" className="gap-1">
                         {tag}
 
                         <button
+                          title="Remove"
                           type="button"
                           aria-label={`Remove tag ${tag}`}
                           className="rounded-full hover:text-destructive"
@@ -1323,22 +1524,16 @@ export default function DocumentAddDialog({
 
                 <Select
                   value={form.status}
-                  onValueChange={(value) =>
-                    updateField("status", value)
-                  }
+                  onValueChange={(value) => updateField("status", value)}
                 >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
 
                   <SelectContent>
-                    <SelectItem value="true">
-                      Active
-                    </SelectItem>
+                    <SelectItem value="true">Active</SelectItem>
 
-                    <SelectItem value="false">
-                      Inactive
-                    </SelectItem>
+                    <SelectItem value="false">Inactive</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1348,9 +1543,7 @@ export default function DocumentAddDialog({
           {/* CUSTOM FIELDS TEMPLATE */}
           <div className="space-y-4 border-t pt-5">
             <div>
-              <h3 className="text-base font-semibold">
-                Custom Fields
-              </h3>
+              <h3 className="text-base font-semibold">Custom Fields</h3>
 
               <p className="text-sm text-muted-foreground">
                 Additional document information.
@@ -1361,12 +1554,9 @@ export default function DocumentAddDialog({
               moduleKey="documents"
               values={customFields}
               onChange={setCustomFields}
-              onFieldsLoaded={(loadedFields) => {
-                setCustomFieldDefinitions(loadedFields);
-              }}
+              onFieldsLoaded={setCustomFieldDefinitions}
             />
           </div>
-
         </DialogBody>
 
         <DialogFooter className="gap-2">
@@ -1379,11 +1569,7 @@ export default function DocumentAddDialog({
             Close
           </Button>
 
-          <Button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-          >
+          <Button type="button" onClick={handleSave} disabled={saving}>
             {saving ? "Saving..." : "Save"}
           </Button>
         </DialogFooter>

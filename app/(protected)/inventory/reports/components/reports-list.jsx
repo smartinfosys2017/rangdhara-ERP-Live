@@ -185,6 +185,40 @@ const sanitizeFilename = (name) =>
     .replace(/[<>:"/\\|?*]+/g, "-")
     .replace(/\s+/g, "_") || "report";
 
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return [
+      ...new Set(
+        value
+          .map((item) => String(item ?? "").trim())
+          .filter((item) => item && item.toLowerCase() !== "all"),
+      ),
+    ];
+  }
+
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.toLowerCase() === "all") return [];
+
+    return [
+      ...new Set(
+        trimmed
+          .split(",")
+          .map((item) => item.trim())
+          .filter((item) => item && item.toLowerCase() !== "all"),
+      ),
+    ];
+  }
+
+  return [];
+};
+
+const appendMultiParam = (params, key, values) => {
+  normalizeMultiValues(values).forEach((value) => {
+    params.append(key, value);
+  });
+};
+
 // =======================================================
 // MODULE REPORT CONFIG
 // =======================================================
@@ -244,15 +278,81 @@ const MODULE_CONFIG_MAP = {
   "item": {
     label: "Item Master",
     endpoint: "/api/inventory/item-master",
-    defaultColumns: ["id", "ItemName", "SKU", "Barcode", "status", "createdAt"],
+    defaultColumns: [
+      "id",
+      "ItemName",
+      "SKU",
+      "Barcode",
+      "UnitName",
+      "GroupName",
+      "status",
+      "createdAt",
+      "createby",
+      "updatedAt",
+      "updateby",
+    ],
     columnMap: {
       id: { label: "ID", format: (item) => item.id ?? "-" },
       ItemName: { label: "Item Name", format: (item) => item.ItemName || "-" },
       SKU: { label: "SKU", format: (item) => item.SKU || "-" },
       Barcode: { label: "Barcode", format: (item) => item.Barcode || "-" },
-      status: { label: "Status", format: (item) => (item.status ? "Active" : "Inactive"), },
-      createdAt: { label: "Created Date", format: (item) => formatDate(item.createdAt), },
-      updatedAt: { label: "Updated Date", format: (item) => formatDate(item.updatedAt), },
+      UnitName: { label: "Unit", format: (item) => item.UnitName || item.unitName || "-" },
+      DisplayUnitids: {
+        label: "Display Unit",
+        format: (item) =>
+          Array.isArray(item.DisplayUnitNames)
+            ? item.DisplayUnitNames.filter((n) => n && n !== "-").join(", ") || "-"
+            : "-",
+      },
+      GroupName: { label: "Item Group", format: (item) => item.GroupName || "-" },
+      openingBalance: { label: "Opening Balance", format: (item) => item.openingBalance ?? 0 },
+      WarehouseName: { label: "Warehouse", format: (item) => item.WarehouseName || "-" },
+      MachineName: { label: "Machine", format: (item) => item.MachineName || "-" },
+      ItemConditionName: { label: "Item Condition", format: (item) => item.ItemConditionName || "-" },
+      brands: {
+        label: "Brand / Manufacturer",
+        format: (item) =>
+          (item.brands || [])
+            .map((b) => b.brand?.brandName)
+            .filter(Boolean)
+            .join(", ") || "-",
+      },
+      brandRestockLevels: {
+        label: "Brand Wise Restock Level",
+        format: (item) =>
+          item.RestockLevelType !== "BRAND"
+            ? "-"
+            : (item.brands || [])
+                .map((b) =>
+                  b.brand?.brandName
+                    ? `${b.brand.brandName}: ${b.RestockLevel ?? "-"}`
+                    : null,
+                )
+                .filter(Boolean)
+                .join(", ") || "-",
+      },
+      RestockLevelType: { label: "Restock Level Type", format: (item) => item.RestockLevelType || "-" },
+      ApplicableForRelocateLevel: {
+        label: "Applicable for Restock",
+        format: (item) => (item.ApplicableForRelocateLevel ? "Yes" : "No"),
+      },
+      RelocateLevel: {
+        label: "Item Restock Level",
+        format: (item) =>
+          item.ApplicableForRelocateLevel ? item.RelocateLevel ?? "-" : "-",
+      },
+      rather: { label: "Rate (₹)", format: (item) => item.rather ?? "-" },
+      Tax1: { label: "Tax 1", format: (item) => item.Tax1 ?? "-" },
+      Tax2: { label: "Tax 2", format: (item) => item.Tax2 ?? "-" },
+      Description: { label: "Description", format: (item) => item.Description || "-" },
+      isDefault: { label: "Default Item", format: (item) => (item.isDefault ? "Yes" : "No") },
+      status: { label: "Status", format: (item) => (item.status ? "Active" : "Inactive") },
+      createdAt: { label: "Created Date", format: (item) => formatDate(item.createdAt) },
+      createby: { label: "Created By", format: (item) => item.createdByName || item.createby || "-" },
+      createdByName: { label: "Created By", format: (item) => item.createdByName || item.createby || "-" },
+      updatedAt: { label: "Updated Date", format: (item) => formatDate(item.updatedAt) },
+      updateby: { label: "Updated By", format: (item) => item.updatedByName || item.updateby || "-" },
+      updatedByName: { label: "Updated By", format: (item) => item.updatedByName || item.updateby || "-" },
     },
   },
   "item group": {
@@ -316,31 +416,77 @@ const MODULE_CONFIG_MAP = {
   "transaction type": {
     label: "Transaction Type",
     endpoint: "/api/inventory/transaction-type",
-    defaultColumns: ["id", "name", "status", "createdAt"],
+    defaultColumns: [
+      "id",
+      "TransactionType",
+      "Description",
+      "EffectOnTransaction",
+      "status",
+      "isDefault",
+      "createdAt",
+      "createdByName",
+      "updatedAt",
+      "updatedByName",
+    ],
     columnMap: {
       id: { label: "ID", format: (item) => item.id ?? "-" },
-      name: { label: "Transaction Type", format: (item) => item.name || "-" },
-      status: { label: "Status", format: (item) => (item.status ? "Active" : "Inactive"), },
-      createdAt: { label: "Created Date", format: (item) => formatDate(item.createdAt), },
+      TransactionType: {
+        label: "Transaction Type",
+        format: (item) => item.TransactionType || item.name || "-",
+      },
+      name: {
+        label: "Transaction Type",
+        format: (item) => item.TransactionType || item.name || "-",
+      },
+      Description: { label: "Description", format: (item) => item.Description || "-" },
+      EffectOnTransaction: {
+        label: "Effect",
+        format: (item) => item.EffectOnTransaction || "-",
+      },
+      status: { label: "Status", format: (item) => (item.status ? "Active" : "Inactive") },
+      isDefault: { label: "Default", format: (item) => (item.isDefault ? "Yes" : "No") },
+      createdAt: { label: "Created Date", format: (item) => formatDate(item.createdAt) },
+      createdByName: { label: "Created By", format: (item) => item.createdByName || "-" },
+      updatedAt: { label: "Updated Date", format: (item) => formatDate(item.updatedAt) },
+      updatedByName: { label: "Updated By", format: (item) => item.updatedByName || "-" },
     },
   },
   "item rate": {
     label: "Item Rate",
     endpoint: "/api/inventory/item-rate",
-    defaultColumns: ["id", "ItemMasterid", "ItemGroupid", "BrandManufacturerid", "ItemConditionid", "ApplicableFromDate", "ApplicableToDate", "Rate", "Unitid", "Comments", "createdAt", "updatedAt",],
+    defaultColumns: [
+      "id",
+      "ItemMasterid",
+      "ItemGroupid",
+      "BrandManufacturerid",
+      "ItemConditionid",
+      "ApplicableFromDate",
+      "ApplicableToDate",
+      "Rate",
+      "Unitid",
+      "Comments",
+      "createdAt",
+      "createby",
+      "updatedAt",
+      "updateby",
+    ],
     columnMap: {
-      id: { label: "ID", format: (item) => item.id || "-", },
-      ItemMasterid: { label: "Item", format: (item) => item.ItemMasterName || item.ItemMasterid || "-", },
-      ItemGroupid: { label: "Item Group", format: (item) => item.ItemGroupName || item.ItemGroupid || "-", },
-      BrandManufacturerid: { label: "Brand / Manufacturer", format: (item) => item.BrandManufacturerName || item.BrandManufacturerid || "-", },
-      ItemConditionid: { label: "Item Condition", format: (item) => item.ItemConditionName || item.ItemConditionid || "-", },
-      ApplicableFromDate: { label: "Applicable From", format: (item) => formatDate(item.ApplicableFromDate), },
-      ApplicableToDate: { label: "Applicable To", format: (item) => formatDate(item.ApplicableToDate), },
-      Rate: { label: "Rate", format: (item) => item.Rate ?? "-", },
-      Unitid: { label: "Unit", format: (item) => item.UnitName || item.Unitid || "-", },
-      Comments: { label: "Comments", format: (item) => item.Comments || "-", },
-      createdAt: { label: "Created Date", format: (item) => formatDate(item.createdAt), },
-      updatedAt: { label: "Updated Date", format: (item) => formatDate(item.updatedAt), },
+      id: { label: "ID", format: (item) => item.id || "-" },
+      ItemMasterid: { label: "Item", format: (item) => item.ItemMasterName || item.ItemName || item.ItemMasterid || "-" },
+      ItemGroupid: { label: "Item Group", format: (item) => item.ItemGroupName || item.GroupName || item.ItemGroupid || "-" },
+      BrandManufacturerid: { label: "Brand / Manufacturer", format: (item) => item.BrandManufacturerName || item.BrandManufacturerid || "-" },
+      ItemConditionid: { label: "Item Condition", format: (item) => item.ItemConditionName || item.ItemConditionid || "-" },
+      ApplicableFromDate: { label: "Applicable From", format: (item) => formatDate(item.ApplicableFromDate) },
+      ApplicableToDate: { label: "Applicable To", format: (item) => formatDate(item.ApplicableToDate) },
+      Rate: { label: "Rate", format: (item) => item.Rate ?? "-" },
+      Unitid: { label: "Unit", format: (item) => item.UnitName || item.Unitid || "-" },
+      Comments: { label: "Comments", format: (item) => item.Comments || "-" },
+      createdAt: { label: "Created Date", format: (item) => formatDate(item.createdAt) },
+      createby: { label: "Created By", format: (item) => item.createdByName || item.createby || "-" },
+      createdByName: { label: "Created By", format: (item) => item.createdByName || item.createby || "-" },
+      updatedAt: { label: "Updated Date", format: (item) => formatDate(item.updatedAt) },
+      updateby: { label: "Updated By", format: (item) => item.updatedByName || item.updateby || "-" },
+      updatedByName: { label: "Updated By", format: (item) => item.updatedByName || item.updateby || "-" },
     },
   },
   "issue receipt": {
@@ -502,10 +648,10 @@ const MODULE_CONFIG_MAP = {
       { id: "itemId", label: "Item", type: "multi-select" },
       { id: "unitId", label: "Unit", type: "multi-select" },
       { id: "status", label: "Status", type: "select" },
-      { id: "createdBy", label: "Created By", type: "select" },
+      { id: "createdBy", label: "Created By", type: "multi-select" },
       { id: "createdFrom", label: "Created From", type: "date" },
       { id: "createdTo", label: "Created To", type: "date" },
-      { id: "updatedBy", label: "Updated By", type: "select" },
+      { id: "updatedBy", label: "Updated By", type: "multi-select" },
       { id: "updatedFrom", label: "Updated From", type: "date" },
       { id: "updatedTo", label: "Updated To", type: "date" },
       {
@@ -602,10 +748,10 @@ const extractFilterBadges = (filterOptions, userLabels = {}) => {
     );
   }
 
-  if (filterOptions.createdBy) {
-    badges.push(
-      `Created By: ${userLabels[filterOptions.createdBy] || filterOptions.createdBy}`,
-    );
+  const createdByIds = normalizeMultiValues(filterOptions.createdBy);
+  if (createdByIds.length > 0) {
+    const names = createdByIds.map((id) => userLabels[id] || id);
+    badges.push(`Created By: ${names.join(", ")}`);
   }
 
   if (filterOptions.updatedFrom || filterOptions.updatedTo) {
@@ -614,10 +760,10 @@ const extractFilterBadges = (filterOptions, userLabels = {}) => {
     );
   }
 
-  if (filterOptions.updatedBy) {
-    badges.push(
-      `Updated By: ${userLabels[filterOptions.updatedBy] || filterOptions.updatedBy}`,
-    );
+  const updatedByIds = normalizeMultiValues(filterOptions.updatedBy);
+  if (updatedByIds.length > 0) {
+    const names = updatedByIds.map((id) => userLabels[id] || id);
+    badges.push(`Updated By: ${names.join(", ")}`);
   }
   // Issue Receipt filters
   if (
@@ -977,12 +1123,33 @@ const ReportsList = () => {
       updatedFrom: String(filters.updatedFrom || ""),
       updatedTo: String(filters.updatedTo || ""),
 
-      createdBy: String(filters.createdBy || ""),
-      updatedBy: String(filters.updatedBy || ""),
-
       sort: sortField,
       dir: sortDir,
     });
+
+    appendMultiParam(params, "createdBy", filters.createdBy);
+    appendMultiParam(params, "updatedBy", filters.updatedBy);
+
+    // Item Master filters
+    if (normalizeModuleName(report.moduleName) === "item") {
+      const groupIds = normalizeMultiValues(filters.groupIds);
+      if (groupIds.length) params.set("groupIds", groupIds.join(","));
+      if (filters.restockFilter && filters.restockFilter !== "all") {
+        params.set("applicableForRestockLevel", String(filters.restockFilter));
+      }
+      if (filters.restockLevelMin !== undefined && filters.restockLevelMin !== "") {
+        params.set("restockLevelMin", String(filters.restockLevelMin));
+      }
+      if (filters.restockLevelMax !== undefined && filters.restockLevelMax !== "") {
+        params.set("restockLevelMax", String(filters.restockLevelMax));
+      }
+      if (filters.closingBalanceFrom !== undefined && filters.closingBalanceFrom !== "") {
+        params.set("closingBalanceFrom", String(filters.closingBalanceFrom));
+      }
+      if (filters.closingBalanceTo !== undefined && filters.closingBalanceTo !== "") {
+        params.set("closingBalanceTo", String(filters.closingBalanceTo));
+      }
+    }
 
     // Item Rate filters
     if (String(report.moduleName || "").trim().toLowerCase() === "item rate") {
@@ -1031,11 +1198,16 @@ const ReportsList = () => {
     }
     // Stock Register filters 
     if (normalizeModuleName(report.moduleName) === "stockregister") {
+      params.set("addedFrom", String(filters.addedFrom || filters.createdFrom || ""));
+      params.set("addedTo", String(filters.addedTo || filters.createdTo || ""));
       params.set("balanceMin", String(filters.balanceMin ?? ""));
       params.set("balanceMax", String(filters.balanceMax ?? ""));
 
       params.set("restockLevelMin", String(filters.restockLevelMin ?? ""));
       params.set("restockLevelMax", String(filters.restockLevelMax ?? ""));
+
+      appendMultiParam(params, "groupId", filters.groupId);
+      appendMultiParam(params, "itemId", filters.itemId);
     }
     const response = await apiFetch(
       `${moduleConfig.endpoint}?${params.toString()}`,
@@ -1063,16 +1235,20 @@ const ReportsList = () => {
   // ===================================================
 
   const handleExportExcel = useCallback(
-    async (report) => {
+    async (report, format = "xlsx") => {
       if (!report?.id || exportingState.id) return;
 
-      const toastId = `report-excel-${report.id}`;
+      const normalizedFormat = String(format || "xlsx").toLowerCase();
+      const toastId = `report-${normalizedFormat}-${report.id}`;
 
       try {
-        setExportingState({ id: report.id, type: "excel" });
-        toast.loading(`Preparing Excel for "${report.name}"...`, {
-          id: toastId,
-        });
+        setExportingState({ id: report.id, type: normalizedFormat });
+        toast.loading(
+          `Preparing ${normalizedFormat.toUpperCase()} for "${report.name}"...`,
+          {
+            id: toastId,
+          },
+        );
 
         const { rows, columns } = await fetchReportDataset(report);
 
@@ -1100,40 +1276,49 @@ const ReportsList = () => {
           return { wch: Math.min(Math.max(maxCellLength + 4, 14), 45) };
         });
 
-        const filterBadges = extractFilterBadges(
-          report.filterOptions,
-          userLabels,
-        );
-        const metaRows = [
-          { Property: "Report Name", Value: report.name },
-          { Property: "Module", Value: report.moduleName },
-          { Property: "Description", Value: report.description || "-" },
-          {
-            Property: "Applied Filters",
-            Value: filterBadges.length ? filterBadges.join(" | ") : "All records",
-          },
-          { Property: "Total Records", Value: rows.length },
-          { Property: "Generated At", Value: formatDateTime(new Date()) },
-        ];
-        const metaSheet = XLSX.utils.json_to_sheet(metaRows);
-        metaSheet["!cols"] = [{ wch: 22 }, { wch: 60 }];
-
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, "Report Data");
-        XLSX.utils.book_append_sheet(workbook, metaSheet, "Report Info");
+
+        if (normalizedFormat !== "csv") {
+          const filterBadges = extractFilterBadges(
+            report.filterOptions,
+            userLabels,
+          );
+          const metaRows = [
+            { Property: "Report Name", Value: report.name },
+            { Property: "Module", Value: report.moduleName },
+            { Property: "Description", Value: report.description || "-" },
+            {
+              Property: "Applied Filters",
+              Value: filterBadges.length
+                ? filterBadges.join(" | ")
+                : "All records",
+            },
+            { Property: "Total Records", Value: rows.length },
+            { Property: "Generated At", Value: formatDateTime(new Date()) },
+          ];
+          const metaSheet = XLSX.utils.json_to_sheet(metaRows);
+          metaSheet["!cols"] = [{ wch: 22 }, { wch: 60 }];
+          XLSX.utils.book_append_sheet(workbook, metaSheet, "Report Info");
+        }
 
         const dateTag = new Date().toISOString().slice(0, 10);
-        const filename = `${sanitizeFilename(report.name)}_${dateTag}.xlsx`;
+        const filename = `${sanitizeFilename(report.name)}_${dateTag}.${normalizedFormat}`;
 
-        XLSX.writeFile(workbook, filename);
+        XLSX.writeFile(workbook, filename, {
+          bookType: normalizedFormat === "xls" ? "biff8" : normalizedFormat,
+        });
 
         showSuccess(
           `Exported ${rows.length} record(s) to ${filename}.`,
           toastId,
         );
       } catch (error) {
-        console.error("REPORT EXCEL EXPORT ERROR:", error);
-        showError(error?.message || "Failed to export Excel report.", toastId);
+        console.error("REPORT EXPORT ERROR:", error);
+        showError(
+          error?.message || `Failed to export ${normalizedFormat.toUpperCase()} report.`,
+          toastId,
+        );
       } finally {
         setExportingState({ id: null, type: null });
       }
@@ -1483,7 +1668,21 @@ const ReportsList = () => {
         </DropdownMenuItem>
 
         <DropdownMenuItem
-          onClick={() => void handleExportExcel(item)}
+          onClick={() => void handleExportExcel(item, "csv")}
+        >
+          <FileSpreadsheet className="size-4" />
+          <span>Download CSV (.csv)</span>
+        </DropdownMenuItem>
+
+        <DropdownMenuItem
+          onClick={() => void handleExportExcel(item, "xls")}
+        >
+          <FileSpreadsheet className="size-4" />
+          <span>Download XLS (.xls)</span>
+        </DropdownMenuItem>
+
+        <DropdownMenuItem
+          onClick={() => void handleExportExcel(item, "xlsx")}
         >
           <FileSpreadsheet className="size-4" />
           <span>Download Excel (.xlsx)</span>
@@ -1744,7 +1943,8 @@ const ReportsList = () => {
         cell: ({ row }) => {
           const item = row.original;
           const isExportingExcel =
-            exportingState.id === item.id && exportingState.type === "excel";
+            exportingState.id === item.id &&
+            ["excel", "xlsx", "xls", "csv"].includes(exportingState.type);
           const isExportingPdf =
             exportingState.id === item.id && exportingState.type === "pdf";
           const isRowBusy = exportingState.id === item.id;
@@ -1944,23 +2144,6 @@ const ReportsList = () => {
             ))}
           </SelectContent>
         </Select>
-
-        {/* <Select
-          value={visibilityFilter}
-          onValueChange={(value) => {
-            setVisibilityFilter(value);
-            setPagination((prev) => ({ ...prev, pageIndex: 0 }));
-          }}
-        >
-          <SelectTrigger className="w-[140px]">
-            <SelectValue placeholder="Visibility" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Visibility</SelectItem>
-            <SelectItem value="personal">Personal</SelectItem>
-            <SelectItem value="public">Public</SelectItem>
-          </SelectContent>
-        </Select> */}
 
         <DataGridColumnVisibility
           table={table}

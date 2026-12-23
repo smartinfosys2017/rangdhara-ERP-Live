@@ -60,6 +60,22 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { MultiSelect } from "@/components/ui/multi-select";
+
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter((item) => item && item !== "all");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "all") return [];
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "all");
+  }
+  return [];
+};
 
 // ======================================================
 // DATE HELPERS
@@ -379,37 +395,32 @@ const NumberRangeFilter = ({
 
 const UserFilter = ({
   label,
-  value,
+  value = [],
   onChange,
   users = [],
 }) => {
+  const options = users.map((user) => ({
+    value: String(user.id),
+    label: user.name || user.email || String(user.id),
+  }));
+
   return (
     <div className="flex flex-col gap-2.5 px-5">
       <span className="text-sm font-medium text-mono">
         {label}
       </span>
 
-      <Select
-        value={value || "all"}
-        onValueChange={onChange}
-      >
-        <SelectTrigger className="w-full">
-          <SelectValue placeholder={`Select ${label}`} />
-        </SelectTrigger>
-
-        <SelectContent>
-          <SelectItem value="all">All</SelectItem>
-
-          {users.map((user) => (
-            <SelectItem
-              key={user.id}
-              value={String(user.id)}
-            >
-              {user.name || user.email || String(user.id)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <MultiSelect
+        options={options}
+        value={normalizeMultiValues(value)}
+        onValueChange={(values) =>
+          onChange?.(Array.isArray(values) ? values.map(String) : [])
+        }
+        placeholder={`Select ${label}`}
+        searchPlaceholder={`Search ${label.toLowerCase()}...`}
+        emptyMessage="No users found."
+        className="w-full"
+      />
     </div>
   );
 };
@@ -541,7 +552,7 @@ export function StoreClientFiltersSheet({
 
       try {
         const response = await fetch(
-          "/api/inventory/item-groups?limit=10000",
+          "/api/inventory/item-groups?limit=10000&sort=GroupName&dir=asc&status=active",
           {
             method: "GET",
             credentials: "same-origin",
@@ -633,8 +644,8 @@ export function StoreClientFiltersSheet({
     selectedGroupIds
   );
 
-  const [draftRateMin, setDraftRateMin] = useState(rateMin);
-  const [draftRateMax, setDraftRateMax] = useState(rateMax);
+  const [draftRateMin, setDraftRateMin] = useState(rateMin ?? "");
+  const [draftRateMax, setDraftRateMax] = useState(rateMax ?? "");
 
   const [draftApplicableFromDate, setDraftApplicableFromDate] =
     useState(() =>
@@ -660,12 +671,12 @@ export function StoreClientFiltersSheet({
     () => toDateRange(updatedFrom, updatedTo)
   );
 
-  const [draftCreatedBy, setDraftCreatedBy] = useState(
-    createdBy || "all"
+  const [draftCreatedBy, setDraftCreatedBy] = useState(() =>
+    normalizeMultiValues(createdBy),
   );
 
-  const [draftUpdatedBy, setDraftUpdatedBy] = useState(
-    updatedBy || "all"
+  const [draftUpdatedBy, setDraftUpdatedBy] = useState(() =>
+    normalizeMultiValues(updatedBy),
   );
 
   const [groupDropdownOpen, setGroupDropdownOpen] =
@@ -709,8 +720,8 @@ export function StoreClientFiltersSheet({
       toDateRange(updatedFrom, updatedTo)
     );
 
-    setDraftCreatedBy(createdBy || "all");
-    setDraftUpdatedBy(updatedBy || "all");
+    setDraftCreatedBy(normalizeMultiValues(createdBy));
+    setDraftUpdatedBy(normalizeMultiValues(updatedBy));
 
     setGroupDropdownOpen(false);
   }, [open]);
@@ -805,11 +816,11 @@ export function StoreClientFiltersSheet({
     setUpdatedFrom?.("");
     setUpdatedTo?.("");
 
-    setDraftCreatedBy("all");
-    setDraftUpdatedBy("all");
+    setDraftCreatedBy([]);
+    setDraftUpdatedBy([]);
 
-    setCreatedBy?.("");
-    setUpdatedBy?.("");
+    setCreatedBy?.([]);
+    setUpdatedBy?.([]);
 
     setSearchInput?.("");
     setSearchQuery?.("");
@@ -869,13 +880,9 @@ export function StoreClientFiltersSheet({
       toDateString(draftUpdatedDate?.to)
     );
 
-    setCreatedBy?.(
-      draftCreatedBy === "all" ? "" : draftCreatedBy
-    );
+    setCreatedBy?.(normalizeMultiValues(draftCreatedBy));
 
-    setUpdatedBy?.(
-      draftUpdatedBy === "all" ? "" : draftUpdatedBy
-    );
+    setUpdatedBy?.(normalizeMultiValues(draftUpdatedBy));
 
     resetPagination();
     setOpen(false);
@@ -926,11 +933,9 @@ export function StoreClientFiltersSheet({
         draftUpdatedDate?.to
       ),
 
-      createdBy:
-        draftCreatedBy === "all" ? "" : draftCreatedBy,
+      createdBy: normalizeMultiValues(draftCreatedBy),
 
-      updatedBy:
-        draftUpdatedBy === "all" ? "" : draftUpdatedBy,
+      updatedBy: normalizeMultiValues(draftUpdatedBy),
     };
 
     setOpen(false);

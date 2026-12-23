@@ -19,6 +19,10 @@ const ALLOWED_MODULES = [
   "holiday",
   "position",
   "security",
+  "payhead-type",
+  "payhead",
+  "attendance-entry-type",
+  "employee-attendance-entry",
 ];
 
 const DEFAULT_MODULE_FIELD = "human_resource";
@@ -266,6 +270,9 @@ export default function DepartmentCustomFields({
   onChange,
   onFieldsLoaded,
   disabled = false,
+  layout = "default",
+  allowFieldSelection = true,
+  showLabels = true,
 }) {
   const [fields, setFields] = useState([]);
   const [globalSelectedFields, setGlobalSelectedFields] = useState([]);
@@ -307,8 +314,9 @@ export default function DepartmentCustomFields({
     return fields.map((field) => ({
       ...field,
       required: globalRequiredFields.includes(field.slug),
+      isSelected: globalSelectedFields.includes(field.slug),
     }));
-  }, [fields, globalRequiredFields]);
+  }, [fields, globalRequiredFields, globalSelectedFields]);
 
   useEffect(() => {
     if (!loading) {
@@ -645,28 +653,100 @@ export default function DepartmentCustomFields({
 
   if (!fields.length) return null;
 
+  const isBulkEntry = layout === "horizontal-6";
+
   // ==========================================================
   // Render
   // ==========================================================
 
+  if (isBulkEntry) {
+    return (
+      <div className="min-w-0">
+        {allowFieldSelection && (
+          <div className="mb-3 space-y-2">
+            <MultiSelect
+              options={fieldOptions}
+              value={selectedFieldSlugs}
+              onValueChange={handleSelectionChange}
+              placeholder="Select Custom Fields"
+              searchPlaceholder="Search Custom Fields..."
+              disabled={disabled || savingSelection}
+            />
+
+            <p className="text-xs text-muted-foreground">
+              {selectedFieldSlugs.length} custom field(s) selected
+              {savingSelection ? " — Saving..." : ""}
+            </p>
+          </div>
+        )}
+
+        <div className="flex w-max min-w-max items-start gap-3">
+          {fields
+            .filter(
+              (field) =>
+                field?.slug && selectedFieldSlugs.includes(field.slug),
+            )
+            .map((field) => (
+              <div
+                key={field.id}
+                className="w-[180px] shrink-0 space-y-1.5"
+              >
+                {showLabels && (
+                  <label className="block text-xs font-medium">
+                    {field.name || field.label || field.slug}
+                    {globalRequiredFields.includes(field.slug) && (
+                      <span className="ml-1 text-destructive">*</span>
+                    )}
+                  </label>
+                )}
+                <CustomFieldInput
+                  field={{
+                    ...field,
+                    required: globalRequiredFields.includes(field.slug),
+                  }}
+                  value={
+                    Object.prototype.hasOwnProperty.call(
+                      normalizedValues,
+                      field.slug,
+                    )
+                      ? normalizeSavedValue(
+                          field,
+                          normalizedValues[field.slug],
+                        )
+                      : getDefaultValue(field)
+                  }
+                  onChange={(newValue) =>
+                    handleValueChange(field.slug, newValue)
+                  }
+                  disabled={disabled || field.disabled}
+                />
+              </div>
+            ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <Card>
       <CardContent className="space-y-5 pt-5">
-        <div className="space-y-2">
-          <MultiSelect
-            options={fieldOptions}
-            value={selectedFieldSlugs}
-            onValueChange={handleSelectionChange}
-            placeholder="Select Custom Fields"
-            searchPlaceholder="Search Custom Fields..."
-            disabled={disabled || savingSelection}
-          />
+        {allowFieldSelection && (
+          <div className="space-y-2">
+            <MultiSelect
+              options={fieldOptions}
+              value={selectedFieldSlugs}
+              onValueChange={handleSelectionChange}
+              placeholder="Select Custom Fields"
+              searchPlaceholder="Search Custom Fields..."
+              disabled={disabled || savingSelection}
+            />
 
-          <p className="text-xs text-muted-foreground">
-            {selectedFieldSlugs.length} custom field(s) selected
-            {savingSelection ? " — Saving..." : ""}
-          </p>
-        </div>
+            <p className="text-xs text-muted-foreground">
+              {selectedFieldSlugs.length} custom field(s) selected
+              {savingSelection ? " — Saving..." : ""}
+            </p>
+          </div>
+        )}
 
         <div className="row g-3">
           {fields

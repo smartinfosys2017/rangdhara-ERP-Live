@@ -21,12 +21,9 @@ export async function GET(request) {
     // -------------------------------------------------------
 
     if (id) {
-      const sourceId = Number(id);
+      const sourceId = String(id).trim();
 
-      if (
-        !Number.isInteger(sourceId) ||
-        sourceId <= 0
-      ) {
+      if (!sourceId) {
         return NextResponse.json(
           {
             success: false,
@@ -105,17 +102,17 @@ export async function GET(request) {
     ];
 
     const requestedSort =
-      searchParams.get("sort") || "id";
+      searchParams.get("sort") || "name";
 
     const sortField =
       allowedSortFields.includes(requestedSort)
         ? requestedSort
-        : "id";
+        : "name";
 
     const sortDirection =
-      searchParams.get("dir") === "asc"
-        ? "asc"
-        : "desc";
+      searchParams.get("dir") === "desc"
+        ? "desc"
+        : "asc";
 
     // -------------------------------------------------------
     // GET DATA + TOTAL
@@ -277,7 +274,7 @@ export async function PUT(request) {
     }
     const body = await request.json();
 
-    const sourceId = Number(body?.id);
+    const sourceId = body?.id !== undefined && body?.id !== null ? String(body.id).trim() : "";
 
     const name =
       typeof body?.name === "string"
@@ -288,10 +285,7 @@ export async function PUT(request) {
     // VALIDATION
     // -------------------------------------------------------
 
-    if (
-      !Number.isInteger(sourceId) ||
-      sourceId <= 0
-    ) {
+    if (!sourceId) {
       return NextResponse.json(
         {
           success: false,
@@ -430,12 +424,9 @@ export async function DELETE(request) {
       );
     }
 
-    const sourceId = Number(id);
+    const sourceId = String(id).trim();
 
-    if (
-      !Number.isInteger(sourceId) ||
-      sourceId <= 0
-    ) {
+    if (!sourceId) {
       return NextResponse.json(
         {
           success: false,

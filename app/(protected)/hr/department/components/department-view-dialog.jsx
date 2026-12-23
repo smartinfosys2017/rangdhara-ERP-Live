@@ -89,6 +89,20 @@ const formatDepartmentStaff = (department) => {
   return names.length ? names.join(', ') : '-';
 };
 
+const formatAssignedUsers = (department) => {
+  const names = (department?.assignedUsers || [])
+    .map(
+      (user) =>
+        user?.name ||
+        [user?.firstName, user?.lastName].filter(Boolean).join(' ') ||
+        user?.email ||
+        '',
+    )
+    .filter(Boolean);
+
+  return names.length ? names.join(', ') : '-';
+};
+
 // ======================================================
 // REUSABLE FIELD
 // ======================================================
@@ -158,6 +172,15 @@ const DepartmentViewDialog = ({
                 value={department.name}
               />
 
+              {/* PARENT DEPARTMENT */}
+              <ViewField
+                label="Parent Department"
+                value={
+                  department.parentName ||
+                  (department.parentId ? '-' : 'Root (No Parent)')
+                }
+              />
+
               {/* DESCRIPTION */}
               <div className="sm:col-span-2">
                 <ViewField
@@ -195,6 +218,14 @@ const DepartmentViewDialog = ({
                 <ViewField
                   label="Staff"
                   value={formatDepartmentStaff(department)}
+                />
+              </div>
+
+              {/* ASSIGN USERS */}
+              <div className="sm:col-span-2">
+                <ViewField
+                  label="Assign Users"
+                  value={formatAssignedUsers(department)}
                 />
               </div>
 

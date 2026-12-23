@@ -95,12 +95,25 @@ const getDateRange = (from, to) => {
   };
 };
 
+/**
+ * Parse single or comma-separated multi-select query parameters.
+ */
+const parseMultiParam = (searchParams, key) => [
+  ...new Set(
+    searchParams
+      .getAll(key)
+      .flatMap((value) => String(value ?? "").split(","))
+      .map((value) => value.trim())
+      .filter((value) => value && value.toLowerCase() !== "all")
+  ),
+];
+
 const getHolidayWhere = async (searchParams) => {
   const query = searchParams.get("query")?.trim() || "";
   const status = searchParams.get("status") || "all";
 
-  const createdBy = searchParams.get("createdBy")?.trim() || "";
-  const updatedBy = searchParams.get("updatedBy")?.trim() || "";
+  const createdByIds = parseMultiParam(searchParams, "createdBy");
+  const updatedByIds = parseMultiParam(searchParams, "updatedBy");
 
   const fromDateRange = getDateRange(
     searchParams.get("fromDateFrom"),
@@ -229,15 +242,19 @@ const getHolidayWhere = async (searchParams) => {
         ? { updatedAt: updatedRange.range }
         : {}),
 
-      // Created By filter
-      ...(createdBy && createdBy !== "all"
-        ? { createby: createdBy }
-        : {}),
+      // Created By filter (supports single and multi-select)
+      ...(createdByIds.length === 1
+        ? { createby: createdByIds[0] }
+        : createdByIds.length > 1
+          ? { createby: { in: createdByIds } }
+          : {}),
 
-      // Updated By filter
-      ...(updatedBy && updatedBy !== "all"
-        ? { updateby: updatedBy }
-        : {}),
+      // Updated By filter (supports single and multi-select)
+      ...(updatedByIds.length === 1
+        ? { updateby: updatedByIds[0] }
+        : updatedByIds.length > 1
+          ? { updateby: { in: updatedByIds } }
+          : {}),
     },
   };
 };
@@ -397,14 +414,20 @@ export async function GET(request) {
 
     const where = filterResult.where;
 
+    const isExport = searchParams.get("export") === "1";
+
     const [total, holidays] = await Promise.all([
       prisma.holiday.count({ where }),
 
       prisma.holiday.findMany({
         where,
         orderBy: { [sortField]: dir },
-        skip: (page - 1) * limit,
-        take: limit,
+        ...(isExport
+          ? {}
+          : {
+              skip: (page - 1) * limit,
+              take: limit,
+            }),
       }),
     ]);
 
@@ -552,6 +575,7 @@ export async function POST(request) {
         success: true,
         message: "Holiday created successfully.",
         data: holiday,
+        sync: true,
       },
       { status: 201 }
     );

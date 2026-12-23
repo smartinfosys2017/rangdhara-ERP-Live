@@ -1,6 +1,7 @@
 'use client';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { MultiSelect } from '@/components/ui/multi-select';
 import { SelectSearch } from '@/components/ui/select-search';
 import { CURRENCY_OPTIONS, LANGUAGE_OPTIONS } from '../constants';
 import { useCustomerForm } from '../use-customer-form';
@@ -20,15 +21,18 @@ const CompanyPreferences = () => {
       </CardHeader>
       <CardContent className="grid gap-5 lg:py-7.5">
         <FormRow label="Currency">
-          <SelectSearch
-            value={values.defaultCurrency}
-            onValueChange={(v) => setField('defaultCurrency', v)}
+          <MultiSelect
+            value={values.currencies || []}
+            onValueChange={(v) => setField('currencies', v)}
             options={resolvedCurrencies}
             disabled={loading && currencyOptions.length === 0}
             placeholder={
-              loading && currencyOptions.length === 0 ? 'Loading currencies...' : 'Select currency'
+              loading && currencyOptions.length === 0
+                ? 'Loading currencies...'
+                : 'Select currencies'
             }
             searchPlaceholder="Search currency..."
+            showSelectedBelow
           />
         </FormRow>
         <FormRow label="Default Language">

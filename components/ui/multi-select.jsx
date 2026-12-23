@@ -25,6 +25,7 @@ function MultiSelect({
     className,
     maxDisplay = 2,
     title,
+    showSelectedBelow = false,
 }) {
     const [open, setOpen] = React.useState(false);
     const [search, setSearch] = React.useState("");
@@ -121,11 +122,17 @@ function MultiSelect({
         return `${selectedOptions.length} options selected`;
     };
 
+    const selectedSummary = React.useMemo(
+        () => selectedOptions.map((option) => option.label).join(", "),
+        [selectedOptions]
+    );
+
     // ==================================================
     // RENDER
     // ==================================================
 
     return (
+        <div className={showSelectedBelow ? "w-full space-y-1.5" : "w-full"}>
         <PopoverPrimitive.Root
             open={open}
             onOpenChange={(nextOpen) => {
@@ -309,6 +316,12 @@ function MultiSelect({
                 </PopoverPrimitive.Content>
             </PopoverPrimitive.Portal>
         </PopoverPrimitive.Root>
+        {showSelectedBelow && selectedOptions.length > 0 && (
+            <p className="text-xs text-muted-foreground break-words">
+                {selectedSummary}
+            </p>
+        )}
+        </div>
     );
 }
 

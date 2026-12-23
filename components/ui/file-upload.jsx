@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { getDocumentUploadUrl } from "@/lib/document/document-files";
 
 function formatBytes(bytes = 0) {
     if (bytes === 0) return "0 Bytes";
@@ -61,7 +62,9 @@ export function FileUpload({
     label = "Attachments",
     description = "Drag and drop files here or browse",
     showPreview = true,
+    getFinalFilePath,
     className,
+    title,
 }) {
     const inputRef = useRef(null);
     const [isDragging, setIsDragging] = useState(false);
@@ -74,6 +77,11 @@ export function FileUpload({
 
     const updateFiles = (files) => {
         onFilesChange?.(files);
+    };
+
+    const getDisplayPath = (file) => {
+        const finalPath = getFinalFilePath?.(file);
+        return finalPath ? getDocumentUploadUrl(finalPath) : "";
     };
 
     const handleSelectFiles = (fileList) => {
@@ -211,6 +219,7 @@ export function FileUpload({
                             size="sm"
                             disabled={disabled || totalFiles >= maxFiles}
                             onClick={() => inputRef.current?.click()}
+                            title="Upload Files"
                         >
                             Browse Files
                         </Button>
@@ -240,13 +249,20 @@ export function FileUpload({
                     </p>
 
                     {savedFiles.map((item, index) => {
+                        const rawUrl = item.url || item.fileUrl || item.path || "";
+                        const url = rawUrl ? getDocumentUploadUrl(rawUrl) : "";
+
+                        // Full path shown after the file name
+                        const origin =
+                            typeof window !== "undefined" ? window.location.origin : "";
+                        const fullPath = url;
+
                         const name =
                             item.name ||
                             item.fileName ||
                             item.originalName ||
+                            decodeURIComponent((item.path || rawUrl).split("/").pop() || "") ||
                             "Attachment";
-
-                        const url = item.url || item.fileUrl || item.path;
 
                         const Icon = getFileIcon(name);
 
@@ -258,7 +274,7 @@ export function FileUpload({
                                 <Icon className="size-5 shrink-0 text-muted-foreground" />
 
                                 <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-medium truncate">
+                                    <p className="text-sm font-medium truncate" title={name}>
                                         {name}
                                     </p>
 
@@ -267,6 +283,13 @@ export function FileUpload({
                                             {formatBytes(item.size)}
                                         </p>
                                     )}
+
+                                    {fullPath && (
+                                        <p className="text-xs text-muted-foreground whitespace-normal break-all">
+                                            {fullPath}
+                                        </p>
+                                    )}
+
                                 </div>
 
                                 {url && (
@@ -312,15 +335,16 @@ export function FileUpload({
                     {selectedFiles.map((file, index) => {
                         const Icon = getFileIcon(file.name);
                         const isImage = file.type?.startsWith("image/");
+                        const fullPath = getDisplayPath(file);
 
                         return (
                             <div
-                                key={`${file.name}-${file.size}-${file.lastModified}-${index}`}
+                                key={`${file.tempName || file.name}-${index}`}
                                 className="flex items-center gap-3 rounded-md border p-3"
                             >
-                                {showPreview && isImage ? (
+                                {showPreview && isImage && file.previewUrl ? (
                                     <img
-                                        src={URL.createObjectURL(file)}
+                                        src={file.previewUrl}
                                         alt={file.name}
                                         className="size-10 rounded object-cover"
                                     />
@@ -336,6 +360,16 @@ export function FileUpload({
                                     <p className="text-xs text-muted-foreground">
                                         {formatBytes(file.size)}
                                     </p>
+
+                                    {fullPath && (
+                                        <p
+                                            className="text-xs text-muted-foreground whitespace-normal break-all"
+                                            title={fullPath}
+                                        >
+                                            {fullPath}
+                                        </p>
+                                    )}
+
                                 </div>
 
                                 <Button

@@ -246,9 +246,9 @@ model CustomFieldValue {
 }
 
 model Customer {
-  id              String   @id @default(uuid())
-  userId          String?  @unique
-  user            User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  id              String    @id @default(uuid())
+  userId          String?   @unique
+  user            User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
   company         String
   email           String?
   vatNumber       String?
@@ -271,10 +271,12 @@ model Customer {
   shippingState   String?
   shippingZip     String?
   shippingCountry String?
-  groups          String[] @default([])
-  active          Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  groups          String[]  @default([])
+  active          Boolean   @default(true)
+  createby        String?
+  updateby        String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime?
   customFields    Json?
 
   @@index([company])
@@ -352,14 +354,16 @@ model Department {
   id                 String  @id @default(uuid())
   name               String?
   description        String?
+  parentId           String?
   departmentEmail    String?
   departmentMobile   String?
   departmentWhatsapp String?
 
-  roles     UserRole[]
-  staffIds  String[]    @default([])
-  staff     StaffUser[]
-  positions Position[]
+  roles           UserRole[]
+  staffIds        String[]    @default([])
+  assignedUserIds String[]    @default([])
+  staff           StaffUser[]
+  positions       Position[]
 
   enableNameInTicketSection Boolean  @default(false)
   ticketManagementManagers  String[] @default([])
@@ -374,6 +378,7 @@ model Department {
   lastSyncAt   DateTime?
   customFields Json?
 
+  @@index([parentId])
   @@map("Department")
 }
 
@@ -706,6 +711,7 @@ model Unit {
   lastSyncAt   DateTime?
   customFields Json?        @default("{}")
   Production   Production[]
+  payHeads     PayHead[]
 
   @@map("Unit")
 }
@@ -817,11 +823,30 @@ model Country {
   updatedAt    DateTime  @updatedAt
   createby     String?
   updateby     String?
+  states       State[]
 
   @@index([name])
   @@index([isActive])
   @@index([updatedAt])
   @@map("countries")
+}
+
+model State {
+  id        String    @id @default(uuid())
+  name      String    @db.VarChar(150)
+  code      String?   @db.VarChar(20)
+  countryId String
+  country   Country   @relation(fields: [countryId], references: [id], onDelete: Cascade)
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@unique([countryId, name])
+  @@index([countryId])
+  @@index([name])
+  @@index([isActive])
+  @@map("states")
 }
 
 model IssueReceipt {
@@ -1141,6 +1166,112 @@ model Position {
   @@map("position")
 }
 
+model PayHeadType {
+  id                  String    @id @default(uuid())
+  name                String    @db.VarChar(255)
+  description         String?
+  effectOnTotalSalary String    @default("+") @db.VarChar(20)
+  status              Boolean   @default(true)
+  isDefault           Boolean   @default(false)
+  customFields        Json?     @default("{}")
+  createby            String?
+  updateby            String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+  lastSyncAt          DateTime?
+  payHeads            PayHead[]
+
+  @@index([name])
+  @@index([effectOnTotalSalary])
+  @@index([status])
+  @@index([deletedAt])
+  @@index([createdAt])
+  @@map("payhead_type")
+}
+
+model PayHead {
+  id               String    @id @default(uuid())
+  name             String    @db.VarChar(255)
+  payHeadTypeId    String
+  unitId           String
+  payHeadEntryType String    @db.VarChar(50)
+  description      String?
+  status           Boolean   @default(true)
+  customFields     Json?     @default("{}")
+  createby         String?
+  updateby         String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime?
+  lastSyncAt       DateTime?
+
+  payHeadType PayHeadType @relation(fields: [payHeadTypeId], references: [id], onDelete: Restrict)
+  unit        Unit        @relation(fields: [unitId], references: [id], onDelete: Restrict)
+
+  @@index([name])
+  @@index([payHeadTypeId])
+  @@index([unitId])
+  @@index([payHeadEntryType])
+  @@index([status])
+  @@index([deletedAt])
+  @@index([createdAt])
+  @@map("payhead")
+}
+
+model AttendanceEntryType {
+  id                String                    @id @default(uuid())
+  name              String                    @db.VarChar(255)
+  description       String?
+  effectOnSalary    String?                   @db.VarChar(20)
+  approved          Float?
+  unapproved        Float?
+  status            Boolean                   @default(true)
+  customFields      Json?                     @default("{}")
+  createby          String?
+  updateby          String?
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+  deletedAt         DateTime?
+  lastSyncAt        DateTime?
+  attendanceEntries EmployeeAttendanceEntry[]
+
+  @@index([name])
+  @@index([effectOnSalary])
+  @@index([status])
+  @@index([deletedAt])
+  @@index([createdAt])
+  @@map("attendance_entry_type")
+}
+
+model EmployeeAttendanceEntry {
+  id           String    @id @default(uuid())
+  employeeId   String
+  entryTypeId  String
+  entryDate    DateTime  @db.Date
+  entryTime    String?   @db.VarChar(10)
+  comment      String?
+  status       String    @default("Approved") @db.VarChar(20)
+  customFields Json?     @default("{}")
+  createby     String?
+  updateby     String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+  lastSyncAt   DateTime?
+
+  employee  Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  entryType AttendanceEntryType @relation(fields: [entryTypeId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId])
+  @@index([entryTypeId])
+  @@index([entryDate])
+  @@index([status])
+  @@index([deletedAt])
+  @@index([createdAt])
+  @@map("employee_attendance_entry")
+}
+
 model ChecklistItem {
   id               String            @id @default(uuid())
   itemName         String            @db.VarChar(255)
@@ -1209,14 +1340,15 @@ model Employee {
   createby           String?
   updateby           String?
   // Timestamps
-  createdAt          DateTime              @default(now())
-  updatedAt          DateTime              @updatedAt
-  isTrashed          Boolean               @default(false)
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+  isTrashed          Boolean                   @default(false)
   customFields       Json?
   // Employee Detail Relations
   familyDetail       EmployeeFamilyDetail?
   professionalDetail ProfessionalDetail?
   checklistDetails   ChecklistDetail[]
+  attendanceEntries  EmployeeAttendanceEntry[]
 
   @@index([firstName])
   @@index([lastName])
@@ -1898,6 +2030,8 @@ model DocumentVersion {
   attachments Json    @default("[]")
   isCurrent   Boolean @default(false)
 
+  reminder DocumentReminder?
+
   createby   String?
   updateby   String?
   createdAt  DateTime  @default(now())
@@ -1911,6 +2045,61 @@ model DocumentVersion {
   @@index([isCurrent])
   @@index([deletedAt])
   @@map("document_versions")
+}
+
+enum ReminderRepeat {
+  DAILY
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  HALF_YEARLY
+  YEARLY
+}
+
+model DocumentReminder {
+  id                String          @id @default(uuid())
+  documentVersionId String          @unique
+  version           DocumentVersion @relation(fields: [documentVersionId], references: [id], onDelete: Cascade)
+
+  subject      String  @db.VarChar(255)
+  message      String  @db.Text
+  sendEmail    Boolean @default(false)
+  sendSms      Boolean @default(false)
+  sendWhatsapp Boolean @default(false)
+
+  remindAt    DateTime[]      @default([])
+  repeatEvery ReminderRepeat? // null = no repeat
+  startDate   DateTime        @db.Date
+  endDate     DateTime?       @db.Date
+  daysBefore  Int[]           @default([])
+
+  logs DocumentReminderLog[]
+
+  createby   String?
+  updateby   String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime?
+  deletedAt  DateTime?
+  lastSyncAt DateTime?
+
+  @@index([deletedAt])
+  @@map("document_reminders")
+}
+
+model DocumentReminderLog {
+  id         String           @id @default(uuid())
+  reminderId String
+  reminder   DocumentReminder @relation(fields: [reminderId], references: [id], onDelete: Cascade)
+
+  channel      String    @db.VarChar(20) // EMAIL, SMS, WHATSAPP
+  recipient    String    @db.VarChar(255)
+  scheduledFor DateTime
+  sentAt       DateTime?
+  error        String?   @db.Text
+  createdAt    DateTime  @default(now())
+
+  @@unique([reminderId, scheduledFor, channel, recipient])
+  @@map("document_reminder_logs")
 }
 
 model Report {
@@ -1929,11 +2118,62 @@ model Report {
   createby      String?
   updateby      String?
   createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  updatedAt     DateTime?
   deletedAt     DateTime?
   lastSyncAt    DateTime?
 
   @@index([moduleName, createby])
   @@index([deletedAt])
   @@map("Report")
+}
+
+model RequisitionSlip {
+  id                 String                @id @default(uuid()) @db.VarChar(36)
+  requisitionNumber  String                @unique @db.VarChar(100)
+  requisitionDate    DateTime
+  departmentId       String                @db.VarChar(36)
+  purpose            String?               @db.Text
+  deliveryWithinDays Int                   @default(0)
+  remarks            String?               @db.Text
+  status             Boolean               @default(true)
+  approvalStatus     String                @default("PENDING") @db.VarChar(30)
+  createby           String?
+  updateby           String?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime?             @updatedAt
+  deletedAt          DateTime?
+  lastSyncAt         DateTime?
+  customFields       Json?                 @default("{}")
+  items              RequisitionSlipItem[]
+
+  @@index([requisitionDate])
+  @@index([departmentId])
+  @@index([approvalStatus])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("RequisitionSlip")
+}
+
+model RequisitionSlipItem {
+  id                String          @id @default(uuid()) @db.VarChar(36)
+  requisitionSlipId String          @db.VarChar(36)
+  itemGroupId       String          @db.VarChar(36)
+  itemMasterId      String          @db.VarChar(36)
+  itemConditionId   String?         @db.VarChar(36)
+  itemBrandId       String?         @db.VarChar(36)
+  qty               Decimal         @default(0) @db.Decimal(18, 4)
+  unitId            String          @db.VarChar(36)
+  displayQuantities Json?           @db.JsonB
+  remarks           String?         @db.Text
+  sortOrder         Int             @default(0)
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime?       @updatedAt
+  deletedAt         DateTime?
+  requisitionSlip   RequisitionSlip @relation(fields: [requisitionSlipId], references: [id], onDelete: Cascade)
+
+  @@index([requisitionSlipId])
+  @@index([itemGroupId])
+  @@index([itemMasterId])
+  @@index([itemBrandId])
+  @@map("RequisitionSlipItem")
 }

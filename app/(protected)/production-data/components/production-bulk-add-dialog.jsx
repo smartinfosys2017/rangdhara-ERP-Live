@@ -1,18 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { RiRefreshLine } from "@remixicon/react";
+import { RiRefreshLine, RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
 import { toast } from "sonner";
 import { format } from "date-fns";
-import {
-    CalendarDays,
-    Check,
-    ChevronsUpDown,
-    Search,
-    Plus,
-    Minus,
-    X,
-} from "lucide-react";
+import { CalendarDays, Plus, X } from "lucide-react";
 
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -32,22 +24,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import {
-    ScrollArea,
-    ScrollBar,
-} from "@/components/ui/scroll-area";
+import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { MultiSelect } from "@/components/ui/multi-select";
-
-import {
-    RiCheckboxCircleFill,
-    RiErrorWarningFill,
-} from "@remixicon/react";
-
-import {
-    Alert,
-    AlertIcon,
-    AlertTitle,
-} from "@/components/ui/alert";
+import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { SelectSearch } from "@/components/ui/select-search";
 import ProductionCustomFields, {
     validateRequiredCustomFields,
@@ -69,12 +49,12 @@ const API = {
 // HELPERS
 // ======================================================
 
+// Default production date is yesterday.
 const getToday = () => {
     const date = new Date();
     date.setDate(date.getDate() - 1);
     return format(date, "yyyy-MM-dd");
 };
-
 
 const createEntry = (previous = null) => ({
     rowId: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -93,15 +73,11 @@ const createEntry = (previous = null) => ({
     customFields: {},
 });
 
-const isPristineEntry = (entry) =>
-    !entry.shiftId &&
-    !entry.machineId &&
-    !entry.itemId &&
-    entry.productionQuantity === "" &&
-    !String(entry.remarks || "").trim() &&
-    !(entry.departmentIds || []).length &&
-    !(entry.staffIds || []).length &&
-    !Object.keys(entry.customFields || {}).length;
+const omitKey = (object, key) => {
+    const next = { ...object };
+    delete next[key];
+    return next;
+};
 
 const getResponseList = (result) => {
     if (Array.isArray(result)) return result;
@@ -116,6 +92,8 @@ const getResponseList = (result) => {
     return [];
 };
 
+const toArray = (value) => (Array.isArray(value) ? value : []);
+
 const getItemId = (item) =>
     item?.id || item?.ItemMasterid || item?.itemId || "";
 
@@ -123,11 +101,7 @@ const getItemName = (item) =>
     item?.ItemName || item?.itemName || item?.name || "";
 
 const getItemUnitId = (item) =>
-    item?.Unitid ||
-    item?.unitId ||
-    item?.unit?.id ||
-    item?.Unit?.id ||
-    "";
+    item?.Unitid || item?.unitId || item?.unit?.id || item?.Unit?.id || "";
 
 const getItemUnitLabel = (item, units = []) => {
     const unitId = getItemUnitId(item);
@@ -138,47 +112,31 @@ const getItemUnitLabel = (item, units = []) => {
         item?.Unit ||
         null;
 
-    const unitName =
-        unit?.unitName ||
-        item?.unitName ||
-        item?.UnitName ||
-        "";
-
-    const abbreviation =
-        unit?.abbreviation ||
-        item?.unitAbbreviation ||
-        item?.abbreviation ||
-        "";
-
-    if (unitName && abbreviation) {
-        return `(${abbreviation})`;
-    }
-
-    return unitName || abbreviation || "";
+    return {
+        unitName:
+            unit?.unitName ||
+            item?.unitName ||
+            item?.UnitName ||
+            "",
+        abbreviation:
+            unit?.abbreviation ||
+            item?.unitAbbreviation ||
+            item?.abbreviation ||
+            "",
+    };
 };
 
-const getItemDisplayUnits = (item, units = []) => {
-    const displayUnitIds = Array.isArray(item?.DisplayUnitids)
-        ? item.DisplayUnitids
-        : [];
+const getDisplayUnitLabel = (unit) => ({
+    unitName: unit?.unitName || "",
+    abbreviation: unit?.abbreviation || "",
+});
 
-    return displayUnitIds
-        .map((id) =>
-            units.find((unit) => String(unit.id) === String(id))
-        )
+const getItemDisplayUnits = (item, units = []) =>
+    toArray(item?.DisplayUnitids)
+        .map((id) => units.find((unit) => String(unit.id) === String(id)))
         .filter(Boolean);
-};
 
-const getDisplayUnitLabel = (unit) => {
-    const name = unit?.unitName || "";
-    const abbreviation = unit?.abbreviation || "";
-
-    if (name && abbreviation) return `(${abbreviation})`;
-    return name || abbreviation;
-};
-
-const normalizeText = (value) =>
-    String(value || "").trim().toLowerCase();
+const normalizeText = (value) => String(value || "").trim().toLowerCase();
 
 const machineHasItem = (machine, item) => {
     const itemId = String(getItemId(item));
@@ -188,12 +146,10 @@ const machineHasItem = (machine, item) => {
         const selectedItem = String(detail.Selecteditem || "").trim();
 
         return (
-            selectedItem === itemId ||
-            normalizeText(selectedItem) === itemName
+            selectedItem === itemId || normalizeText(selectedItem) === itemName
         );
     });
 };
-
 
 const getMachineDepartmentIds = (machine) =>
     Array.isArray(machine?.departmentIds)
@@ -201,9 +157,14 @@ const getMachineDepartmentIds = (machine) =>
         : [];
 
 const getMachineStaffIds = (machine) =>
-    Array.isArray(machine?.staffIds)
-        ? machine.staffIds.map(String)
-        : [];
+    Array.isArray(machine?.staffIds) ? machine.staffIds.map(String) : [];
+
+const normalizeMachine = (machine) => ({
+    ...machine,
+    departmentIds: getMachineDepartmentIds(machine),
+    staffIds: getMachineStaffIds(machine),
+    itemDetails: toArray(machine.itemDetails),
+});
 
 const fetchJson = async (url, key) => {
     const response = await fetch(url, {
@@ -230,8 +191,9 @@ const fetchJson = async (url, key) => {
 };
 
 const capitalizeWords = (value = "") =>
-    String(value).replace(/(^|\s)([a-z])/g, (_, space, char) =>
-        `${space}${char.toUpperCase()}`,
+    String(value).replace(
+        /(^|\s)([a-z])/g,
+        (_, space, char) => `${space}${char.toUpperCase()}`,
     );
 
 const formatShiftTime = (value) => {
@@ -242,17 +204,14 @@ const formatShiftTime = (value) => {
     if (!match) return String(value);
 
     const hours = Number(match[1]);
-    const minutes = match[2];
     const period = hours >= 12 ? "PM" : "AM";
     const hour12 = hours % 12 || 12;
 
-    return `${String(hour12).padStart(2, "0")}:${minutes} ${period}`;
+    return `${String(hour12).padStart(2, "0")}:${match[2]} ${period}`;
 };
 
 const getShiftLabel = (shift) =>
-    `${shift?.name || ""} (${formatShiftTime(
-        shift?.inTime,
-    )} - ${formatShiftTime(shift?.outTime)})`;
+    `${shift?.name || ""} (${formatShiftTime(shift?.inTime)} - ${formatShiftTime(shift?.outTime)})`;
 
 const getDepartmentName = (department) =>
     department?.name ||
@@ -266,16 +225,16 @@ const getStaffName = (staff, positions = []) => {
         `Staff #${staff?.id}`;
 
     const position = positions.find(
-        (item) => String(item.id) === String(staff?.positionId)
+        (item) => String(item.id) === String(staff?.positionId),
     );
 
-    const designation =
-        position?.positionName ||
-        position?.name ||
-        "";
+    const designation = position?.positionName || position?.name || "";
 
     return designation ? `${name} (${designation})` : name;
 };
+
+const toLocalDate = (value) =>
+    value ? new Date(`${value.slice(0, 10)}T00:00:00`) : undefined;
 
 // ======================================================
 // TOASTS
@@ -315,184 +274,30 @@ const showErrorToast = (message) => {
 };
 
 // ======================================================
-// SEARCHABLE DROPDOWN
+// REFRESH BUTTON (defined once, outside the component,
+// so it is not re-created on every render)
 // ======================================================
 
-function SearchableDropdown({
-    label,
-    placeholder,
-    searchPlaceholder,
-    value,
-    options,
-    getOptionId,
-    getOptionLabel,
-    getOptionDescription,
-    onChange,
-    disabled,
-    loading,
-    error,
-    invalid = false,
-}) {
-    const [open, setOpen] = useState(false);
-    const [search, setSearch] = useState("");
-
-    const filteredOptions = useMemo(() => {
-        const query = search.trim().toLowerCase();
-
-        if (!query) return options;
-
-        return options.filter((option) => {
-            const optionLabel = String(getOptionLabel(option) || "");
-            const description = String(
-                getOptionDescription?.(option) || "",
-            );
-
-            return `${optionLabel} ${description}`
-                .toLowerCase()
-                .includes(query);
-        });
-    }, [options, search, getOptionLabel, getOptionDescription]);
-
-    const selected = options.find(
-        (option) =>
-            String(getOptionId(option)) === String(value),
-    );
-
+function RefreshButton({ disabled, spinning, onClick }) {
     return (
-        <div className="min-w-0 space-y-1.5">
-            {/* <label className="block text-xs font-medium">
-                {toTitleCase(label)}{" "}
-                <span className="text-destructive">*</span>
-            </label> */}
-
-            <Popover
-                open={open}
-                onOpenChange={(nextOpen) => {
-                    setOpen(nextOpen);
-                    if (!nextOpen) setSearch("");
-                }}
-            >
-                <PopoverTrigger asChild>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        role="combobox"
-                        title={
-                            selected
-                                ? getOptionLabel(selected)
-                                : placeholder
-                        }
-                        aria-expanded={open}
-                        disabled={disabled || loading}
-                        className={`h-9 w-full justify-between px-2.5 text-xs font-normal ${invalid
-                            ? "border-destructive"
-                            : ""
-                            }`}
-                    >
-                        <span className="min-w-0 flex-1 truncate text-left">
-                            {loading
-                                ? "Loading..."
-                                : selected
-                                    ? capitalizeWords(
-                                        getOptionLabel(selected) || "",
-                                    )
-                                    : placeholder}
-                        </span>
-
-                        <ChevronsUpDown className="ml-1 size-3.5 shrink-0 opacity-50" />
-                    </Button>
-                </PopoverTrigger>
-
-                <PopoverContent
-                    align="start"
-                    className="w-[var(--radix-popover-trigger-width)] p-0"
-                >
-                    <div className="flex items-center border-b px-3">
-                        <Search className="mr-2 size-4 shrink-0 text-muted-foreground" />
-
-                        <Input
-                            value={search}
-                            onChange={(event) =>
-                                setSearch(event.target.value)
-                            }
-                            placeholder={searchPlaceholder}
-                            className="h-10 border-0 shadow-none focus-visible:ring-0"
-                        />
-                    </div>
-
-                    <div className="max-h-56 overflow-y-auto overscroll-contain">
-                        <div className="p-1">
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    onChange("");
-                                    setOpen(false);
-                                    setSearch("");
-                                }}
-                                className="flex w-full items-center justify-between rounded-sm px-3 py-2 text-left text-sm hover:bg-accent"
-                            >
-                                <span className="text-muted-foreground">
-                                    {placeholder}
-                                </span>
-
-                                <Check
-                                    className={`size-4 ${!value
-                                        ? "opacity-100"
-                                        : "opacity-0"
-                                        }`}
-                                />
-                            </button>
-
-                            {filteredOptions.length > 0 ? (
-                                filteredOptions.map((option) => {
-                                    const optionId = getOptionId(option);
-
-                                    return (
-                                        <button
-                                            key={optionId}
-                                            type="button"
-                                            title={getOptionLabel(option) || ""}
-                                            onClick={() => {
-                                                onChange(String(optionId));
-                                                setOpen(false);
-                                                setSearch("");
-                                            }}
-                                            className="flex w-full items-center justify-between gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent"
-                                        >
-                                            <span className="min-w-0 flex-1 truncate">
-                                                {capitalizeWords(
-                                                    getOptionLabel(option) || "",
-                                                )}
-                                            </span>
-
-                                            <Check
-                                                className={`size-4 shrink-0 ${String(value) ===
-                                                    String(optionId)
-                                                    ? "opacity-100"
-                                                    : "opacity-0"
-                                                    }`}
-                                            />
-                                        </button>
-                                    );
-                                })
-                            ) : (
-                                <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                                    No options found.
-                                </p>
-                            )}
-                        </div>
-                    </div>
-                </PopoverContent>
-            </Popover>
-
-            {error && (
-                <p className="text-xs text-destructive">{error}</p>
-            )}
-        </div>
+        <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 shrink-0"
+            disabled={disabled}
+            onClick={onClick}
+            title="Refresh options"
+        >
+            <RiRefreshLine
+                className={`size-4 ${spinning ? "animate-spin" : ""}`}
+            />
+        </Button>
     );
 }
 
-const PRODUCTION_ROW_MIN_HEIGHT = 70;
+const errorBorder = (invalid) => (invalid ? "!border-destructive" : "");
+
 // ======================================================
 // COMPONENT
 // ======================================================
@@ -502,15 +307,14 @@ export default function ProductionBulkAddDialog({
     closeDialog,
     onSuccess,
 }) {
-
     const [entries, setEntries] = useState(() => [createEntry()]);
 
     const [errors, setErrors] = useState({});
     const [saveErrors, setSaveErrors] = useState({});
     const [saving, setSaving] = useState(false);
     const [loadingDropdowns, setLoadingDropdowns] = useState(false);
-    const [positions, setPositions] = useState([]);
 
+    const [positions, setPositions] = useState([]);
     const [shifts, setShifts] = useState([]);
     const [machines, setMachines] = useState([]);
     const [items, setItems] = useState([]);
@@ -522,12 +326,39 @@ export default function ProductionBulkAddDialog({
     const [refreshing, setRefreshing] = useState({});
     const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
 
+    // ======================================================
+    // FAST LOOKUPS
+    // ======================================================
+
+    const itemsById = useMemo(
+        () => new Map(items.map((item) => [String(getItemId(item)), item])),
+        [items],
+    );
+
+    const machinesById = useMemo(
+        () => new Map(machines.map((machine) => [String(machine.id), machine])),
+        [machines],
+    );
+
+    const shiftsById = useMemo(
+        () => new Map(shifts.map((shift) => [String(shift.id), shift])),
+        [shifts],
+    );
+
+    // ======================================================
+    // DROPDOWN LOADING
+    // ======================================================
+
+    const applyDropdownData = useCallback((data = {}) => {
+        setShifts(toArray(data.shifts));
+        setMachines(toArray(data.machines).map(normalizeMachine));
+        setItems(toArray(data.items));
+        setUnits(toArray(data.units));
+    }, []);
+
     const refreshDropdown = useCallback(async (key, loadFunction) => {
         try {
-            setRefreshing((prev) => ({
-                ...prev,
-                [key]: true,
-            }));
+            setRefreshing((prev) => ({ ...prev, [key]: true }));
 
             await loadFunction();
 
@@ -536,14 +367,11 @@ export default function ProductionBulkAddDialog({
             console.error(`REFRESH ${key} ERROR:`, error);
             showErrorToast(error?.message || "Failed to refresh dropdown.");
         } finally {
-            setRefreshing((prev) => ({
-                ...prev,
-                [key]: false,
-            }));
+            setRefreshing((prev) => ({ ...prev, [key]: false }));
         }
     }, []);
 
-    const loadAllDropdowns = async () => {
+    const loadAllDropdowns = useCallback(async () => {
         const [dropdownResult, departmentResult, positionResult] =
             await Promise.all([
                 fetchJson(API.dropdowns, "production dropdowns"),
@@ -551,46 +379,23 @@ export default function ProductionBulkAddDialog({
                 fetchJson(API.positions, "positions"),
             ]);
 
-        const data = dropdownResult?.data || {};
-
-        setShifts(Array.isArray(data.shifts) ? data.shifts : []);
-        setMachines(Array.isArray(data.machines) ? data.machines : []);
-        setItems(Array.isArray(data.items) ? data.items : []);
-        setUnits(Array.isArray(data.units) ? data.units : []);
-
+        applyDropdownData(dropdownResult?.data);
         setDepartments(getResponseList(departmentResult));
         setPositions(getResponseList(positionResult));
-    };
-    const RefreshButton = ({ dropdownKey, loadFunction }) => (
-        <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-8 shrink-0"
-            disabled={
-                loadingDropdowns ||
-                refreshing[dropdownKey] ||
-                (dropdownKey === "all" && Object.values(refreshing).some(Boolean))
-            }
-            onClick={() => refreshDropdown(dropdownKey, loadFunction)}
-            title="Refresh options"
-        >
-            <RiRefreshLine
-                className={`size-4 ${refreshing[dropdownKey] ? "animate-spin" : ""
-                    }`}
-            />
-        </Button>
-    );
+    }, [applyDropdownData]);
+
+    const refreshDisabled =
+        loadingDropdowns || Object.values(refreshing).some(Boolean);
+
+    // ======================================================
+    // OPTIONS
+    // ======================================================
+
     const shiftOptions = useMemo(
         () =>
             shifts.map((shift) => {
                 const label = getShiftLabel(shift);
-
-                return {
-                    value: String(shift.id),
-                    label,
-                    title: label,
-                };
+                return { value: String(shift.id), label, title: label };
             }),
         [shifts],
     );
@@ -599,57 +404,61 @@ export default function ProductionBulkAddDialog({
         () =>
             items.map((item) => {
                 const label = getItemName(item);
-
-                return {
-                    value: String(getItemId(item)),
-                    label,
-                    title: label,
-                };
+                return { value: String(getItemId(item)), label, title: label };
             }),
         [items],
     );
-    const selectedDisplayUnits = useMemo(() => {
-        const selectedUnits = new Map();
 
-        entries.forEach((entry) => {
-            const selectedItem = items.find(
-                (item) => String(getItemId(item)) === String(entry.itemId)
-            );
-
-            getItemDisplayUnits(selectedItem, units).forEach((unit) => {
-                selectedUnits.set(String(unit.id), unit);
-            });
-        });
-
-        return [...selectedUnits.values()];
-    }, [entries, items, units]);
     const machineOptions = useMemo(
         () =>
             machines.map((machine) => {
                 const label = `${machine.machineName || ""} - ${machine.machineNumber || ""}`;
-
-                return {
-                    value: String(machine.id),
-                    label,
-                    title: label,
-                };
+                return { value: String(machine.id), label, title: label };
             }),
         [machines],
     );
 
+    const departmentOptions = useMemo(
+        () =>
+            departments.map((department) => ({
+                label: capitalizeWords(getDepartmentName(department)),
+                value: String(department.id),
+            })),
+        [departments],
+    );
+
+    const selectedDisplayUnits = useMemo(() => {
+        const selectedUnits = new Map();
+
+        entries.forEach((entry) => {
+            getItemDisplayUnits(itemsById.get(String(entry.itemId)), units).forEach(
+                (unit) => selectedUnits.set(String(unit.id), unit),
+            );
+        });
+
+        return [...selectedUnits.values()];
+    }, [entries, itemsById, units]);
+
+    const visibleCustomFields = useMemo(
+        () => customFieldDefinitions.filter((field) => field?.slug),
+        [customFieldDefinitions],
+    );
+
     // ======================================================
-    // INITIALIZE
+    // RESET
     // ======================================================
 
-    useEffect(() => {
-        if (!open) return;
-
-        setErrors({});
+    const resetForm = useCallback(() => {
         setEntries([createEntry()]);
+        setErrors({});
         setSaveErrors({});
         setStaffByEntry({});
         setLoadingStaffByEntry({});
-    }, [open]);
+    }, []);
+
+    useEffect(() => {
+        if (open) resetForm();
+    }, [open, resetForm]);
 
     // ======================================================
     // LOAD DROPDOWNS
@@ -674,9 +483,7 @@ export default function ProductionBulkAddDialog({
                 if (cancelled) return;
 
                 if (departmentResult.status === "fulfilled") {
-                    setDepartments(
-                        getResponseList(departmentResult.value),
-                    );
+                    setDepartments(getResponseList(departmentResult.value));
                 } else {
                     console.error(
                         "PRODUCTION DEPARTMENTS ERROR:",
@@ -684,40 +491,19 @@ export default function ProductionBulkAddDialog({
                     );
                     setDepartments([]);
                 }
+
                 if (positionResult.status === "fulfilled") {
                     setPositions(getResponseList(positionResult.value));
                 } else {
-                    console.error("PRODUCTION POSITIONS ERROR:", positionResult.reason);
+                    console.error(
+                        "PRODUCTION POSITIONS ERROR:",
+                        positionResult.reason,
+                    );
                     setPositions([]);
                 }
 
                 if (dropdownResult.status === "fulfilled") {
-                    const data = dropdownResult.value?.data || {};
-                    setShifts(
-                        Array.isArray(data.shifts) ? data.shifts : [],
-                    );
-                    setMachines(
-                        (Array.isArray(data?.machines) ? data.machines : []).map(
-                            (machine) => ({
-                                ...machine,
-                                departmentIds: Array.isArray(machine.departmentIds)
-                                    ? machine.departmentIds.map(String)
-                                    : [],
-                                staffIds: Array.isArray(machine.staffIds)
-                                    ? machine.staffIds.map(String)
-                                    : [],
-                                itemDetails: Array.isArray(machine.itemDetails)
-                                    ? machine.itemDetails
-                                    : [],
-                            })
-                        )
-                    );
-                    setItems(
-                        Array.isArray(data.items) ? data.items : [],
-                    );
-                    setUnits(
-                        Array.isArray(data.units) ? data.units : [],
-                    );
+                    applyDropdownData(dropdownResult.value?.data);
                 } else {
                     console.error(
                         "PRODUCTION DROPDOWNS ERROR:",
@@ -729,10 +515,7 @@ export default function ProductionBulkAddDialog({
                         "Failed to load dropdowns.",
                     );
 
-                    setShifts([]);
-                    setMachines([]);
-                    setItems([]);
-                    setUnits([]);
+                    applyDropdownData({});
                 }
             } finally {
                 if (!cancelled) setLoadingDropdowns(false);
@@ -744,17 +527,14 @@ export default function ProductionBulkAddDialog({
         return () => {
             cancelled = true;
         };
-    }, [open]);
+    }, [open, applyDropdownData]);
 
     // ======================================================
     // LOAD STAFF INDEPENDENTLY FOR EACH ENTRY
     // ======================================================
 
     const staffRequestKey = entries
-        .map(
-            (entry) =>
-                `${entry.rowId}:${entry.departmentIds.join(",")}`,
-        )
+        .map((entry) => `${entry.rowId}:${entry.departmentIds.join(",")}`)
         .join("|");
 
     useEffect(() => {
@@ -762,34 +542,27 @@ export default function ProductionBulkAddDialog({
 
         let cancelled = false;
 
+        const setRowLoading = (rowId, value) =>
+            setLoadingStaffByEntry((prev) => ({ ...prev, [rowId]: value }));
+
+        const setRowStaff = (rowId, list) =>
+            setStaffByEntry((prev) => ({ ...prev, [rowId]: list }));
+
         const loadStaffForEntries = async () => {
             const requests = entries.map(async (entry) => {
                 const departmentKey = entry.departmentIds.join(",");
 
                 if (!departmentKey) {
-                    setStaffByEntry((prev) => ({
-                        ...prev,
-                        [entry.rowId]: [],
-                    }));
-
-                    setLoadingStaffByEntry((prev) => ({
-                        ...prev,
-                        [entry.rowId]: false,
-                    }));
-
+                    setRowStaff(entry.rowId, []);
+                    setRowLoading(entry.rowId, false);
                     return;
                 }
 
-                setLoadingStaffByEntry((prev) => ({
-                    ...prev,
-                    [entry.rowId]: true,
-                }));
+                setRowLoading(entry.rowId, true);
 
                 try {
                     const result = await fetchJson(
-                        `${API.staff}&departmentIds=${encodeURIComponent(
-                            departmentKey,
-                        )}`,
+                        `${API.staff}&departmentIds=${encodeURIComponent(departmentKey)}`,
                         "staff",
                     );
 
@@ -797,54 +570,35 @@ export default function ProductionBulkAddDialog({
 
                     const list = getResponseList(result);
 
-                    setStaffByEntry((prev) => ({
-                        ...prev,
-                        [entry.rowId]: list,
-                    }));
+                    setRowStaff(entry.rowId, list);
 
-                    const validIds = new Set(
-                        list.map((staff) => String(staff.id)),
-                    );
+                    const validIds = new Set(list.map((staff) => String(staff.id)));
 
                     setEntries((prev) =>
-                        prev.map((current) => {
-                            if (current.rowId !== entry.rowId) {
-                                return current;
-                            }
-
-                            const staffIds = current.staffIds.filter(
-                                (id) => validIds.has(String(id)),
-                            );
-
-                            return {
-                                ...current,
-                                staffIds,
-                            };
-                        }),
+                        prev.map((current) =>
+                            current.rowId === entry.rowId
+                                ? {
+                                    ...current,
+                                    staffIds: current.staffIds.filter((id) =>
+                                        validIds.has(String(id)),
+                                    ),
+                                }
+                                : current,
+                        ),
                     );
                 } catch (error) {
                     if (cancelled) return;
 
-                    console.error(
-                        "PRODUCTION STAFF ERROR:",
-                        error,
-                    );
+                    console.error("PRODUCTION STAFF ERROR:", error);
 
                     showErrorToast(
-                        error.message || "Failed to load staff for the selected departments.",
+                        error.message ||
+                        "Failed to load staff for the selected departments.",
                     );
 
-                    setStaffByEntry((prev) => ({
-                        ...prev,
-                        [entry.rowId]: [],
-                    }));
+                    setRowStaff(entry.rowId, []);
                 } finally {
-                    if (!cancelled) {
-                        setLoadingStaffByEntry((prev) => ({
-                            ...prev,
-                            [entry.rowId]: false,
-                        }));
-                    }
+                    if (!cancelled) setRowLoading(entry.rowId, false);
                 }
             });
 
@@ -856,45 +610,39 @@ export default function ProductionBulkAddDialog({
         return () => {
             cancelled = true;
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, staffRequestKey]);
 
     // ======================================================
-    // DROPDOWN OPTIONS
+    // ENTRY STATE HELPERS
     // ======================================================
 
-    const departmentOptions = useMemo(
-        () =>
-            departments.map((department) => ({
-                label: capitalizeWords(
-                    getDepartmentName(department),
-                ),
-                value: String(department.id),
-            })),
-        [departments],
-    );
+    const clearSaveError = useCallback((rowId) => {
+        setSaveErrors((prev) => omitKey(prev, rowId));
+    }, []);
 
-    const updateEntry = (rowId, field, value) => {
-        const updatedEntries = entries.map((entry) =>
-            entry.rowId === rowId
-                ? { ...entry, [field]: value }
-                : entry
-        );
-
-        setEntries(updatedEntries);
-
+    const clearRowFieldErrors = useCallback((rowId, fields) => {
         setErrors((prev) => ({
             ...prev,
             [rowId]: {
                 ...(prev[rowId] || {}),
-                [field]: "",
+                ...Object.fromEntries(fields.map((field) => [field, ""])),
             },
         }));
+    }, []);
 
-        setSaveErrors((prev) => {
-            const next = { ...prev };
-            delete next[rowId];
-            return next;
-        });
+    const patchEntry = useCallback((rowId, patch) => {
+        setEntries((prev) =>
+            prev.map((entry) =>
+                entry.rowId === rowId ? { ...entry, ...patch } : entry,
+            ),
+        );
+    }, []);
+
+    const updateEntry = (rowId, field, value) => {
+        patchEntry(rowId, { [field]: value });
+        clearRowFieldErrors(rowId, [field]);
+        clearSaveError(rowId);
     };
 
     const updateDisplayQuantity = (rowId, unitId, value) => {
@@ -908,33 +656,38 @@ export default function ProductionBulkAddDialog({
                             [String(unitId)]: value,
                         },
                     }
-                    : entry
-            )
+                    : entry,
+            ),
         );
 
-        setSaveErrors((prev) => {
-            const next = { ...prev };
-            delete next[rowId];
-            return next;
-        });
+        clearSaveError(rowId);
     };
 
     // Add new row with previous date and shift
     const addEntryAfter = (rowId) => {
         setEntries((prev) => {
-            const index = prev.findIndex(
-                (entry) => entry.rowId === rowId
-            );
+            const index = prev.findIndex((entry) => entry.rowId === rowId);
 
             if (index === -1) return prev;
 
-            const previous = prev[index];
             const next = [...prev];
-
-            next.splice(index + 1, 0, createEntry(previous));
+            next.splice(index + 1, 0, createEntry(prev[index]));
 
             return next;
         });
+    };
+
+    // Reset individual entry
+    const clearEntry = (rowId) => {
+        setEntries((prev) =>
+            prev.map((entry) =>
+                entry.rowId === rowId ? { ...createEntry(), rowId } : entry,
+            ),
+        );
+
+        setErrors((prev) => omitKey(prev, rowId));
+        clearSaveError(rowId);
+        setStaffByEntry((prev) => ({ ...prev, [rowId]: [] }));
     };
 
     // Remove entry
@@ -944,55 +697,15 @@ export default function ProductionBulkAddDialog({
             return;
         }
 
-        setEntries((prev) =>
-            prev.filter((entry) => entry.rowId !== rowId)
+        setEntries((prev) => prev.filter((entry) => entry.rowId !== rowId));
+
+        [setErrors, setSaveErrors, setStaffByEntry, setLoadingStaffByEntry].forEach(
+            (setter) => setter((prev) => omitKey(prev, rowId)),
         );
-
-        [setErrors, setSaveErrors, setStaffByEntry, setLoadingStaffByEntry]
-            .forEach((setter) => {
-                setter((prev) => {
-                    const next = { ...prev };
-                    delete next[rowId];
-                    return next;
-                });
-            });
-    };
-
-    // Reset individual entry
-    const clearEntry = (rowId) => {
-        setEntries((prev) =>
-            prev.map((entry) =>
-                entry.rowId === rowId
-                    ? {
-                        ...createEntry(),
-                        rowId,
-                    }
-                    : entry
-            )
-        );
-
-        setErrors((prev) => {
-            const next = { ...prev };
-            delete next[rowId];
-            return next;
-        });
-
-        setSaveErrors((prev) => {
-            const next = { ...prev };
-            delete next[rowId];
-            return next;
-        });
-
-        setStaffByEntry((prev) => ({
-            ...prev,
-            [rowId]: [],
-        }));
     };
 
     const handleDepartmentsChange = (rowId, values) => {
-        const selected = Array.isArray(values)
-            ? values.map(String)
-            : [];
+        const selected = Array.isArray(values) ? values.map(String) : [];
 
         setEntries((prev) =>
             prev.map((entry) =>
@@ -1000,126 +713,57 @@ export default function ProductionBulkAddDialog({
                     ? {
                         ...entry,
                         departmentIds: selected,
-                        staffIds: selected.length
-                            ? entry.staffIds
-                            : [],
+                        staffIds: selected.length ? entry.staffIds : [],
                     }
                     : entry,
             ),
         );
-        setSaveErrors((prev) => {
-            const next = { ...prev };
-            delete next[rowId];
-            return next;
-        });
+
+        clearSaveError(rowId);
     };
 
     const handleMachineChange = (rowId, machineId) => {
-        const selectedMachine = machines.find(
-            (machine) => String(machine.id) === String(machineId)
-        );
+        const selectedMachine = machinesById.get(String(machineId));
 
-        const departmentIds = getMachineDepartmentIds(selectedMachine);
-        const staffIds = getMachineStaffIds(selectedMachine);
-
-        setEntries((prev) =>
-            prev.map((entry) =>
-                entry.rowId === rowId
-                    ? {
-                        ...entry,
-                        machineId: machineId || "",
-                        departmentIds,
-                        staffIds,
-                    }
-                    : entry
-            )
-        );
-
-        setErrors((prev) => ({
-            ...prev,
-            [rowId]: {
-                ...(prev[rowId] || {}),
-                machineId: "",
-            },
-        }));
-
-        setSaveErrors((prev) => {
-            const next = { ...prev };
-            delete next[rowId];
-            return next;
+        patchEntry(rowId, {
+            machineId: machineId || "",
+            departmentIds: getMachineDepartmentIds(selectedMachine),
+            staffIds: getMachineStaffIds(selectedMachine),
         });
+
+        clearRowFieldErrors(rowId, ["machineId"]);
+        clearSaveError(rowId);
     };
 
-
     const handleItemChange = (rowId, itemId) => {
-        const selectedItem = items.find(
-            (item) => String(getItemId(item)) === String(itemId)
-        );
-
-        let updatedEntries;
+        const selectedItem = itemsById.get(String(itemId));
 
         if (!selectedItem) {
-            updatedEntries = entries.map((entry) =>
-                entry.rowId === rowId
-                    ? {
-                        ...entry,
-                        itemId: "",
-                        machineId: "",
-                        departmentIds: [],
-                        staffIds: [],
-                        unitId: "",
-                        displayQuantities: {},
-                    }
-                    : entry
-            );
-        } else {
-            let matchedMachine = machines.find(
-                (machine) =>
-                    String(machine.id) === String(selectedItem.Machineid)
-            );
-
-            if (!matchedMachine) {
-                matchedMachine = machines.find((machine) =>
-                    machineHasItem(machine, selectedItem)
-                );
-            }
-
-            const departmentIds = getMachineDepartmentIds(matchedMachine);
-            const staffIds = getMachineStaffIds(matchedMachine);
-
-            updatedEntries = entries.map((entry) =>
-                entry.rowId === rowId
-                    ? {
-                        ...entry,
-                        itemId: String(itemId),
-                        unitId: getItemUnitId(selectedItem),
-                        machineId: matchedMachine?.id
-                            ? String(matchedMachine.id)
-                            : "",
-                        departmentIds,
-                        staffIds,
-                        displayQuantities: {},
-                    }
-                    : entry
-            );
-        }
-
-        setEntries(updatedEntries);
-
-        setErrors((prev) => ({
-            ...prev,
-            [rowId]: {
-                ...(prev[rowId] || {}),
+            patchEntry(rowId, {
                 itemId: "",
                 machineId: "",
-            },
-        }));
+                departmentIds: [],
+                staffIds: [],
+                unitId: "",
+                displayQuantities: {},
+            });
+        } else {
+            const matchedMachine =
+                machinesById.get(String(selectedItem.Machineid)) ||
+                machines.find((machine) => machineHasItem(machine, selectedItem));
 
-        setSaveErrors((prev) => {
-            const next = { ...prev };
-            delete next[rowId];
-            return next;
-        });
+            patchEntry(rowId, {
+                itemId: String(itemId),
+                unitId: getItemUnitId(selectedItem),
+                machineId: matchedMachine?.id ? String(matchedMachine.id) : "",
+                departmentIds: getMachineDepartmentIds(matchedMachine),
+                staffIds: getMachineStaffIds(matchedMachine),
+                displayQuantities: {},
+            });
+        }
+
+        clearRowFieldErrors(rowId, ["itemId", "machineId"]);
+        clearSaveError(rowId);
     };
 
     // ======================================================
@@ -1129,15 +773,6 @@ export default function ProductionBulkAddDialog({
     // Rows that duplicate an already saved record are rejected
     // by the server and shown against that row after saving.
     // ======================================================
-
-
-    const getEntriesToSave = () => {
-        const filledEntries = entries.filter(
-            (entry) => !isPristineEntry(entry)
-        );
-
-        return filledEntries.length ? filledEntries : entries.slice(0, 1);
-    };
 
     const validateEntries = (entriesToValidate) => {
         const newErrors = {};
@@ -1149,32 +784,17 @@ export default function ProductionBulkAddDialog({
         entriesToValidate.forEach((entry) => {
             const rowErrors = {};
 
-            const selectedShift = shifts.find(
-                (shift) => String(shift.id) === String(entry.shiftId)
-            );
+            if (!entry.productionDate) rowErrors.productionDate = true;
 
-            const selectedMachine = machines.find(
-                (machine) => String(machine.id) === String(entry.machineId)
-            );
-
-            const selectedItem = items.find(
-                (item) => String(getItemId(item)) === String(entry.itemId)
-            );
-
-            // Required field validation
-            if (!entry.productionDate) {
-                rowErrors.productionDate = true;
-            }
-
-            if (!entry.shiftId || !selectedShift) {
+            if (!entry.shiftId || !shiftsById.has(String(entry.shiftId))) {
                 rowErrors.shiftId = true;
             }
 
-            if (!entry.machineId || !selectedMachine) {
+            if (!entry.machineId || !machinesById.has(String(entry.machineId))) {
                 rowErrors.machineId = true;
             }
 
-            if (!entry.itemId || !selectedItem) {
+            if (!entry.itemId || !itemsById.has(String(entry.itemId))) {
                 rowErrors.itemId = true;
             }
 
@@ -1220,7 +840,7 @@ export default function ProductionBulkAddDialog({
             // Required custom fields
             const missingCustomFields = validateRequiredCustomFields(
                 customFieldDefinitions,
-                entry.customFields || {}
+                entry.customFields || {},
             );
 
             if (missingCustomFields.length) {
@@ -1241,29 +861,20 @@ export default function ProductionBulkAddDialog({
 
         if (duplicateEntryFound) {
             showErrorToast(
-                "Duplicate entry: the same date, shift, item and machine appears more than once. Kindly correct it."
+                "Duplicate entry: the same date, shift, item and machine appears more than once. Kindly correct it.",
             );
         } else if (!valid) {
             showErrorToast(
-                "Please complete the required production details in every entry."
+                "Please complete the required production details in every entry.",
             );
         }
 
         return valid;
     };
 
-
     // ======================================================
-    // RESET AND CLOSE
+    // CLOSE
     // ======================================================
-
-    const resetForm = () => {
-        setEntries([createEntry()]);
-        setErrors({});
-        setSaveErrors({});
-        setStaffByEntry({});
-        setLoadingStaffByEntry({});
-    };
 
     const handleClose = () => {
         if (saving) return;
@@ -1280,14 +891,10 @@ export default function ProductionBulkAddDialog({
         if (saving || loadingDropdowns) return;
 
         // Validate EVERY row, including empty rows.
-        const entriesToSave = entries;
-
-        if (!validateEntries(entriesToSave)) {
-            return;
-        }
+        if (!validateEntries(entries)) return;
 
         // Convert entries into the flat API payload.
-        const payloadEntries = entriesToSave.map((entry) => ({
+        const payloadEntries = entries.map((entry) => ({
             rowId: entry.rowId,
             productionDate: entry.productionDate?.slice(0, 10),
             shiftId: String(entry.shiftId),
@@ -1298,11 +905,9 @@ export default function ProductionBulkAddDialog({
                 Object.entries(entry.displayQuantities || {})
                     .filter(
                         ([, value]) =>
-                            value !== "" &&
-                            value !== null &&
-                            value !== undefined
+                            value !== "" && value !== null && value !== undefined,
                     )
-                    .map(([unitId, value]) => [unitId, Number(value)])
+                    .map(([unitId, value]) => [unitId, Number(value)]),
             ),
             remarks: entry.remarks?.trim() || "",
             departmentIds: entry.departmentIds || [],
@@ -1318,17 +923,10 @@ export default function ProductionBulkAddDialog({
         setSaving(true);
 
         try {
-            console.log("BULK PRODUCTION PAYLOAD:", payloadEntries);
-
             const response = await fetch(API.production, {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    bulk: true,
-                    entries: payloadEntries,
-                }),
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ bulk: true, entries: payloadEntries }),
             });
 
             const contentType = response.headers.get("content-type") || "";
@@ -1342,9 +940,7 @@ export default function ProductionBulkAddDialog({
             const result = await response.json();
 
             if (!response.ok || result.success !== true) {
-                throw new Error(
-                    result.message || "Bulk production save failed.",
-                );
+                throw new Error(result.message || "Bulk production save failed.");
             }
 
             if (!Array.isArray(result.results)) {
@@ -1360,10 +956,7 @@ export default function ProductionBulkAddDialog({
             );
 
             const successfulIds = new Set(
-                successfulRows
-                    .map((row) => row.rowId)
-                    .filter(Boolean)
-                    .map(String),
+                successfulRows.map((row) => row.rowId).filter(Boolean).map(String),
             );
 
             // ALL ENTRIES SUCCESSFUL
@@ -1386,8 +979,7 @@ export default function ProductionBulkAddDialog({
 
             failedRows.forEach((row) => {
                 if (row.rowId) {
-                    errorMap[row.rowId] =
-                        row.message || "Unable to save this entry.";
+                    errorMap[row.rowId] = row.message || "Unable to save this entry.";
                 }
             });
 
@@ -1403,17 +995,14 @@ export default function ProductionBulkAddDialog({
                     return remaining.length > 0 ? remaining : [createEntry()];
                 });
 
-                setErrors((prev) => {
+                const withoutSuccessful = (prev) => {
                     const next = { ...prev };
                     successfulIds.forEach((id) => delete next[id]);
                     return next;
-                });
+                };
 
-                setSaveErrors((prev) => {
-                    const next = { ...prev };
-                    successfulIds.forEach((id) => delete next[id]);
-                    return next;
-                });
+                setErrors(withoutSuccessful);
+                setSaveErrors(withoutSuccessful);
 
                 showSuccessToast(
                     `${successfulIds.size} production ${successfulIds.size === 1 ? "entry" : "entries"
@@ -1425,7 +1014,6 @@ export default function ProductionBulkAddDialog({
                 `${failedRows.length} ${failedRows.length === 1 ? "entry" : "entries"
                 } failed. Please correct the respective entries and try again.`,
             );
-
         } catch (error) {
             console.error("BULK PRODUCTION ERROR:", error);
 
@@ -1437,7 +1025,6 @@ export default function ProductionBulkAddDialog({
         }
     };
 
-    // Entries that will actually be saved (ignores the empty waiting tab).
     const totalEntries = entries.length;
 
     // ======================================================
@@ -1461,8 +1048,11 @@ export default function ProductionBulkAddDialog({
                             <DialogTitle>
                                 Bulk Production Entry
                                 <RefreshButton
-                                    dropdownKey="all"
-                                    loadFunction={loadAllDropdowns}
+                                    disabled={refreshDisabled}
+                                    spinning={Boolean(refreshing.all)}
+                                    onClick={() =>
+                                        refreshDropdown("all", loadAllDropdowns)
+                                    }
                                 />
                             </DialogTitle>
 
@@ -1476,16 +1066,13 @@ export default function ProductionBulkAddDialog({
 
                 <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1 pe-1">
                     <DialogBody className="w-full min-w-0 max-w-full space-y-2">
-
                         <div className="flex w-full min-w-0 overflow-hidden rounded-md border border-border bg-card shadow-xs">
-
                             {/* SCROLLABLE HEADER + ALL INPUT ROWS */}
                             <ScrollArea className="min-w-0 flex-1">
                                 <div
                                     className="w-max min-w-full"
                                     data-production-rows-container
                                 >
-
                                     {/* COMMON HEADER */}
                                     <div className="flex h-[42px] items-center gap-3 border-b bg-muted/50 px-2">
                                         <div className="w-[170px] shrink-0 text-xs font-semibold">
@@ -1507,55 +1094,84 @@ export default function ProductionBulkAddDialog({
                                             Staff
                                         </div>
                                         <div className="w-[180px] shrink-0 text-xs font-semibold">
-                                            Quantity <span className="text-destructive">*</span>
+                                            {capitalizeWords(
+                                                entries.some((entry) => entry.itemId)
+                                                    ? getItemUnitLabel(
+                                                        itemsById.get(
+                                                            String(entries.find((entry) => entry.itemId)?.itemId),
+                                                        ),
+                                                        units,
+                                                    ).unitName || "Quantity"
+                                                    : "Quantity",
+                                            )}{" "}
+                                            <Badge variant="secondary">
+                                                Primary
+                                            </Badge>
+                                            <span className="text-destructive"> *</span>
                                         </div>
 
                                         {selectedDisplayUnits.map((unit) => (
-                                            <div
-                                                key={unit.id}
-                                                className="w-[180px] shrink-0 text-xs font-semibold"
-                                            >
-                                                Display Quantity
-                                            </div>
+                                            <>
+                                                <div
+                                                    key={unit.id}
+                                                    className="w-[180px] shrink-0 text-xs font-semibold"
+                                                >
+                                                    {capitalizeWords(unit.unitName || "Display Quantity")}{" "}
+                                                <Badge variant="secondary">
+                                                    Display
+                                                </Badge>
+                                                </div>
+                                            </>
                                         ))}
 
                                         <div className="w-[220px] shrink-0 text-xs font-semibold">
                                             Remarks
                                         </div>
-                                        {customFieldDefinitions
-                                            .filter((field) => field?.slug)
-                                            .map((field) => (
-                                                <div
-                                                    key={field.id}
-                                                    className="w-[180px] shrink-0 text-xs font-semibold"
-                                                >
-                                                    {field.name || field.label || field.slug}
-                                                    {field.required && (
-                                                        <span className="ml-1 text-destructive">*</span>
-                                                    )}
-                                                </div>
-                                            ))}
+
+                                        {visibleCustomFields.map((field) => (
+                                            <div
+                                                key={field.id}
+                                                className="w-[180px] shrink-0 text-xs font-semibold"
+                                            >
+                                                {field.name || field.label || field.slug}
+                                                {field.required && (
+                                                    <span className="ml-1 text-destructive">*</span>
+                                                )}
+                                            </div>
+                                        ))}
                                     </div>
 
                                     {/* DYNAMIC INPUT ROWS */}
-                                    {entries.map((entry, index) => {
+                                    {entries.map((entry) => {
                                         const rowErrors = errors[entry.rowId] || {};
 
-                                        const selectedItem = items.find(
-                                            (item) =>
-                                                String(getItemId(item)) === String(entry.itemId),
+                                        const selectedItem = itemsById.get(
+                                            String(entry.itemId),
                                         );
 
                                         const unitLabel = selectedItem
                                             ? getItemUnitLabel(selectedItem, units)
-                                            : "";
-                                        const displayUnits = getItemDisplayUnits(selectedItem, units);
-                                        const staffList = staffByEntry[entry.rowId] || [];
+                                            : { unitName: "", abbreviation: "" };
 
-                                        const staffOptions = staffList.map((staff) => ({
-                                            label: capitalizeWords(getStaffName(staff, positions)),
+                                        const rowDisplayUnitIds = new Set(
+                                            getItemDisplayUnits(selectedItem, units).map(
+                                                (unit) => String(unit.id),
+                                            ),
+                                        );
+
+                                        const staffOptions = (
+                                            staffByEntry[entry.rowId] || []
+                                        ).map((staff) => ({
+                                            label: capitalizeWords(
+                                                getStaffName(staff, positions),
+                                            ),
                                             value: String(staff.id),
                                         }));
+
+                                        const duplicateOrError = (field) =>
+                                            errorBorder(
+                                                rowErrors[field] || rowErrors.duplicateEntry,
+                                            );
 
                                         return (
                                             <div
@@ -1577,7 +1193,6 @@ export default function ProductionBulkAddDialog({
                                                 </div>
 
                                                 <div className="flex min-h-[30px] items-start gap-3 px-2">
-
                                                     {/* PRODUCTION DATE */}
                                                     <div className="w-[170px] shrink-0 space-y-1">
                                                         <Popover>
@@ -1594,12 +1209,11 @@ export default function ProductionBulkAddDialog({
                                                                     <span className="truncate">
                                                                         {entry.productionDate
                                                                             ? format(
-                                                                                new Date(`${entry.productionDate.slice(0, 10)}T00:00:00`),
+                                                                                toLocalDate(entry.productionDate),
                                                                                 "dd MMM yyyy",
                                                                             )
                                                                             : "Select date"}
                                                                     </span>
-
                                                                 </Button>
                                                             </PopoverTrigger>
 
@@ -1609,11 +1223,7 @@ export default function ProductionBulkAddDialog({
                                                             >
                                                                 <Calendar
                                                                     mode="single"
-                                                                    selected={
-                                                                        entry.productionDate
-                                                                            ? new Date(`${entry.productionDate.slice(0, 10)}T00:00:00`)
-                                                                            : undefined
-                                                                    }
+                                                                    selected={toLocalDate(entry.productionDate)}
                                                                     onSelect={(date) =>
                                                                         updateEntry(
                                                                             entry.rowId,
@@ -1644,11 +1254,7 @@ export default function ProductionBulkAddDialog({
                                                             searchPlaceholder="Search shift..."
                                                             emptyMessage="No shifts found."
                                                             disabled={loadingDropdowns}
-                                                            triggerClassName={
-                                                                rowErrors.shiftId || rowErrors.duplicateEntry
-                                                                    ? "!border-destructive"
-                                                                    : ""
-                                                            }
+                                                            triggerClassName={duplicateOrError("shiftId")}
                                                         />
                                                     </div>
 
@@ -1664,11 +1270,7 @@ export default function ProductionBulkAddDialog({
                                                             searchPlaceholder="Search item..."
                                                             emptyMessage="No items found."
                                                             disabled={loadingDropdowns || items.length === 0}
-                                                            triggerClassName={
-                                                                rowErrors.itemId || rowErrors.duplicateEntry
-                                                                    ? "!border-destructive"
-                                                                    : ""
-                                                            }
+                                                            triggerClassName={duplicateOrError("itemId")}
                                                         />
                                                     </div>
 
@@ -1684,11 +1286,7 @@ export default function ProductionBulkAddDialog({
                                                             searchPlaceholder="Search machine..."
                                                             emptyMessage="No machines found."
                                                             disabled={loadingDropdowns}
-                                                            triggerClassName={
-                                                                rowErrors.machineId || rowErrors.duplicateEntry
-                                                                    ? "!border-destructive"
-                                                                    : ""
-                                                            }
+                                                            triggerClassName={duplicateOrError("machineId")}
                                                         />
                                                     </div>
 
@@ -1700,7 +1298,9 @@ export default function ProductionBulkAddDialog({
                                                             title={
                                                                 departmentOptions
                                                                     .filter((department) =>
-                                                                        entry.departmentIds.includes(String(department.value))
+                                                                        entry.departmentIds.includes(
+                                                                            String(department.value),
+                                                                        ),
                                                                     )
                                                                     .map((department) => department.label)
                                                                     .join(", ") || "Select departments"
@@ -1713,6 +1313,22 @@ export default function ProductionBulkAddDialog({
                                                             className="w-full"
                                                             disabled={loadingDropdowns}
                                                         />
+                                                        {/* {entry.departmentIds.length > 0 && (
+                                                            <div className="mt-2 flex flex-wrap gap-1.5">
+                                                                {departmentOptions
+                                                                    .filter((option) =>
+                                                                        entry.departmentIds.includes(String(option.value))
+                                                                    )
+                                                                    .map((option) => (
+                                                                        <span
+                                                                            key={option.value}
+                                                                            className="rounded-md border bg-muted px-2 py-1 text-xs"
+                                                                        >
+                                                                            {option.label}
+                                                                        </span>
+                                                                    ))}
+                                                            </div>
+                                                        )} */}
                                                     </div>
 
                                                     {/* STAFF */}
@@ -1720,12 +1336,16 @@ export default function ProductionBulkAddDialog({
                                                         <MultiSelect
                                                             options={staffOptions}
                                                             value={entry.staffIds}
-                                                            title={staffOptions
-                                                                .filter((staff) =>
-                                                                    entry.staffIds.includes(String(staff.value))
-                                                                )
-                                                                .map((staff) => staff.label)
-                                                                .join(", ") || "Select staff"}
+                                                            title={
+                                                                staffOptions
+                                                                    .filter((staff) =>
+                                                                        entry.staffIds.includes(
+                                                                            String(staff.value),
+                                                                        ),
+                                                                    )
+                                                                    .map((staff) => staff.label)
+                                                                    .join(", ") || "Select staff"
+                                                            }
                                                             onValueChange={(values) =>
                                                                 updateEntry(
                                                                     entry.rowId,
@@ -1749,6 +1369,23 @@ export default function ProductionBulkAddDialog({
                                                                 !entry.departmentIds.length
                                                             }
                                                         />
+
+                                                        {/* {entry.staffIds.length > 0 && (
+                                                            <div className="mt-2 flex flex-wrap gap-1.5">
+                                                                {staffOptions
+                                                                    .filter((option) =>
+                                                                        entry.staffIds.includes(String(option.value))
+                                                                    )
+                                                                    .map((option) => (
+                                                                        <span
+                                                                            key={option.value}
+                                                                            className="rounded-md border bg-muted px-2 py-1 text-xs"
+                                                                        >
+                                                                            {option.label}
+                                                                        </span>
+                                                                    ))}
+                                                            </div>
+                                                        )} */}
                                                     </div>
 
                                                     {/* QUANTITY */}
@@ -1767,16 +1404,13 @@ export default function ProductionBulkAddDialog({
                                                                         event.target.value,
                                                                     )
                                                                 }
-                                                                className={`h-9 text-xs ${unitLabel ? "pr-24" : ""
-                                                                    } ${rowErrors.productionQuantity
-                                                                        ? "border-destructive"
-                                                                        : ""
-                                                                    }`}
+                                                                className={`h-9 text-xs ${unitLabel.abbreviation ? "pr-15" : ""
+                                                                    } ${rowErrors.productionQuantity ? "border-destructive" : ""}`}
                                                             />
 
-                                                            {unitLabel && (
+                                                            {unitLabel.abbreviation && (
                                                                 <span className="pointer-events-none absolute right-2 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-xs text-muted-foreground">
-                                                                    {unitLabel}
+                                                                    ({unitLabel.abbreviation})
                                                                 </span>
                                                             )}
                                                         </div>
@@ -1790,17 +1424,14 @@ export default function ProductionBulkAddDialog({
 
                                                     {/* DISPLAY QUANTITIES */}
                                                     {selectedDisplayUnits.map((unit) => {
-                                                        const isAvailable = displayUnits.some(
-                                                            (displayUnit) =>
-                                                                String(displayUnit.id) === String(unit.id)
-                                                        );
+                                                        const displayUnitLabel = getDisplayUnitLabel(unit);
 
                                                         return (
                                                             <div
                                                                 key={unit.id}
                                                                 className="w-[180px] shrink-0"
                                                             >
-                                                                {isAvailable ? (
+                                                                {rowDisplayUnitIds.has(String(unit.id)) ? (
                                                                     <div className="relative">
                                                                         <Input
                                                                             type="number"
@@ -1814,15 +1445,23 @@ export default function ProductionBulkAddDialog({
                                                                                 updateDisplayQuantity(
                                                                                     entry.rowId,
                                                                                     unit.id,
-                                                                                    event.target.value
+                                                                                    event.target.value,
                                                                                 )
                                                                             }
-                                                                            className="h-9 pr-24 text-xs"
+                                                                            className={`h-9 text-xs ${displayUnitLabel.abbreviation ? "pr-15" : ""
+                                                                                }`}
                                                                         />
 
-                                                                        <span className="pointer-events-none absolute right-2 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-xs text-muted-foreground">
-                                                                            {getDisplayUnitLabel(unit)}
-                                                                        </span>
+                                                                        {(displayUnitLabel.abbreviation || displayUnitLabel.unitName) && (
+                                                                            <span
+                                                                                title={displayUnitLabel.unitName}
+                                                                                className="pointer-events-none absolute right-2 top-1/2 max-w-[45%] -translate-y-1/2 truncate text-xs text-muted-foreground"
+                                                                            >
+                                                                                {displayUnitLabel.abbreviation
+                                                                                    ? `(${displayUnitLabel.abbreviation})`
+                                                                                    : displayUnitLabel.unitName}
+                                                                            </span>
+                                                                        )}
                                                                     </div>
                                                                 ) : (
                                                                     <div className="h-9" />
@@ -1881,14 +1520,18 @@ export default function ProductionBulkAddDialog({
                                 </div>
 
                                 {/* ONE COMMON HORIZONTAL SCROLLBAR */}
-                                <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
-                                <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
+                                <ScrollBar
+                                    orientation="horizontal"
+                                    className="h-2.5 bg-muted [&>div]:bg-gray-400"
+                                />
+                                <ScrollBar
+                                    orientation="vertical"
+                                    className="w-2.5 [&>div]:bg-gray-400"
+                                />
                             </ScrollArea>
 
                             {/* FIXED ACTION COLUMN - OUTSIDE SCROLL AREA */}
                             <div className="z-10 w-[70px] shrink-0 border-l bg-card">
-
-                                {/* ACTION HEADER */}
                                 <div className="flex h-[42px] items-center justify-center border-b bg-muted/50 px-2 text-xs font-semibold">
                                     Action
                                 </div>
@@ -1909,7 +1552,7 @@ export default function ProductionBulkAddDialog({
                                                 onClick={() => removeEntry(entry.rowId)}
                                                 disabled={saving}
                                             >
-                                                <Minus className="size-3" />
+                                                <X className="size-3" />
                                             </Button>
                                         )}
 
@@ -1961,6 +1604,6 @@ export default function ProductionBulkAddDialog({
                     </Button>
                 </DialogFooter>
             </DialogContent>
-        </Dialog >
+        </Dialog>
     );
 }

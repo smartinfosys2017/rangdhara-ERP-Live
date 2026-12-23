@@ -50,6 +50,8 @@ const SYNC_MODELS = [
   { key: "holidays", model: "holiday", label: "Holiday", required: ["name", "fromDate", "toDate"], json: ["customFields"], },
   { key: "breakTimes", model: "breakTime", label: "Break Time", required: ["name", "fromTime", "toTime"], json: ["customFields"], },
   { key: "shifts", model: "shift", label: "Shift", required: ["name", "inTime", "outTime"], json: ["customFields"], },
+  { key: "payHeadTypes", model: "payHeadType", label: "PayHead Type", required: ["name"], json: ["customFields"] },
+  { key: "attendanceEntryTypes", model: "attendanceEntryType", label: "Attendance Entry Type", required: ["name"], json: ["customFields"] },
 ];
 
 const CHUNK_SIZE = 200;
@@ -148,7 +150,7 @@ function planDirection(cfg, srcIndex, tgtIndex, fail) {
       continue;
     }
 
-    if (s.updatedAt.getTime() <= new Date(t.updatedAt).getTime()) continue;
+    if (new Date(s.updatedAt).getTime() <= new Date(t.updatedAt).getTime()) continue;
 
     const kind = !softDelete
       ? "updated"
@@ -328,7 +330,7 @@ const sumFailed = (direction) =>
 // POST / HR SYNC (LOCAL <-> LIVE)
 // =====================================================
 
-export async function POST() {
+export async function POST(request) {
   if (g.__hrSyncRunning) {
     return NextResponse.json(
       { success: false, message: "A sync is already running." },
@@ -339,8 +341,32 @@ export async function POST() {
   g.__hrSyncRunning = true;
 
   try {
+    // Optional delete propagation for models without soft-delete (e.g. Department).
+    let deleteDepartmentIds = [];
+    if (request) {
+      const body = await request.json().catch(() => ({}));
+      if (Array.isArray(body?.deleteDepartmentIds)) {
+        deleteDepartmentIds = [
+          ...new Set(
+            body.deleteDepartmentIds
+              .map((id) => String(id ?? "").trim())
+              .filter(Boolean),
+          ),
+        ];
+      }
+    }
+
     const localDb = getDb("__syncLocalDb", "LOCAL_DATABASE_URL");
     const liveDb = getDb("__syncLiveDb", "LIVE_DATABASE_URL");
+
+    // Propagate hard-deleted department IDs to both DBs before diffing
+    // so deleted records are not re-created by the opposite DB.
+    if (deleteDepartmentIds.length > 0) {
+      await Promise.allSettled([
+        localDb.department.deleteMany({ where: { id: { in: deleteDepartmentIds } } }),
+        liveDb.department.deleteMany({ where: { id: { in: deleteDepartmentIds } } }),
+      ]);
+    }
 
     // Connection check + "before" counts in one round trip
     const [localBefore, liveBefore] = await Promise.all([

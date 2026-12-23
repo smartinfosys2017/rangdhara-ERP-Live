@@ -264,7 +264,7 @@ const ProductTypeList = () => {
     pageSize: 10,
   });
 
-  const [sorting, setSorting] = useState([{ id: "ProductType", asc: true }]);
+  const [sorting, setSorting] = useState([{ id: "ProductType", desc: false }]);
   const [columnVisibility, setColumnVisibility] = useState({});
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -276,8 +276,6 @@ const ProductTypeList = () => {
   const [updatedTo, setUpdatedTo] = useState("");
   const [createdByFilter, setCreatedByFilter] = useState("");
   const [updatedByFilter, setUpdatedByFilter] = useState("");
-  const [createdBy, setCreatedBy] = useState("");
-  const [updatedBy, setUpdatedBy] = useState("");
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkLoading, setBulkLoading] = useState(false);
   // Right-click row context menu
@@ -430,8 +428,8 @@ const ProductTypeList = () => {
       createdTo: createdTo || "",
       updatedFrom: updatedFrom || "",
       updatedTo: updatedTo || "",
-      createdBy: createdBy || "",
-      updatedBy: updatedBy || "",
+      createdBy: createdByFilter || "",
+      updatedBy: updatedByFilter || "",
       sort: sorting?.[0]?.id || "createdAt",
       dir: sorting?.[0]?.desc ? "desc" : "asc",
     });
@@ -456,8 +454,8 @@ const ProductTypeList = () => {
     createdTo,
     updatedFrom,
     updatedTo,
-    createdBy,
-    updatedBy,
+    createdByFilter,
+    updatedByFilter,
     sorting,
   ]);
 
@@ -473,8 +471,8 @@ const ProductTypeList = () => {
       createdTo,
       updatedFrom,
       updatedTo,
-      createdBy,
-      updatedBy,
+      createdByFilter,
+      updatedByFilter,
     ],
     queryFn: fetchProductType,
     staleTime: 0,
@@ -488,10 +486,10 @@ const ProductTypeList = () => {
 
   const { data: reportTemplatesData, isLoading: reportTemplatesLoading } =
     useQuery({
-      queryKey: ["report-templates", "Warehouse"],
+      queryKey: ["report-templates", "Item Condition"],
       queryFn: async () => {
         const response = await apiFetch(
-          "/api/inventory/report?moduleName=Warehouse",
+          "/api/inventory/report?moduleName=Item Condition",
         );
         const result = await response.json();
 
@@ -643,6 +641,8 @@ const ProductTypeList = () => {
         createdTo: createdTo || "",
         updatedFrom: updatedFrom || "",
         updatedTo: updatedTo || "",
+        createdBy: createdByFilter || "",
+        updatedBy: updatedByFilter || "",
         sort: sorting?.[0]?.id || "createdAt",
         dir: sorting?.[0]?.desc ? "desc" : "asc",
       });
@@ -671,6 +671,8 @@ const ProductTypeList = () => {
       createdTo,
       updatedFrom,
       updatedTo,
+      createdBy: createdByFilter || "",
+      updatedBy: updatedByFilter || "",
       sort: sorting?.[0]?.id || "createdAt",
       dir: sorting?.[0]?.desc ? "desc" : "asc",
     });
@@ -694,196 +696,10 @@ const ProductTypeList = () => {
     createdTo,
     updatedFrom,
     updatedTo,
+    createdByFilter,
+    updatedByFilter,
     sorting,
   ]);
-
-  const buildProductTypeExcel = useCallback((items) => {
-    const rows = items.map((item) => ({
-      ID: item.id,
-      "Item Condition": item.ProductType || "",
-      Description: item.Description || "",
-      Status: isActiveStatus(item.status) ? "Active" : "Inactive",
-      Default: item.isDefault ? "Yes" : "No",
-      "Created Date": item.createdAt
-        ? new Date(item.createdAt).toLocaleString()
-        : "",
-      "Created By": getCreatedByName(item),
-      "Updated Date": item.updatedAt
-        ? new Date(item.updatedAt).toLocaleString()
-        : "",
-      "Updated By": getUpdatedByName(item),
-    }));
-
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-
-    worksheet["!cols"] = [
-      { wch: 18 },
-      { wch: 30 },
-      { wch: 45 },
-      { wch: 14 },
-      { wch: 12 },
-      { wch: 22 },
-      { wch: 25 },
-      { wch: 22 },
-      { wch: 25 },
-    ];
-
-    const workbook = XLSX.utils.book_new();
-
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Item Condition");
-
-    return workbook;
-  }, []);
-
-  const downloadProductTypeExcel = useCallback(
-    (items, filename = "item-conditions.xlsx") => {
-      if (!items.length) {
-        showErrorToast("No item condition to export");
-        return false;
-      }
-
-      XLSX.writeFile(buildProductTypeExcel(items), filename);
-      return true;
-    },
-    [buildProductTypeExcel],
-  );
-
-  const handleExportExcel = useCallback(async () => {
-    try {
-      toast.loading("Preparing Excel export...", {
-        id: "product-type-export",
-      });
-
-      const items = await getProductTypeReportRows();
-
-      if (!items.length) {
-        showErrorToast("No item condition to export");
-        return;
-      }
-
-      downloadProductTypeExcel(items);
-
-      showSuccessToast(`${items.length} item condition(s) exported`);
-    } catch (error) {
-      console.error("Item Condition EXPORT ERROR", error);
-
-      showErrorToast(error.message || "Excel export failed");
-    }
-  }, [getProductTypeReportRows, downloadProductTypeExcel]);
-
-  const handlePrintProductTypes = useCallback(async () => {
-    try {
-      const items = await getProductTypeReportRows();
-
-      if (!items.length) {
-        showErrorToast("No item condition to print");
-        return;
-      }
-
-      const rows = items
-        .map(
-          (item) => `
-        <tr>
-          <td>${escapeHtml(item.id)}</td>
-          <td>${escapeHtml(item.ProductType)}</td>
-          <td>${escapeHtml(item.Description || "-")}</td>
-          <td>${isActiveStatus(item.status) ? "Active" : "Inactive"}</td>
-          <td>${item.isDefault ? "Yes" : "No"}</td>
-          <td>${escapeHtml(item.createdAt ? new Date(item.createdAt).toLocaleDateString() : "-")}</td>
-          <td>${escapeHtml(getCreatedByName(item))}</td>
-          <td>${escapeHtml(item.updatedAt ? new Date(item.updatedAt).toLocaleDateString() : "-")}</td>
-          <td>${escapeHtml(getUpdatedByName(item))}</td>
-        </tr>
-      `,
-        )
-        .join("");
-
-      const printWindow = window.open("", "_blank", "width=1200,height=800");
-
-      if (!printWindow) {
-        showErrorToast("Please allow pop-ups to print the report");
-        return;
-      }
-
-      printWindow.document.write(`
-        <!doctype html>
-        <html>
-          <head>
-            <title>Item Condition Report</title>
-            <meta charset="utf-8">
-            <style>
-              body {
-                font-family: Arial, sans-serif;
-                padding: 24px;
-                color: #222;
-              }
-              h1 {
-                font-size: 22px;
-                margin-bottom: 6px;
-              }
-              p {
-                color: #555;
-                font-size: 12px;
-              }
-              table {
-                width: 100%;
-                border-collapse: collapse;
-                margin-top: 20px;
-              }
-              th, td {
-                border: 1px solid #ccc;
-                padding: 8px;
-                text-align: left;
-                font-size: 11px;
-                overflow-wrap: anywhere;
-              }
-              th {
-                background: #f2f2f2;
-              }
-              tr {
-                break-inside: avoid;
-              }
-              @media print {
-                body { padding: 0; }
-              }
-            </style>
-          </head>
-          <body>
-            <h1>Item Condition Report</h1>
-            <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
-            <p>Total records: ${items.length}</p>
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Item Condition</th>
-                  <th>Description</th>
-                  <th>Status</th>
-                  <th>Default</th>
-                  <th>Created Date</th>
-                  <th>Created By</th>
-                  <th>Updated Date</th>
-                  <th>Updated By</th>
-                </tr>
-              </thead>
-              <tbody>${rows}</tbody>
-            </table>
-            <script>
-              window.onload = function () {
-                window.focus();
-                window.print();
-              };
-            </script>
-          </body>
-        </html>
-      `);
-
-      printWindow.document.close();
-    } catch (error) {
-      console.error("Item Condition PRINT ERROR", error);
-      showErrorToast(error.message || "Unable to prepare print report");
-    }
-  }, [getProductTypeReportRows]);
 
   useEffect(() => {
     if (!emailDialogOpen) return;
@@ -946,6 +762,7 @@ const ProductTypeList = () => {
       cancelled = true;
     };
   }, [emailDialogOpen]);
+
   const filteredStaffList = useMemo(() => {
     const query = recipientSearch.trim().toLowerCase();
 
@@ -1017,47 +834,7 @@ const ProductTypeList = () => {
 
     setEmailDialogOpen(true);
   }, []);
-  useEffect(() => {
-    const handleReportButtonClick = (event) => {
-      if (!(event.target instanceof Element)) return;
 
-      const button = event.target.closest("#Print, #Export, #Email");
-      if (!button) return;
-
-      // Only handle clicks on the Product Type page
-      if (!window.location.pathname.includes("/product_type")) return;
-
-      switch (button.id) {
-        case "Print":
-          event.preventDefault();
-          void handlePrintProductTypes();
-          break;
-
-        case "Export":
-          event.preventDefault();
-          void handleExportExcel();
-          break;
-
-        case "Email":
-          event.preventDefault();
-          handleOpenEmailDialog();
-          break;
-
-        default:
-          break;
-      }
-    };
-
-    document.addEventListener("click", handleReportButtonClick);
-
-    return () => {
-      document.removeEventListener("click", handleReportButtonClick);
-    };
-  }, [
-    handlePrintProductTypes,
-    handleExportExcel,
-    handleOpenEmailDialog,
-  ]);
   const handleSendEmail = async () => {
     if (!selectedRecipientEmails.length) {
       showErrorToast("Please select at least one recipient.");
@@ -1083,6 +860,10 @@ const ProductTypeList = () => {
           message: emailMessage.trim(),
           attachExcel,
           selectedIds,
+
+          visibleColumns: visibleColumnIds,
+          columnLabels,
+
           filters: {
             query: searchQuery,
             status: statusFilter,
@@ -1090,7 +871,11 @@ const ProductTypeList = () => {
             createdTo,
             updatedFrom,
             updatedTo,
+            createdBy: createdByFilter,
+            updatedBy: updatedByFilter,
           },
+
+          sorting,
         }),
       });
 
@@ -1909,7 +1694,256 @@ const ProductTypeList = () => {
           columnVisibility[id] !== false,
       );
   }, [columns, columnVisibility]);
+  const getProductTypeColumnValue = useCallback((item, columnId) => {
+    if (columnId.startsWith("customFields.")) {
+      const key = columnId.slice("customFields.".length);
+      const customFields = parseCustomFields(item.customFields);
 
+      return formatCustomFieldValue(customFields[key]);
+    }
+
+    switch (columnId) {
+      case "id":
+        return item.id || "-";
+      case "ProductType":
+        return item.ProductType || "-";
+      case "Description":
+        return item.Description || "-";
+      case "status":
+        return isActiveStatus(item.status) ? "Active" : "Inactive";
+      case "isDefault":
+        return item.isDefault ? "Yes" : "No";
+      case "createdAt":
+        return item.createdAt
+          ? new Date(item.createdAt).toLocaleString()
+          : "-";
+      case "createdBy":
+        return getCreatedByName(item);
+      case "updatedAt":
+        return item.updatedAt
+          ? new Date(item.updatedAt).toLocaleString()
+          : "-";
+      case "updatedBy":
+        return getUpdatedByName(item);
+      default:
+        return "-";
+    }
+  }, []);
+  const buildProductTypeExcel = useCallback(
+    (items) => {
+      const reportColumns = visibleColumnIds.map((id) => ({
+        id,
+        label: columnLabels[id] || id,
+      }));
+
+      const headers = reportColumns.map((column) => column.label);
+
+      const rows = items.map((item) =>
+        reportColumns.map((column) =>
+          getProductTypeColumnValue(item, column.id),
+        ),
+      );
+
+      const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+
+      worksheet["!cols"] = reportColumns.map((column) => ({
+        wch: Math.min(Math.max(String(column.label).length + 4, 16), 45),
+      }));
+
+      const workbook = XLSX.utils.book_new();
+
+      XLSX.utils.book_append_sheet(
+        workbook,
+        worksheet,
+        "Item Condition",
+      );
+
+      return workbook;
+    },
+    [visibleColumnIds, columnLabels, getProductTypeColumnValue],
+  );
+
+  const downloadProductTypeExcel = useCallback(
+    (items, filename = "item-conditions.xlsx", format = "xlsx") => {
+      if (!items.length) return false;
+
+      const normalizedFormat = String(format || "xlsx").toLowerCase();
+
+      const workbook = buildProductTypeExcel(items);
+
+      XLSX.writeFile(workbook, filename, {
+        bookType:
+          normalizedFormat === "xls" ? "biff8" : normalizedFormat,
+      });
+
+      return true;
+    },
+    [buildProductTypeExcel],
+  );
+  const handlePrintProductTypes = useCallback(async () => {
+    try {
+      const items = await getProductTypeReportRows();
+
+      if (!items.length) {
+        showErrorToast("No item condition to print");
+        return;
+      }
+
+      const reportColumns = visibleColumnIds.map((id) => ({
+        id,
+        label: columnLabels[id] || id,
+      }));
+
+      const headers = reportColumns
+        .map((column) => `<th>${escapeHtml(column.label)}</th>`)
+        .join("");
+
+      const rows = items
+        .map(
+          (item) => `
+          <tr>
+            ${reportColumns
+              .map(
+                (column) => `
+                  <td>${escapeHtml(
+                  getProductTypeColumnValue(item, column.id),
+                )}</td>
+                `,
+              )
+              .join("")}
+          </tr>
+        `,
+        )
+        .join("");
+
+      const printWindow = window.open("", "_blank", "width=1200,height=800");
+
+      if (!printWindow) {
+        showErrorToast("Please allow pop-ups to print the report");
+        return;
+      }
+
+      printWindow.document.write(`
+      <!doctype html>
+      <html>
+        <head>
+          <title>Item Condition Report</title>
+          <meta charset="utf-8">
+          <style>
+            body {
+              font-family: Arial, sans-serif;
+              padding: 24px;
+              color: #222;
+            }
+            h1 {
+              font-size: 22px;
+              margin-bottom: 6px;
+            }
+            p {
+              color: #555;
+              font-size: 12px;
+            }
+            table {
+              width: 100%;
+              border-collapse: collapse;
+              margin-top: 20px;
+            }
+            th, td {
+              border: 1px solid #ccc;
+              padding: 8px;
+              text-align: left;
+              font-size: 11px;
+              overflow-wrap: anywhere;
+            }
+            th {
+              background: #f2f2f2;
+            }
+            tr {
+              break-inside: avoid;
+            }
+            @media print {
+              body { padding: 0; }
+            }
+          </style>
+        </head>
+        <body>
+          <h1>Item Condition Report</h1>
+          <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
+          <p>Total records: ${items.length}</p>
+          <table>
+            <thead><tr>${headers}</tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+          <script>
+            window.onload = function () {
+              window.focus();
+              window.print();
+            };
+          </script>
+        </body>
+      </html>
+    `);
+
+      printWindow.document.close();
+    } catch (error) {
+      console.error("Item Condition PRINT ERROR", error);
+      showErrorToast(error.message || "Unable to prepare print report");
+    }
+  }, [
+    getProductTypeReportRows,
+    visibleColumnIds,
+    columnLabels,
+    getProductTypeColumnValue,
+  ]);
+  const handleExportFile = useCallback(
+    async (format = "xlsx") => {
+      const normalizedFormat = String(format || "xlsx").toLowerCase();
+
+      if (normalizedFormat === "pdf") {
+        await handlePrintProductTypes();
+        return;
+      }
+
+      if (!["csv", "xls", "xlsx"].includes(normalizedFormat)) {
+        showErrorToast("Unsupported export format");
+        return;
+      }
+
+      try {
+        toast.loading("Preparing export...", {
+          id: "product-type-export",
+        });
+
+        const items = await getProductTypeReportRows();
+
+        if (!items.length) {
+          toast.dismiss("product-type-export");
+          showErrorToast("No item condition to export");
+          return;
+        }
+
+        const date = new Date().toISOString().slice(0, 10);
+
+        const filename = `item-conditions-${date}.${normalizedFormat}`;
+
+        downloadProductTypeExcel(items, filename, normalizedFormat);
+
+        toast.dismiss("product-type-export");
+        showSuccessToast(`${items.length} item condition(s) exported`);
+      } catch (error) {
+        console.error("Item Condition EXPORT ERROR", error);
+
+        toast.dismiss("product-type-export");
+        showErrorToast(error.message || "Export failed");
+      }
+    },
+    [getProductTypeReportRows, downloadProductTypeExcel, handlePrintProductTypes],
+  );
+
+  const handleExportExcel = useCallback(
+    () => handleExportFile("xlsx"),
+    [handleExportFile],
+  );
   const applyReportTemplate = useCallback(
     (template, { silent = false } = {}) => {
       if (!template) return;
@@ -1979,9 +2013,8 @@ const ProductTypeList = () => {
       setActiveReportTemplate(template);
 
       if (!silent) {
-        showSuccess(
+        showSuccessToast(
           `Applied template "${template.name}".`,
-          "warehouse-report-template",
         );
       }
     },
@@ -2126,18 +2159,16 @@ const ProductTypeList = () => {
         }
 
         await queryClient.invalidateQueries({
-          queryKey: ["report-templates", "Warehouse"],
+          queryKey: ["report-templates", "Item Condition"],
         });
 
-        showSuccess(
+        showSuccessToast(
           "Report template deleted successfully.",
-          "warehouse-report-template",
         );
       } catch (error) {
         console.error("DELETE REPORT TEMPLATE ERROR:", error);
-        showError(
+        showErrorToast(
           error.message || "Failed to delete report template.",
-          "warehouse-report-template",
         );
       } finally {
         setDeletingReportId(null);
@@ -2158,7 +2189,79 @@ const ProductTypeList = () => {
       applyReportTemplate(defaultTemplate, { silent: true });
     }
   }, [reportTemplates, applyReportTemplate]);
+  useEffect(() => {
+    const handleItemGroupExport = (event) => {
+      const format = String(event.detail?.format || "").toLowerCase();
 
+      if (["pdf", "csv", "xls", "xlsx"].includes(format)) {
+        void handleExportFile(format);
+      }
+    };
+
+    window.addEventListener("export", handleItemGroupExport);
+
+    return () => {
+      window.removeEventListener("export", handleItemGroupExport);
+    };
+  }, [handleExportFile]);
+  useEffect(() => {
+    const handleReportButtonClick = (event) => {
+      if (!(event.target instanceof Element)) return;
+
+      const button = event.target.closest(
+        "#Print, #Export, #ExportCSV, #ExportXLS, #ExportPDF, #Email",
+      );
+
+      if (!button) return;
+
+      if (!window.location.pathname.includes("/product_type")) return;
+
+      switch (button.id) {
+        case "Print":
+          event.preventDefault();
+          void handlePrintProductTypes();
+          break;
+
+        case "Export":
+          event.preventDefault();
+          void handleExportFile("xlsx");
+          break;
+
+        case "ExportCSV":
+          event.preventDefault();
+          void handleExportFile("csv");
+          break;
+
+        case "ExportXLS":
+          event.preventDefault();
+          void handleExportFile("xls");
+          break;
+
+        case "ExportPDF":
+          event.preventDefault();
+          void handleExportFile("pdf");
+          break;
+
+        case "Email":
+          event.preventDefault();
+          handleOpenEmailDialog();
+          break;
+
+        default:
+          break;
+      }
+    };
+
+    document.addEventListener("click", handleReportButtonClick);
+
+    return () => {
+      document.removeEventListener("click", handleReportButtonClick);
+    };
+  }, [
+    handlePrintProductTypes,
+    handleExportFile,
+    handleOpenEmailDialog,
+  ]);
   const activeFilterCount = useMemo(() => {
     let count = 0;
     if (searchQuery) count++;
@@ -2207,9 +2310,14 @@ const ProductTypeList = () => {
     columns,
     data: productTypes,
     pageCount: Math.ceil(totalRecords / pagination.pageSize),
-    state: { pagination, sorting },
+    state: {
+      pagination,
+      sorting,
+      columnVisibility,
+    },
     onPaginationChange: setPagination,
     onSortingChange: setSorting,
+    onColumnVisibilityChange: setColumnVisibility,
     getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
     manualSorting: true,

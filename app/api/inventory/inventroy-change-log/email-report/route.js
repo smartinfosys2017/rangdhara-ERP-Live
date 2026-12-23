@@ -215,6 +215,10 @@ async function fetchChangeLogs(request, filters) {
   const dateFrom = filters?.dateFrom ?? "";
   const dateTo = filters?.dateTo ?? "";
 
+  const userIds = normalizeList(
+    filters?.userIds ?? filters?.userId,
+  );
+
   const itemIds = normalizeList(
     filters?.itemIds ?? filters?.itemId,
   );
@@ -225,6 +229,10 @@ async function fetchChangeLogs(request, filters) {
 
   const itemTypeIds = normalizeList(
     filters?.itemTypeIds ?? filters?.itemTypeId,
+  );
+
+  const actions = normalizeList(
+    filters?.actions ?? filters?.action,
   );
 
   // Prevent an accidental infinite loop if an API response is malformed.
@@ -243,11 +251,13 @@ async function fetchChangeLogs(request, filters) {
     if (dateFrom) url.searchParams.set("dateFrom", String(dateFrom));
     if (dateTo) url.searchParams.set("dateTo", String(dateTo));
 
+    userIds.forEach((id) => url.searchParams.append("userId", id));
     itemIds.forEach((id) => url.searchParams.append("itemId", id));
     groupIds.forEach((id) => url.searchParams.append("groupId", id));
     itemTypeIds.forEach((id) =>
       url.searchParams.append("itemTypeId", id),
     );
+    actions.forEach((action) => url.searchParams.append("action", action));
 
     const internalRequest = new Request(url, {
       method: "GET",

@@ -8,7 +8,9 @@ import {
     DOCUMENT_UPLOAD_FOLDER,
     getDocumentUploadUrl,
     getDocumentUploadFileName,
-} from "@/lib/document-files";
+    buildDocumentRelativePath,
+} from "@/lib/document/document-files";
+import { validateReminder, saveReminder } from "@/lib/document/document-reminder";
 
 const UPLOAD_DIR = path.join(
     process.cwd(),
@@ -282,12 +284,6 @@ const validateDocumentNumber = (documentNumber) => {
     }
 };
 
-// const validateIssueDate = (issueDate) => {
-//     if (!issueDate) {
-//         throw httpError("Issue Date is required.");
-//     }
-// };
-
 // Valid Until cannot be earlier than Issue Date.
 const validateDocumentDates = (issueDate, validUntil) => {
     if (
@@ -299,12 +295,20 @@ const validateDocumentDates = (issueDate, validUntil) => {
     }
 };
 
+// undefined = the form did not send a reminder, so leave the saved one alone
+const checkReminder = (reminder, validUntil, isLifetime) => {
+    if (reminder === undefined) return;
+
+    const errors = validateReminder(reminder, {
+        validUntil: validUntil ? validUntil.toISOString().slice(0, 10) : "",
+        isLifetime,
+    });
+    const [message] = Object.values(errors);
+    if (message) throw httpError(message);
+};
+
 /*
  * Renewal rule:
- *  - Valid Until of a new version cannot be earlier than the previous
- *    version's Valid Until.
- *  - A lifetime version can only be followed by another lifetime version.
- *  - Moving to lifetime is always allowed.
  */
 const validateAgainstPreviousVersions = (previousVersions, next) => {
     if (!previousVersions.length) return;
@@ -396,57 +400,68 @@ const parseRequestBody = async (request) => {
 const deleteFiles = async (attachments = []) => {
     await Promise.all(
         attachments.map(async (file) => {
-            const filename = getDocumentUploadFileName(file?.url);
+            // New files store their path. Older files only have a flat file name.
+            const relative = file?.path || getDocumentUploadFileName(file?.url);
 
-            if (!filename) return;
+            if (!relative) return;
+
+            const target = path.resolve(UPLOAD_DIR, relative);
+
+            // Never delete outside the documents folder.
+            if (!target.startsWith(path.resolve(UPLOAD_DIR) + path.sep)) return;
 
             try {
-                await unlink(path.join(UPLOAD_DIR, filename));
+                await unlink(target);
             } catch (error) {
                 if (error.code !== "ENOENT") {
-                    console.error(
-                        "Document attachment delete error:",
-                        error
-                    );
+                    console.error("Document attachment delete error:", error);
                 }
             }
         })
     );
 };
 
-const saveFiles = async (files) => {
-    if (!files.length) return [];
+// ctx = { categoryName, documentNumber, documentTitle }
+const resolveStamp = (value, fallback) => {
+    const n = Number(value);
+    // Accept the client's timestamp only if it is a recent integer.
+    return Number.isInteger(n) && Math.abs(Date.now() - n) < 24 * 60 * 60 * 1000
+        ? n
+        : fallback;
+};
 
+const saveFiles = async (files, ctx = {}) => {
+    if (!files.length) return [];
     if (files.length > MAX_FILES) {
         throw httpError(`You can attach up to ${MAX_FILES} files.`);
     }
 
-    await mkdir(UPLOAD_DIR, { recursive: true });
-
     const saved = [];
 
     try {
-        for (const file of files) {
+        for (const [index, file] of files.entries()) {
             if (file.size > MAX_FILE_SIZE) {
                 throw httpError(`${file.name} is larger than 10 MB.`);
             }
 
-            const ext = path
-                .extname(file.name)
-                .toLowerCase()
-                .replace(/[^.a-z0-9]/g, "");
+            const relativePath = buildDocumentRelativePath({
+                categoryName: ctx.categoryName,
+                documentNumber: ctx.documentNumber,
+                documentTitle: ctx.documentTitle,
+                originalName: file.name,
+                stamp: resolveStamp(ctx.stamps?.[index], Date.now() + index),
+            });
 
-            const storedName = `${crypto.randomUUID()}${ext}`;
+            const target = path.join(UPLOAD_DIR, relativePath);
 
-            await writeFile(
-                path.join(UPLOAD_DIR, storedName),
-                Buffer.from(await file.arrayBuffer())
-            );
+            await mkdir(path.dirname(target), { recursive: true });
+            await writeFile(target, Buffer.from(await file.arrayBuffer()));
 
             saved.push({
                 id: crypto.randomUUID(),
                 name: file.name,
-                url: getDocumentUploadUrl(storedName),
+                url: getDocumentUploadUrl(relativePath),
+                path: relativePath,
                 size: file.size,
                 type: file.type || "application/octet-stream",
             });
@@ -458,6 +473,7 @@ const saveFiles = async (files) => {
         throw error;
     }
 };
+
 // Ids of the Documents root group(s) and every descendant group.
 const getDocumentGroupIds = async (db = prisma) => {
     const groups = await db.itemGroup.findMany({
@@ -658,6 +674,7 @@ const CURRENT_VERSION_INCLUDE = {
             deletedAt: null,
         },
         take: 1,
+        include: { reminder: true },
     },
     _count: {
         select: {
@@ -799,7 +816,7 @@ const formatDocument = (document, lookups = {}) => {
 
         tags: normalizeArray(document.tags),
         customFields: document.customFields || {},
-
+        reminder: currentVersion?.reminder?.deletedAt ? null : currentVersion?.reminder || null,
         createdByName:
             userNames[String(document.createby)] || document.createby || "",
         updatedByName:
@@ -847,6 +864,7 @@ const getDocumentVersions = async (searchParams) => {
             deletedAt: null,
         },
         orderBy: { versionNumber: "desc" },
+        include: { reminder: true },
     });
 
     const userNames = await getUserNames(
@@ -947,6 +965,36 @@ export async function GET(request) {
             where.versions = { some: currentVersionWhere };
         }
         if (query) {
+            const matchingAttachmentVersions = await prisma.documentVersion.findMany({
+                where: {
+                    isCurrent: true,
+                    deletedAt: null,
+                },
+                select: {
+                    documentId: true,
+                    attachments: true,
+                },
+            });
+
+            const searchTerm = query.toLowerCase();
+
+            const attachmentDocumentIds = [
+                ...new Set(
+                    matchingAttachmentVersions
+                        .filter((version) =>
+                            normalizeArray(version.attachments).some((file) => {
+                                const savedPath = String(file?.path || file?.url || "");
+                                const savedFileName = decodeURIComponent(
+                                    savedPath.split("/").pop() || "",
+                                );
+
+                                return savedFileName.toLowerCase().includes(searchTerm);
+                            }),
+                        )
+                        .map((version) => version.documentId),
+                ),
+            ];
+
             where.OR = [
                 { documentTitle: { contains: query, mode: "insensitive" } },
                 { documentUrl: { contains: query, mode: "insensitive" } },
@@ -984,6 +1032,9 @@ export async function GET(request) {
                         },
                     },
                 },
+                ...(attachmentDocumentIds.length
+                    ? [{ id: { in: attachmentDocumentIds } }]
+                    : []),
             ];
         }
 
@@ -1076,8 +1127,23 @@ const handleAddVersion = async (request, body, files) => {
             : parseDate(body.validUntil, "Valid Until");
 
         validateDocumentDates(issueDate, validUntil);
+        checkReminder(body.reminder, validUntil, isLifetime);
 
-        uploaded = await saveFiles(files);
+        const parent = await prisma.document.findFirst({
+            where: { id: documentId, isCategory: false, deletedAt: null },
+            select: { documentTitle: true, categoryId: true },
+        });
+
+        if (!parent) throw httpError("Document not found.", 404);
+
+        const categoryNames = await getCategoryNames([parent.categoryId]);
+
+        uploaded = await saveFiles(files, {
+            categoryName: categoryNames[parent.categoryId],
+            documentNumber,
+            documentTitle: parent.documentTitle,
+            stamps: body.attachmentStamps,
+        });
 
         const document = await runTransaction(async (tx) => {
             const existing = await tx.document.findFirst({
@@ -1123,7 +1189,7 @@ const handleAddVersion = async (request, body, files) => {
                 },
             });
 
-            await tx.documentVersion.create({
+            const created = await tx.documentVersion.create({
                 data: {
                     documentId,
                     versionNumber: (aggregate._max.versionNumber || 0) + 1,
@@ -1138,6 +1204,10 @@ const handleAddVersion = async (request, body, files) => {
                     createby: userId,
                 },
             });
+
+            if (body.reminder !== undefined) {
+                await saveReminder(tx, created.id, body.reminder, { isLifetime }, userId);
+            }
 
             await tx.document.update({
                 where: { id: documentId },
@@ -1219,7 +1289,7 @@ export async function POST(request) {
         }
 
         const categoryId = body.categoryId || null;
-        await validateCategory(categoryId);
+        const category = await validateCategory(categoryId);
 
         // Version-level fields
         const documentNumber = normalizeString(body.documentNumber);
@@ -1243,11 +1313,17 @@ export async function POST(request) {
             : parseDate(body.validUntil, "Valid Until");
 
         validateDocumentDates(issueDate, validUntil);
+        checkReminder(body.reminder, validUntil, isLifetime);
 
         const status = normalizeBoolean(body.status, true);
         const isDefault = normalizeBoolean(body.isDefault, false);
 
-        uploaded = await saveFiles(files);
+        uploaded = await saveFiles(files, {
+            categoryName: category.groupName,
+            documentNumber,
+            documentTitle,
+            stamps: body.attachmentStamps,
+        });
 
         const document = await runTransaction(async (tx) => {
             if (isDefault) {
@@ -1265,7 +1341,7 @@ export async function POST(request) {
                 });
             }
 
-            return tx.document.create({
+            const created = await tx.document.create({
                 data: {
                     isCategory: false,
                     documentTitle,
@@ -1295,6 +1371,12 @@ export async function POST(request) {
                 },
                 include: CURRENT_VERSION_INCLUDE,
             });
+
+            if (body.reminder !== undefined) {
+                await saveReminder(tx, created.versions[0].id, body.reminder, { isLifetime }, userId);
+            }
+            return created;
+
         });
 
         uploaded = [];
@@ -1353,6 +1435,7 @@ const handleEditVersion = async (body, files) => {
             : parseDate(body.validUntil, "Valid Until");
 
         validateDocumentDates(issueDate, validUntil);
+        checkReminder(body.reminder, validUntil, isLifetime);
 
         const versionDescription =
             normalizeString(body.documentDescription) || null;
@@ -1379,7 +1462,19 @@ const handleEditVersion = async (body, files) => {
             ? currentFiles.filter((file) => !keepUrls.has(file.url))
             : [];
 
-        uploaded = await saveFiles(files);
+        const parent = await prisma.document.findFirst({
+            where: { id, deletedAt: null },
+            select: { documentTitle: true, categoryId: true },
+        });
+
+        const categoryNames = await getCategoryNames([parent?.categoryId]);
+
+        uploaded = await saveFiles(files, {
+            categoryName: categoryNames[parent?.categoryId],
+            documentNumber,
+            documentTitle: parent?.documentTitle,
+            stamps: body.attachmentStamps,
+        });
 
         const nextAttachments = [...kept, ...uploaded];
 
@@ -1411,6 +1506,10 @@ const handleEditVersion = async (body, files) => {
                 },
             });
 
+            if (body.reminder !== undefined) {
+                await saveReminder(tx, versionId, body.reminder, { isLifetime }, userId);
+            }
+
             return updated;
         });
 
@@ -1439,6 +1538,22 @@ const handleEditVersion = async (body, files) => {
 /* PUT: EDIT DOCUMENT (CORRECTS THE CURRENT VERSION IN PLACE)                 */
 /* Renewals must use POST { action: "addVersion" }.                           */
 /* -------------------------------------------------------------------------- */
+const handleSaveReminder = async ({ id, versionId, reminder }) => {
+    const userId = await getRequiredUserId();
+    if (!id || !versionId || !reminder) throw httpError("Version and reminder are required.");
+
+    const version = await prisma.documentVersion.findFirst({
+        where: { id: versionId, documentId: id, deletedAt: null },
+    });
+    if (!version) throw httpError("Document version not found.", 404);
+
+    checkReminder(reminder, version.validUntil, version.isLifetime);
+    await runTransaction((tx) =>
+        saveReminder(tx, versionId, reminder, { isLifetime: version.isLifetime }, userId)
+    );
+
+    return jsonResponse({ success: true, message: "Reminder saved." });
+};
 
 export async function PUT(request) {
     let uploaded = [];
@@ -1449,7 +1564,7 @@ export async function PUT(request) {
         if (body.action === "editVersion") {
             return await handleEditVersion(body, files);
         }
-
+        if (body.action === "saveReminder") return await handleSaveReminder(body);
         const id = body.id;
 
         if (!id) {
@@ -1501,7 +1616,7 @@ export async function PUT(request) {
                 ? body.categoryId || null
                 : existing.categoryId;
 
-        await validateCategory(categoryId);
+        const category = await validateCategory(categoryId);
 
         const description =
             body.description !== undefined
@@ -1572,6 +1687,7 @@ export async function PUT(request) {
                 : currentVersion?.validUntil || null;
 
         validateDocumentDates(issueDate, validUntil);
+        checkReminder(body.reminder, validUntil, isLifetime);
 
         // The edited valid-until must still respect the previous version.
         if (currentVersion) {
@@ -1615,7 +1731,12 @@ export async function PUT(request) {
             ? currentFiles.filter((file) => !keepUrls.has(file.url))
             : [];
 
-        uploaded = await saveFiles(files);
+        uploaded = await saveFiles(files, {
+            categoryName: category.groupName,
+            documentNumber,
+            documentTitle,
+            stamps: body.attachmentStamps,
+        });
 
         const nextAttachments = [...kept, ...uploaded];
 
@@ -1658,6 +1779,7 @@ export async function PUT(request) {
                 attachments: nextAttachments,
             };
 
+            let savedVersionId = currentVersion?.id;
             if (currentVersion) {
                 await tx.documentVersion.update({
                     where: { id: currentVersion.id },
@@ -1669,7 +1791,7 @@ export async function PUT(request) {
                 });
             } else {
                 // Legacy document without any version: create version 1.
-                await tx.documentVersion.create({
+                const created = await tx.documentVersion.create({
                     data: {
                         documentId: id,
                         versionNumber: 1,
@@ -1678,8 +1800,11 @@ export async function PUT(request) {
                         createby: userId,
                     },
                 });
+                savedVersionId = created.id;
             }
-
+            if (body.reminder !== undefined) {
+                await saveReminder(tx, savedVersionId, body.reminder, { isLifetime }, userId);
+            }
             return tx.document.findUnique({
                 where: { id },
                 include: CURRENT_VERSION_INCLUDE,
@@ -1810,6 +1935,10 @@ export async function DELETE(request) {
                         updatedAt: now,
                     },
                 });
+                await tx.documentReminder.updateMany({
+                    where: { documentVersionId: versionId, deletedAt: null },
+                    data: { deletedAt: now, updatedAt: now, updateby: userId },
+                });
 
                 // If the deleted version was current, promote
                 // the latest remaining version.
@@ -1887,6 +2016,11 @@ export async function DELETE(request) {
             }
 
             const documentIds = records.map((record) => record.id);
+
+            await tx.documentReminder.updateMany({
+                where: { version: { documentId: { in: documentIds } }, deletedAt: null },
+                data: { deletedAt: now, updatedAt: now, updateby: userId },
+            });
 
             await tx.documentVersion.updateMany({
                 where: {

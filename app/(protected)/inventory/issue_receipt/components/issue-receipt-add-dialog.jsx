@@ -1179,8 +1179,8 @@ export default function IssueReceiptAddDialog({ open, closeDialog, onSuccess }) 
       const [groupResult, transactionResult, productTypeResult, unitResult] = await Promise.all([
         fetchJson("/api/inventory/item-groups?limit=100&status=active", "Failed to load item groups."),
         fetchJson("/api/inventory/transaction-type?limit=100&status=active", "Failed to load transaction types."),
-        fetchJson("/api/inventory/product-type?limit=100&status=active", "Failed to load product types."),
-        fetchJson("/api/inventory/unit?limit=100&status=active", "Failed to load units."),
+        fetchJson("/api/inventory/product-type?limit=10000&sort=ProductType&dir=asc&status=active", "Failed to load product types."),
+        fetchJson("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active", "Failed to load units."),
       ]);
 
       const groupList = getArray(groupResult.data);

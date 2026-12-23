@@ -52,11 +52,20 @@ import { SelectSearch } from '@/components/ui/select-search';
 // ======================================================
 
 const normalizeIds = (values) => {
-  if (!Array.isArray(values)) return [];
-
-  return values
-    .filter((value) => value !== null && value !== undefined && value !== '')
-    .map((value) => String(value));
+  if (Array.isArray(values)) {
+    return values
+      .filter((value) => value !== null && value !== undefined && value !== '' && value !== 'all')
+      .map((value) => String(value));
+  }
+  if (typeof values === 'string') {
+    const trimmed = values.trim();
+    if (!trimmed || trimmed === 'all') return [];
+    return trimmed
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item && item !== 'all');
+  }
+  return [];
 };
 
 const createOptions = (items = [], getId, getLabel) => {
@@ -227,7 +236,7 @@ const DateRangeFilter = ({ label, date, setDate }) => {
   };
 
   return (
-    <div className="flex flex-col gap-2.5 px-5">
+    <div className="flex flex-col gap-2.5">
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium text-mono">
           {label}
@@ -341,7 +350,7 @@ const DateRangeFilter = ({ label, date, setDate }) => {
 
 const UserFilter = ({
   label,
-  value,
+  value = [],
   onChange,
   users = [],
   loading = false,
@@ -355,18 +364,21 @@ const UserFilter = ({
   ];
 
   return (
-    <div className="flex flex-col gap-2.5 px-5">
+    <div className="flex flex-col gap-2.5">
       <span className="text-sm font-medium text-mono">
         {label}
       </span>
 
-      <SelectSearch
+      <MultiSelect
         options={options}
-        value={value || ''}
-        onValueChange={onChange}
-        placeholder={loading ? 'Loading users...' : `All ${label.toLowerCase()}`}
+        value={normalizeIds(value)}
+        onValueChange={(values) =>
+          onChange?.(Array.isArray(values) ? values.map(String) : [])
+        }
+        placeholder={loading ? 'Loading users...' : `Select ${label}`}
         searchPlaceholder="Search users..."
         emptyMessage="No users found."
+        className="w-full"
         disabled={loading}
       />
     </div>
@@ -461,10 +473,10 @@ export function StoreClientFiltersSheet({
   // DRAFT NUMERIC FILTERS
   // ======================================================
 
-  const [draftQuantityMin, setDraftQuantityMin] = useState(quantityMin);
-  const [draftQuantityMax, setDraftQuantityMax] = useState(quantityMax);
-  const [draftPriceMin, setDraftPriceMin] = useState(priceMin);
-  const [draftPriceMax, setDraftPriceMax] = useState(priceMax);
+  const [draftQuantityMin, setDraftQuantityMin] = useState(quantityMin ?? '');
+  const [draftQuantityMax, setDraftQuantityMax] = useState(quantityMax ?? '');
+  const [draftPriceMin, setDraftPriceMin] = useState(priceMin ?? '');
+  const [draftPriceMax, setDraftPriceMax] = useState(priceMax ?? '');
 
   // ======================================================
   // DRAFT MULTI-SELECT FILTERS
@@ -498,8 +510,12 @@ export function StoreClientFiltersSheet({
   // DRAFT USER FILTERS
   // ======================================================
 
-  const [draftCreatedBy, setDraftCreatedBy] = useState(createdBy || '');
-  const [draftUpdatedBy, setDraftUpdatedBy] = useState(updatedBy || '');
+  const [draftCreatedBy, setDraftCreatedBy] = useState(() =>
+    normalizeIds(createdBy),
+  );
+  const [draftUpdatedBy, setDraftUpdatedBy] = useState(() =>
+    normalizeIds(updatedBy),
+  );
 
   // ======================================================
   // DRAFT DATE FILTERS
@@ -581,7 +597,7 @@ export function StoreClientFiltersSheet({
 
       try {
         const response = await fetch(
-          '/api/inventory/item-groups?limit=10000',
+          '/api/inventory/item-groups?limit=10000&sort=GroupName&dir=asc&status=active',
           {
             credentials: 'same-origin',
             headers: {
@@ -673,10 +689,10 @@ export function StoreClientFiltersSheet({
   useEffect(() => {
     if (!open) return;
 
-    setDraftQuantityMin(quantityMin);
-    setDraftQuantityMax(quantityMax);
-    setDraftPriceMin(priceMin);
-    setDraftPriceMax(priceMax);
+    setDraftQuantityMin(quantityMin ?? '');
+    setDraftQuantityMax(quantityMax ?? '');
+    setDraftPriceMin(priceMin ?? '');
+    setDraftPriceMax(priceMax ?? '');
 
     setDraftIssueBy(normalizeIds(issueByFilter));
     setDraftReceivedBy(normalizeIds(receivedByFilter));
@@ -689,8 +705,8 @@ export function StoreClientFiltersSheet({
     setDraftIssueDate(toDateRange(issueFrom, issueTo));
     setDraftUpdatedDate(toDateRange(updatedFrom, updatedTo));
 
-    setDraftCreatedBy(createdBy || '');
-    setDraftUpdatedBy(updatedBy || '');
+    setDraftCreatedBy(normalizeIds(createdBy));
+    setDraftUpdatedBy(normalizeIds(updatedBy));
   }, [
     open,
     quantityMin,
@@ -798,8 +814,8 @@ export function StoreClientFiltersSheet({
       updatedFrom: toDateString(draftUpdatedDate?.from),
       updatedTo: toDateString(draftUpdatedDate?.to),
 
-      createdBy: draftCreatedBy || '',
-      updatedBy: draftUpdatedBy || '',
+      createdBy: normalizeIds(draftCreatedBy),
+      updatedBy: normalizeIds(draftUpdatedBy),
     };
   };
 
@@ -851,8 +867,8 @@ export function StoreClientFiltersSheet({
       to: undefined,
     });
 
-    setDraftCreatedBy('');
-    setDraftUpdatedBy('');
+    setDraftCreatedBy([]);
+    setDraftUpdatedBy([]);
 
     setQuantityMin?.('');
     setQuantityMax?.('');
@@ -875,8 +891,8 @@ export function StoreClientFiltersSheet({
     setUpdatedFrom?.('');
     setUpdatedTo?.('');
 
-    setCreatedBy?.('');
-    setUpdatedBy?.('');
+    setCreatedBy?.([]);
+    setUpdatedBy?.([]);
 
     setSearchInput?.('');
 
@@ -985,8 +1001,8 @@ export function StoreClientFiltersSheet({
     setUpdatedFrom?.(toDateString(draftUpdatedDate?.from));
     setUpdatedTo?.(toDateString(draftUpdatedDate?.to));
 
-    setCreatedBy?.(draftCreatedBy);
-    setUpdatedBy?.(draftUpdatedBy);
+    setCreatedBy?.(normalizeIds(draftCreatedBy));
+    setUpdatedBy?.(normalizeIds(draftUpdatedBy));
 
     resetPagination();
     setOpen(false);
@@ -1058,7 +1074,7 @@ export function StoreClientFiltersSheet({
                     type="number"
                     min="0"
                     placeholder="Min quantity"
-                    value={draftQuantityMin}
+                    value={draftQuantityMin ?? ''}
                     onChange={(event) =>
                       setDraftQuantityMin(event.target.value)
                     }
@@ -1068,7 +1084,7 @@ export function StoreClientFiltersSheet({
                     type="number"
                     min="0"
                     placeholder="Max quantity"
-                    value={draftQuantityMax}
+                    value={draftQuantityMax ?? ''}
                     onChange={(event) =>
                       setDraftQuantityMax(event.target.value)
                     }
@@ -1088,7 +1104,7 @@ export function StoreClientFiltersSheet({
                     min="0"
                     step="0.01"
                     placeholder="Min price"
-                    value={draftPriceMin}
+                    value={draftPriceMin ?? ''}
                     onChange={(event) =>
                       setDraftPriceMin(event.target.value)
                     }
@@ -1099,7 +1115,7 @@ export function StoreClientFiltersSheet({
                     min="0"
                     step="0.01"
                     placeholder="Max price"
-                    value={draftPriceMax}
+                    value={draftPriceMax ?? ''}
                     onChange={(event) =>
                       setDraftPriceMax(event.target.value)
                     }

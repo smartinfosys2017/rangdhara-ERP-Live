@@ -46,7 +46,6 @@ import {
 } from "@/components/ui/radio-group";
 
 import { Checkbox } from "@/components/ui/checkbox";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import ItemMasterCustomFields, {
   validateRequiredCustomFields,
 } from "../../custom-fields/import-custom-fields";
@@ -89,6 +88,25 @@ const createInitialForm = () => ({
 });
 
 // ======================================================
+// Keep the refresh control outside the dialog to avoid recreating its
+// component type on every parent render.
+function RefreshButton({ disabled, refreshing, onClick }) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-8 shrink-0"
+      disabled={disabled}
+      onClick={onClick}
+      title="Refresh all dropdowns"
+      aria-label="Refresh all dropdowns"
+    >
+      <RiRefreshLine className={`size-4 ${refreshing ? "animate-spin" : ""}`} />
+    </Button>
+  );
+}
+
 // MAIN COMPONENT
 // ======================================================
 
@@ -152,42 +170,6 @@ export default function ItemMasterAddDialog({
       { position: "top-center" },
     );
   }, []);
-  const refreshDropdown = useCallback(async (key, loadFunction) => {
-    try {
-      setRefreshing((prev) => ({
-        ...prev,
-        [key]: true,
-      }));
-
-      await loadFunction();
-
-      showSuccessToast("Dropdown refreshed successfully.");
-    } catch (error) {
-      console.error(`REFRESH ${key} ERROR:`, error);
-      showErrorToast(error?.message || "Failed to refresh dropdown.");
-    } finally {
-      setRefreshing((prev) => ({
-        ...prev,
-        [key]: false,
-      }));
-    }
-  }, [showErrorToast]);
-  const RefreshButton = ({ dropdownKey, loadFunction }) => (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      className="size-8 shrink-0"
-      disabled={loading || refreshing[dropdownKey]}
-      onClick={() => refreshDropdown(dropdownKey, loadFunction)}
-      title="Refresh options"
-    >
-      <RiRefreshLine
-        className={`size-4 ${refreshing[dropdownKey] ? "animate-spin" : ""
-          }`}
-      />
-    </Button>
-  );
   // ====================================================
   // BRAND LABEL
   // ====================================================
@@ -232,6 +214,8 @@ export default function ItemMasterAddDialog({
         limit: "100",
         query: "",
         status: "all",
+        sort: "brandName",
+        dir: "asc",
       });
 
       const firstResponse = await apiFetch(
@@ -257,6 +241,8 @@ export default function ItemMasterAddDialog({
           limit: "100",
           query: "",
           status: "all",
+          sort: "brandName",
+          dir: "asc",
         });
 
         const response = await apiFetch(
@@ -279,12 +265,26 @@ export default function ItemMasterAddDialog({
         new Map(records.map((brand) => [String(brand.id), brand])).values()
       );
 
-      setBrandOptions(
-        uniqueRecords.map((brand) => ({
-          value: String(brand.id),
-          label: getBrandLabel(brand),
-        }))
+      const options = uniqueRecords.map((brand) => ({
+        value: String(brand.id),
+        label: getBrandLabel(brand),
+      }));
+
+      setBrandOptions(options);
+
+      const genericBrand = options.find(
+        (option) => option.label.trim().toLowerCase() === "generic"
       );
+
+      if (genericBrand) {
+        setForm((prev) => ({
+          ...prev,
+          BrandManufacturerids:
+            prev.BrandManufacturerids.length > 0
+              ? prev.BrandManufacturerids
+              : [genericBrand.value],
+        }));
+      }
     } catch (error) {
       console.error("LOAD BRAND / MANUFACTURER ERROR:", error);
       showErrorToast(
@@ -330,7 +330,7 @@ export default function ItemMasterAddDialog({
   const loadItemGroups = async () => {
     try {
       const res = await apiFetch(
-        "/api/inventory/item-groups?limit=100&status=active",
+        "/api/inventory/item-groups?limit=1000&sort=groupName&dir=asc&status=active",
       );
 
       const json = await res.json();
@@ -347,10 +347,11 @@ export default function ItemMasterAddDialog({
       );
 
       if (defaultGroup) {
-        setForm((prev) => ({
-          ...prev,
-          ItemGroupid: String(defaultGroup.id),
-        }));
+        setForm((prev) =>
+          prev.ItemGroupid
+            ? prev
+            : { ...prev, ItemGroupid: String(defaultGroup.id) },
+        );
       }
     } catch (error) {
       console.error("LOAD ITEM GROUPS ERROR", error);
@@ -365,7 +366,7 @@ export default function ItemMasterAddDialog({
     try {
       setUnitsLoading(true);
 
-      const res = await apiFetch("/api/inventory/unit?limit=100");
+      const res = await apiFetch("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active");
       const json = await res.json();
 
       if (!res.ok || !json.success) {
@@ -389,7 +390,7 @@ export default function ItemMasterAddDialog({
   const loadTaxes = async () => {
     try {
       const res = await apiFetch(
-        "/api/finance/tax_rates",
+        "/api/finance/tax_rates?sort=name&dir=asc",
       );
 
       const json = await res.json();
@@ -407,7 +408,7 @@ export default function ItemMasterAddDialog({
   const loadLocations = async () => {
     try {
       const res = await apiFetch(
-        "/api/inventory/location?limit=100&status=active",
+        "/api/inventory/location?limit=100&sort=locationName&dir=asc&status=active",
       );
 
       const json = await res.json();
@@ -431,7 +432,7 @@ export default function ItemMasterAddDialog({
   const loadMachines = async () => {
     try {
       const res = await apiFetch(
-        "/api/inventory/machine-master?limit=100&status=active",
+        "/api/inventory/machine-master?limit=100&sort=machineName&dir=asc&status=active",
       );
 
       const json = await res.json();
@@ -455,7 +456,7 @@ export default function ItemMasterAddDialog({
   const loadItemCondition = async () => {
     try {
       const res = await apiFetch(
-        "/api/inventory/product-type?limit=100&status=active",
+        "/api/inventory/product-type?limit=10000&sort=ProductType&dir=asc&status=active",
       );
 
       const json = await res.json();
@@ -469,6 +470,43 @@ export default function ItemMasterAddDialog({
       );
     } catch (error) {
       console.error("LOAD ITEM CONDITION ERROR", error);
+    }
+  };
+
+  // ====================================================
+  // REFRESH ALL DROPDOWNS
+  // ====================================================
+
+  const refreshAllDropdowns = async () => {
+    if (refreshing.all || loading) return;
+
+    setRefreshing((prev) => ({ ...prev, all: true }));
+
+    try {
+      const results = await Promise.allSettled([
+        loadItemGroups(),
+        loadBrandOptions(),
+        loadUnits(),
+        loadTaxes(),
+        loadLocations(),
+        loadMachines(),
+        loadItemCondition(),
+      ]);
+
+      const failedCount = results.filter(
+        (result) => result.status === "rejected",
+      ).length;
+
+      if (failedCount > 0) {
+        showErrorToast(`${failedCount} dropdown(s) could not be refreshed.`);
+      } else {
+        showSuccessToast("All dropdowns refreshed successfully.");
+      }
+    } catch (error) {
+      console.error("REFRESH ALL DROPDOWNS ERROR:", error);
+      showErrorToast(error?.message || "Failed to refresh dropdowns.");
+    } finally {
+      setRefreshing((prev) => ({ ...prev, all: false }));
     }
   };
 
@@ -558,6 +596,11 @@ export default function ItemMasterAddDialog({
     if (!form.ItemConditionid) {
       newErrors.ItemConditionid =
         "Item Condition is required.";
+    }
+
+    if (!form.BrandManufacturerids.length) {
+      newErrors.BrandManufacturerids =
+        "Brand / Manufacturer is required.";
     }
 
     if (!ItemName) {
@@ -795,8 +838,14 @@ export default function ItemMasterAddDialog({
       <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[700px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
-          <DialogTitle>Add Item</DialogTitle>
-
+          <div className="flex items-center gap-2">
+            <DialogTitle>Add Item</DialogTitle>
+            <RefreshButton
+              disabled={loading || refreshing.all}
+              refreshing={Boolean(refreshing.all)}
+              onClick={refreshAllDropdowns}
+            />
+          </div>
           <DialogDescription>
             Create new inventory item.
           </DialogDescription>
@@ -811,10 +860,10 @@ export default function ItemMasterAddDialog({
                 Item Group{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="itemGroups"
                 loadFunction={loadItemGroups}
-              />
+              /> */}
               <SelectSearch
                 options={itemGroups.map((item) => ({
                   value: String(item.id),
@@ -932,10 +981,10 @@ export default function ItemMasterAddDialog({
                 Unit{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="units"
                 loadFunction={loadUnits}
-              />
+              /> */}
               <SelectSearch
                 options={units.map((unit) => ({
                   value: String(unit.id),
@@ -958,13 +1007,13 @@ export default function ItemMasterAddDialog({
 
             <div>
               <Label>
-                Display Unit
+                Display Units
               </Label>
 
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="units"
                 loadFunction={loadUnits}
-              />
+              /> */}
 
               <MultiSelect
                 options={units.map((unit) => ({
@@ -979,6 +1028,30 @@ export default function ItemMasterAddDialog({
                 emptyMessage="No display units found."
                 maxDisplay={2}
               />
+
+              {form.DisplayUnitids.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {units
+                    .filter((unit) =>
+                      form.DisplayUnitids.includes(String(unit.id))
+                    )
+                    .map((unit) => (
+                      <span
+                        key={unit.id}
+                        className="rounded-md border bg-muted px-2 py-1 text-xs"
+                      >
+                        {unit.unitName} ({unit.abbreviation})
+                      </span>
+                    ))}
+                </div>
+              )}
+
+              {errors.DisplayUnitids && (
+                <p className="text-sm text-destructive">
+                  {errors.DisplayUnitids}
+                </p>
+              )}
+
             </div>
 
             {/* OPENING BALANCE */}
@@ -1017,10 +1090,10 @@ export default function ItemMasterAddDialog({
                   <span className="text-destructive"> *</span>
                 )}
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="locations"
                 loadFunction={loadLocations}
-              />
+              /> */}
               <SelectSearch
                 options={[
                   { value: "none", label: "No Location" },
@@ -1064,10 +1137,10 @@ export default function ItemMasterAddDialog({
                   <span className="text-destructive"> *</span>
                 )}
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="machines"
                 loadFunction={loadMachines}
-              />
+              /> */}
               <SelectSearch
                 options={[
                   { value: "none", label: "No Machine" },
@@ -1109,10 +1182,10 @@ export default function ItemMasterAddDialog({
                 Item Condition{" "}
                 <span className="text-destructive">*</span>
               </Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="itemCondition"
                 loadFunction={loadItemCondition}
-              />
+              /> */}
               <SelectSearch
                 options={itemCondition.map((item) => ({
                   value: String(item.id),
@@ -1125,9 +1198,7 @@ export default function ItemMasterAddDialog({
                 placeholder="Select item condition"
                 searchPlaceholder="Search item condition..."
                 emptyMessage="No item condition found."
-                triggerClassName={
-                  errors.ItemConditionid ? "border-destructive" : ""
-                }
+                
               />
 
               {errors.ItemConditionid && (
@@ -1140,11 +1211,14 @@ export default function ItemMasterAddDialog({
             {/* BRAND / MANUFACTURER */}
 
             <div className="space-y-2">
-              <Label>Brand / Manufacturer</Label>
-              <RefreshButton
+              <Label>
+                Brand / Manufacturer{" "}
+                <span className="text-destructive">*</span>
+              </Label>
+              {/* <RefreshButton
                 dropdownKey="brands"
                 loadFunction={loadBrandOptions}
-              />
+              /> */}
               <MultiSelect
                 options={brandOptions}
                 value={form.BrandManufacturerids}
@@ -1169,7 +1243,7 @@ export default function ItemMasterAddDialog({
               )}
 
               {form.BrandManufacturerids.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="mt-2 flex flex-wrap gap-1.5">
                   {brandOptions
                     .filter((option) =>
                       form.BrandManufacturerids.includes(option.value)
@@ -1241,10 +1315,10 @@ export default function ItemMasterAddDialog({
 
             <div>
               <Label>Tax 1</Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="taxes"
                 loadFunction={loadTaxes}
-              />
+              /> */}
               <SelectSearch
                 options={taxes
                   .filter(
@@ -1267,10 +1341,10 @@ export default function ItemMasterAddDialog({
 
             <div>
               <Label>Tax 2</Label>
-              <RefreshButton
+              {/* <RefreshButton
                 dropdownKey="taxes"
                 loadFunction={loadTaxes}
-              />
+              /> */}
               <SelectSearch
                 options={taxes
                   .filter(

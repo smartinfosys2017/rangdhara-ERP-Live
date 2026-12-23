@@ -2,7 +2,8 @@
 import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 
-import prisma from "@/lib/prisma";
+import { prisma } from "@/lib/prisma";
+import { checkMenuAccess } from "@/lib/module-access";
 import { sendEmail } from "@/lib/sendemail";
 import { getAuthenticatedUser } from "@/lib/auth-user";
 
@@ -91,6 +92,20 @@ function endOfDateExclusive(value, fieldName) {
     return parseDate(nextDateString, fieldName);
 }
 
+function parseUserIdFilter(value) {
+    const list = Array.isArray(value)
+        ? value
+        : String(value ?? "").split(",");
+
+    return [
+        ...new Set(
+            list
+                .map((item) => String(item).trim())
+                .filter((item) => item && item !== "all"),
+        ),
+    ];
+}
+
 function normalizeRecipients(input) {
     const list = Array.isArray(input)
         ? input
@@ -105,27 +120,21 @@ function normalizeRecipients(input) {
     ];
 }
 
+const UUID_REGEX =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function normalizeSelectedIds(input) {
     if (!Array.isArray(input)) {
         throw new Error("selectedIds must be an array of department IDs.");
     }
 
-    if (
-        input.some(
-            (id) =>
-                id === null ||
-                id === undefined ||
-                !["string", "number"].includes(typeof id) ||
-                !String(id).trim() ||
-                !Number.isSafeInteger(Number(id)),
-        )
-    ) {
+    const cleaned = input.map((id) => String(id ?? "").trim());
+
+    if (cleaned.some((id) => !id || !UUID_REGEX.test(id))) {
         throw new Error("One or more department IDs are invalid.");
     }
 
-    return [
-        ...new Set(input.map((id) => Number(id))),
-    ];
+    return [...new Set(cleaned)];
 }
 
 function parseCustomFields(value) {
@@ -181,6 +190,12 @@ function formatCustomFieldValue(value) {
 
 export async function POST(request) {
     try {
+        // 0. Check module access.
+        const accessError = await checkMenuAccess("department");
+        if (accessError) {
+            return accessError;
+        }
+
         // 1. Authentication
         const user = await getAuthenticatedUser();
 
@@ -205,6 +220,8 @@ export async function POST(request) {
             attachExcel = true,
             selectedIds = [],
             filters = {},
+            visibleColumns,
+            columnLabels = {},
         } = body;
 
         // 3. Validate recipients
@@ -255,6 +272,16 @@ export async function POST(request) {
             );
         }
 
+        if (visibleColumns !== undefined && !Array.isArray(visibleColumns)) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "visibleColumns must be an array.",
+                },
+                { status: 400 },
+            );
+        }
+
         // 4. Validate selected department IDs
         const normalizedIds = normalizeSelectedIds(selectedIds);
 
@@ -266,14 +293,16 @@ export async function POST(request) {
         const departmentWhatsapp = String(filters?.departmentWhatsapp ?? "").trim();
         const roleId = String(filters?.roleId ?? "").trim();
         const staffId = String(filters?.staffId ?? "").trim();
+        const parentId = String(filters?.parentId ?? "").trim();
+        const assignedUserId = String(filters?.assignedUserId ?? "").trim();
         const status = String(filters?.status ?? "all").trim();
         const isDefault = String(filters?.isDefault ?? "").trim();
         const enableNameInTicketSection = String(
             filters?.enableNameInTicketSection ?? "",
         ).trim();
 
-        const createdBy = String(filters?.createdBy ?? "").trim();
-        const updatedBy = String(filters?.updatedBy ?? "").trim();
+        const createdBy = parseUserIdFilter(filters?.createdBy);
+        const updatedBy = parseUserIdFilter(filters?.updatedBy);
 
         const createdFrom = parseDate(
             filters?.createdFrom,
@@ -328,7 +357,7 @@ export async function POST(request) {
                 `;
 
             const matchingCustomFieldIds = matchingCustomFieldRows.map(
-                (row) => Number(row.id),
+                (row) => String(row.id),
             );
 
             where.OR = [
@@ -411,6 +440,18 @@ export async function POST(request) {
             };
         }
 
+        if (parentId) {
+            if (parentId === "root" || parentId === "none") {
+                where.parentId = null;
+            } else if (UUID_REGEX.test(parentId)) {
+                where.parentId = parentId;
+            }
+        }
+
+        if (assignedUserId) {
+            where.assignedUserIds = { has: assignedUserId };
+        }
+
         if (status === "active") {
             where.status = true;
         } else if (status === "inactive") {
@@ -430,13 +471,17 @@ export async function POST(request) {
         }
 
         // Created By filter
-        if (createdBy) {
-            where.createby = createdBy;
+        if (createdBy.length === 1) {
+            where.createby = createdBy[0];
+        } else if (createdBy.length > 1) {
+            where.createby = { in: createdBy };
         }
 
         // Updated By filter
-        if (updatedBy) {
-            where.updateby = updatedBy;
+        if (updatedBy.length === 1) {
+            where.updateby = updatedBy[0];
+        } else if (updatedBy.length > 1) {
+            where.updateby = { in: updatedBy };
         }
 
         // Created Date filter
@@ -472,6 +517,8 @@ export async function POST(request) {
                 id: true,
                 name: true,
                 description: true,
+                parentId: true,
+                assignedUserIds: true,
                 departmentEmail: true,
                 departmentMobile: true,
                 departmentWhatsapp: true,
@@ -510,106 +557,293 @@ export async function POST(request) {
             );
         }
 
-        // Fetch creator and updater details
+        // Fetch creator, updater, assigned user, and parent department details
         const userIds = [
             ...new Set(
                 departments
                     .flatMap((department) => [
                         department.createby,
                         department.updateby,
+                        ...(Array.isArray(department.assignedUserIds)
+                            ? department.assignedUserIds
+                            : []),
                     ])
                     .filter(Boolean)
                     .map(String)
             ),
         ];
 
-        const users = userIds.length
-            ? await prisma.user.findMany({
-                where: {
-                    id: {
-                        in: userIds,
+        const parentIds = [
+            ...new Set(
+                departments
+                    .map((department) => department.parentId)
+                    .filter(Boolean)
+                    .map(String)
+            ),
+        ];
+
+        const [users, parentDepartments] = await Promise.all([
+            userIds.length
+                ? prisma.user.findMany({
+                    where: {
+                        id: {
+                            in: userIds,
+                        },
                     },
-                },
-                select: {
-                    id: true,
-                    name: true,
-                    email: true,
-                },
-            })
-            : [];
+                    select: {
+                        id: true,
+                        name: true,
+                        firstName: true,
+                        lastName: true,
+                        email: true,
+                    },
+                })
+                : [],
+            parentIds.length
+                ? prisma.department.findMany({
+                    where: {
+                        id: {
+                            in: parentIds,
+                        },
+                    },
+                    select: {
+                        id: true,
+                        name: true,
+                    },
+                })
+                : [],
+        ]);
 
         const userMap = new Map(
             users.map((user) => [
                 String(user.id),
-                user.name || user.email || "-",
+                user.name?.trim() ||
+                    [user.firstName, user.lastName].filter(Boolean).join(" ").trim() ||
+                    user.email ||
+                    "-",
             ])
         );
 
-        // 8. Generate Excel attachment
+        const parentMap = new Map(
+            parentDepartments.map((parent) => [
+                String(parent.id),
+                parent.name || "-",
+            ])
+        );
+
+        // 8. Resolve visible columns & generate Excel attachment
+        const formatDepartmentRoles = (department) =>
+            (department?.roles || [])
+                .map((role) => role?.name)
+                .filter(Boolean)
+                .join(", ") || "-";
+
+        const formatDepartmentStaff = (department) =>
+            (department?.staff || [])
+                .map(
+                    (person) =>
+                        [person?.firstName, person?.lastName]
+                            .filter(Boolean)
+                            .join(" ") || person?.email,
+                )
+                .filter(Boolean)
+                .join(", ") || "-";
+
+        const formatAssignedUsers = (department) =>
+            (Array.isArray(department?.assignedUserIds)
+                ? department.assignedUserIds
+                : []
+            )
+                .map((id) => userMap.get(String(id)))
+                .filter(Boolean)
+                .sort((a, b) =>
+                    String(a).localeCompare(String(b), undefined, {
+                        sensitivity: "base",
+                    }),
+                )
+                .join(", ") || "-";
+
+        const columnDefs = {
+            id: {
+                label: "ID",
+                width: 36,
+                value: (department) => department.id ?? "",
+            },
+            name: {
+                label: "Department",
+                width: 28,
+                value: (department) => department.name ?? "",
+            },
+            parentName: {
+                label: "Parent Department",
+                width: 26,
+                value: (department) =>
+                    department.parentId
+                        ? parentMap.get(String(department.parentId)) || "-"
+                        : "Root (No Parent)",
+            },
+            description: {
+                label: "Description",
+                width: 36,
+                value: (department) => department.description ?? "",
+            },
+            assignedUsers: {
+                label: "Assign Users",
+                width: 32,
+                value: (department) => formatAssignedUsers(department),
+            },
+            departmentEmail: {
+                label: "Department Email",
+                width: 28,
+                value: (department) => department.departmentEmail ?? "",
+            },
+            departmentMobile: {
+                label: "Department Mobile",
+                width: 22,
+                value: (department) => department.departmentMobile ?? "",
+            },
+            departmentWhatsapp: {
+                label: "Department WhatsApp",
+                width: 22,
+                value: (department) => department.departmentWhatsapp ?? "",
+            },
+            roles: {
+                label: "Role",
+                width: 24,
+                value: (department) => formatDepartmentRoles(department),
+            },
+            staff: {
+                label: "Staff",
+                width: 32,
+                value: (department) => formatDepartmentStaff(department),
+            },
+            status: {
+                label: "Status",
+                width: 14,
+                value: (department) => (department.status ? "Active" : "Inactive"),
+            },
+            isDefault: {
+                label: "Default",
+                width: 14,
+                value: (department) => (department.isDefault ? "Yes" : "No"),
+            },
+            enableNameInTicketSection: {
+                label: "Show in Ticket Section",
+                width: 24,
+                value: (department) =>
+                    department.enableNameInTicketSection ? "Yes" : "No",
+            },
+            createdAt: {
+                label: "Created Date",
+                width: 24,
+                value: (department) => formatDate(department.createdAt),
+            },
+            createdByName: {
+                label: "Created By",
+                width: 24,
+                value: (department) =>
+                    userMap.get(String(department.createby)) || "-",
+            },
+            updatedAt: {
+                label: "Updated Date",
+                width: 24,
+                value: (department) => formatDate(department.updatedAt),
+            },
+            updatedByName: {
+                label: "Updated By",
+                width: 24,
+                value: (department) =>
+                    userMap.get(String(department.updateby)) || "-",
+            },
+        };
+
+        const defaultColumnIds = [
+            "id",
+            "name",
+            "parentName",
+            "description",
+            "departmentEmail",
+            "departmentMobile",
+            "departmentWhatsapp",
+            "assignedUsers",
+            "roles",
+            "staff",
+            "status",
+            "isDefault",
+            "enableNameInTicketSection",
+            "createdAt",
+            "createdByName",
+            "updatedAt",
+            "updatedByName",
+        ];
+
+        const requestedColumnIds = Array.isArray(visibleColumns)
+            ? [...new Set(visibleColumns)]
+            : defaultColumnIds;
+
+        const exportColumns = requestedColumnIds
+            .filter(
+                (colId) =>
+                    typeof colId === "string" &&
+                    colId !== "select" &&
+                    colId !== "actions",
+            )
+            .map((colId) => {
+                if (colId.startsWith("customFields.")) {
+                    const cfKey = colId.slice("customFields.".length);
+                    return {
+                        id: colId,
+                        label: columnLabels?.[colId] || formatCustomFieldLabel(cfKey),
+                        width: 24,
+                        value: (department) =>
+                            formatCustomFieldValue(
+                                parseCustomFields(department.customFields)[cfKey],
+                            ),
+                    };
+                }
+
+                const def = columnDefs[colId];
+                if (!def) return null;
+
+                return {
+                    id: colId,
+                    label: columnLabels?.[colId] || def.label,
+                    width: def.width,
+                    value: def.value,
+                };
+            })
+            .filter(Boolean);
+
+        if (attachExcel && exportColumns.length === 0) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "Please select at least one column to export.",
+                },
+                { status: 400 },
+            );
+        }
+
         let attachments = [];
         let fileName = null;
 
         if (attachExcel) {
-            // Collect custom field columns across all matching departments.
-            const customFieldKeys = new Set();
-
-            departments.forEach((department) => {
-                const customFields = parseCustomFields(department.customFields);
-
-                Object.keys(customFields).forEach((key) => {
-                    customFieldKeys.add(key);
-                });
-            });
-
             const rows = departments.map((department) => {
-                const customFields = parseCustomFields(department.customFields);
-
-                // Keep custom fields before Created Date.
-                const roleNames = (department.roles || [])
-                    .map((role) => role.name)
-                    .filter(Boolean)
-                    .join(", ");
-
-                const staffNames = (department.staff || [])
-                    .map(
-                        (person) =>
-                            [person.firstName, person.lastName]
-                                .filter(Boolean)
-                                .join(" ") || person.email,
-                    )
-                    .filter(Boolean)
-                    .join(", ");
-
-                const row = {
-                    ID: department.id,
-                    Department: department.name ?? "",
-                    Description: department.description ?? "",
-                    "Department Email": department.departmentEmail ?? "",
-                    "Department Mobile": department.departmentMobile ?? "",
-                    "Department WhatsApp": department.departmentWhatsapp ?? "",
-                    Role: roleNames,
-                    Staff: staffNames,
-                    Status: department.status ? "Active" : "Inactive",
-                    Default: department.isDefault ? "Yes" : "No",
-                    "Show in Ticket Section": department.enableNameInTicketSection
-                        ? "Yes"
-                        : "No",
-                };
-
-                customFieldKeys.forEach((key) => {
-                    row[formatCustomFieldLabel(key)] =
-                        formatCustomFieldValue(customFields[key]);
+                const row = {};
+                exportColumns.forEach((col) => {
+                    row[col.label] = col.value(department);
                 });
-
-                row["Created Date"] = formatDate(department.createdAt);
-                row["Created By"] = userMap.get(String(department.createby)) || "-";
-                row["Updated Date"] = formatDate(department.updatedAt);
-                row["Updated By"] = userMap.get(String(department.updateby)) || "-";
-
                 return row;
             });
 
-            const worksheet = XLSX.utils.json_to_sheet(rows);
+            const worksheet = XLSX.utils.json_to_sheet(rows, {
+                header: exportColumns.map((col) => col.label),
+            });
+
+            worksheet["!cols"] = exportColumns.map((col) => ({
+                wch: col.width || 20,
+            }));
+
             const workbook = XLSX.utils.book_new();
 
             XLSX.utils.book_append_sheet(
@@ -705,6 +939,7 @@ export async function POST(request) {
             departmentCount: departments.length,
             attachmentIncluded: attachments.length > 0,
             fileName,
+            exportedColumns: exportColumns.map((col) => col.id),
             filters: {
                 query,
                 status,

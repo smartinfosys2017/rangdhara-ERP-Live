@@ -17,7 +17,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { FileUpload } from "@/components/ui/file-upload";
 import {
   Select,
   SelectContent,
@@ -25,7 +24,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Checkbox } from "@/components/ui/checkbox";
 
 import {
   RiCheckboxCircleFill,
@@ -49,11 +47,11 @@ import {
   UrlField,
   getUrlError,
 } from "./document-add-dialog";
+import DocumentVersionsSection from "./document-versions-section";
 
 const DOCUMENTS_API = "/api/documents";
 
 const MAX_FILES = 10;
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_TAGS = 20;
 
 // Reads a response safely. If the server returns HTML (error page, login
@@ -156,19 +154,8 @@ const buildForm = (item) => ({
   status: item?.status === false ? "false" : "true",
 });
 
-/*
- * Props:
- *   open, closeDialog, onSuccess(updatedDocument)
- *   item  -> a row from the documents list (flattened current version)
- *
- * Saving corrects the CURRENT version in place. To renew a document
- * (new valid-until period), use the "Add Version" action instead.
- */
 export default function DocumentEditDialog({
-  open,
-  closeDialog,
-  onSuccess,
-  item = null,
+  open, closeDialog, onSuccess, onVersionsChanged, item = null,
 }) {
   const [form, setForm] = useState(buildForm(null));
 
@@ -445,7 +432,7 @@ export default function DocumentEditDialog({
 
       onSuccess?.(result.data);
 
-      handleClose();
+      // handleClose();
     } catch (error) {
       console.error("DOCUMENT UPDATE ERROR:", error);
 
@@ -593,126 +580,15 @@ export default function DocumentEditDialog({
               </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-              {/* DOCUMENT NUMBER */}
-              <div>
-                <label className="mb-2 block text-sm font-medium">
-                  Document Number
-                  <span className="text-destructive"> *</span>
-                </label>
-
-                <Input
-                  value={form.documentNumber}
-                  placeholder="Enter document number"
-                  maxLength={100}
-                  disabled={saving}
-                  onChange={(e) =>
-                    updateField("documentNumber", e.target.value)
-                  }
-                />
-
-                {errors.documentNumber && (
-                  <p className="mt-1 text-xs text-destructive">
-                    {errors.documentNumber}
-                  </p>
-                )}
-              </div>
-
-              {/* VERSION DOCUMENT URL */}
-              <UrlField
-                label="Document URL"
-                value={form.versionDocumentUrl}
-                onChange={(value) =>
-                  updateField("versionDocumentUrl", value)
-                }
-                error={errors.versionDocumentUrl}
-                disabled={saving}
+            {/* VERSION HISTORY */}
+            <div className="border-t pt-5">
+              <DocumentVersionsSection
+                documentId={item?.id}
+                documentTitle={item?.documentTitle}
+                categoryName={item?.categoryName}
+                onChanged={onVersionsChanged}
+                mode="edit"
               />
-
-              {/* ISSUE DATE */}
-              <DateField
-                label="Issue Date"
-                value={form.issueDate}
-                onChange={(value) => updateField("issueDate", value)}
-                error={errors.issueDate}
-                disabled={saving}
-              />
-
-              {/* VALID UNTIL + LIFETIME */}
-              <div>
-                <DateField
-                  label="Valid Until"
-                  required={false}
-                  value={form.validUntil}
-                  onChange={(value) => updateField("validUntil", value)}
-                  error={errors.validUntil}
-                  disabled={saving || form.isLifetime}
-                  disabledDates={(() => {
-                    const issueDate = parseDateValue(form.issueDate);
-                    const previousDate = parseDateValue(previousValidUntil);
-
-                    const minimumDate = [issueDate, previousDate]
-                      .filter(Boolean)
-                      .reduce((latest, date) =>
-                        !latest || date > latest ? date : latest
-                        , null);
-
-                    return minimumDate
-                      ? {
-                        before: new Date(
-                          minimumDate.getTime() + 24 * 60 * 60 * 1000
-                        ),
-                      }
-                      : undefined;
-                  })()}
-                />
-
-                <div className="mt-3">
-                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-                    <Checkbox
-                      checked={form.isLifetime}
-                      disabled={saving}
-                      onCheckedChange={(checked) =>
-                        updateField("isLifetime", checked === true)
-                      }
-                    />
-                    Lifetime
-                  </label>
-                </div>
-              </div>
-
-              {/* DOCUMENT DESCRIPTION */}
-              <div className="md:col-span-2 xl:col-span-4">
-                <label className="mb-2 block text-sm font-medium">
-                  Document Description
-                </label>
-
-                <Textarea
-                  rows={3}
-                  placeholder="Enter document description"
-                  value={form.documentDescription}
-                  disabled={saving}
-                  onChange={(e) =>
-                    updateField("documentDescription", e.target.value)
-                  }
-                />
-              </div>
-
-              {/* ATTACHMENTS */}
-              <div className="md:col-span-2 xl:col-span-4">
-                <FileUpload
-                  value={newFiles}
-                  onFilesChange={setNewFiles}
-                  existingFiles={existingAttachments}
-                  onExistingFilesChange={setExistingAttachments}
-                  maxFiles={MAX_FILES}
-                  maxSize={MAX_FILE_SIZE}
-                  accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
-                  multiple
-                  label="Attachments"
-                  description="Drag and drop files here or browse"
-                />
-              </div>
             </div>
           </div>
 
@@ -743,6 +619,7 @@ export default function DocumentEditDialog({
                         {tag}
 
                         <button
+                          title="Remove"
                           type="button"
                           aria-label={`Remove tag ${tag}`}
                           className="rounded-full hover:text-destructive"

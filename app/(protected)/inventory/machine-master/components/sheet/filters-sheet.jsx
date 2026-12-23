@@ -438,7 +438,7 @@ export function StoreClientFiltersSheet({
 
                 <input
                   type="text"
-                  value={searchInput}
+                  value={searchInput ?? ""}
                   onChange={(event) => setSearchInput(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {

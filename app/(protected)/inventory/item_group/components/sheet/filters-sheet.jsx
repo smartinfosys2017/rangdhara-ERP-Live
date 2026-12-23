@@ -399,7 +399,7 @@ export function StoreClientFiltersSheet({
     setCreatedByFilter(draftCreatedBy === "all" ? "" : draftCreatedBy);
     setUpdatedByFilter(draftUpdatedBy === "all" ? "" : draftUpdatedBy);
 
-    handleSearch?.();
+    setSearchQuery?.((searchInput || "").trim());
     setOpen(false);
   };
   const handleReportTemplate = () => {
@@ -436,11 +436,11 @@ export function StoreClientFiltersSheet({
 
                 <input
                   type="text"
-                  value={searchInput}
+                  value={searchInput ?? ""}
                   onChange={(event) => setSearchInput(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
-                      handleSearch(event);
+                      handleSearch?.(searchInput);
                       setOpen(false);
                     }
                   }}

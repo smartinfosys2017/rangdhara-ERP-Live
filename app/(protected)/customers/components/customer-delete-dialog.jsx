@@ -27,6 +27,7 @@ import {
   AlertIcon,
   AlertTitle,
 } from '@/components/ui/alert';
+import { getEntityConfig } from '../entity-config';
 
 // =======================================================
 // TOAST
@@ -97,7 +98,9 @@ const CustomerDeleteDialog = ({
   closeDialog,
   customer,
   onSuccess,
+  entityType = 'customer',
 }) => {
+  const entityConfig = getEntityConfig(entityType);
   const [loading, setLoading] =
     useState(false);
 
@@ -108,7 +111,7 @@ const CustomerDeleteDialog = ({
   const handleDelete = async () => {
     if (!customer?.id) {
       showErrorToast(
-        'Invalid customer.'
+        `Invalid ${entityConfig.singularLower}.`
       );
 
       return;
@@ -164,7 +167,7 @@ const CustomerDeleteDialog = ({
       ) {
         throw new Error(
           result?.message ||
-            'Failed to delete customer.'
+            `Failed to delete ${entityConfig.singularLower}.`
         );
       }
 
@@ -176,12 +179,12 @@ const CustomerDeleteDialog = ({
 
       showSuccessToast(
         result?.message ||
-          'Customer deleted successfully.'
+          `${entityConfig.singular} deleted successfully.`
       );
 
       /*
       |--------------------------------------------------------------------------
-      | Refresh Customer List
+      | Refresh Vendor List
       |--------------------------------------------------------------------------
       */
 
@@ -192,13 +195,13 @@ const CustomerDeleteDialog = ({
       }
     } catch (error) {
       console.error(
-        'DELETE CUSTOMER ERROR:',
+        'DELETE Vendor ERROR:',
         error
       );
 
       showErrorToast(
         error?.message ||
-          'Failed to delete customer.'
+          `Failed to delete ${entityConfig.singularLower}.`
       );
     } finally {
       setLoading(false);
@@ -221,23 +224,23 @@ const CustomerDeleteDialog = ({
       <DialogContent className="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle>
-            Delete Customer
+            Delete {entityConfig.singular}
           </DialogTitle>
 
           <DialogDescription>
             Are you sure you want to
-            delete this customer? This
+            delete this {entityConfig.singularLower}? This
             action cannot be undone.
           </DialogDescription>
         </DialogHeader>
 
         {/* =================================================
-            CUSTOMER INFORMATION
+            ENTITY INFORMATION
         ================================================= */}
 
         <div className="rounded-lg border bg-muted/30 p-4">
           <div className="text-sm text-muted-foreground">
-            Customer
+            {entityConfig.singular}
           </div>
 
           <div className="mt-1 font-semibold">
@@ -283,7 +286,7 @@ const CustomerDeleteDialog = ({
           >
             {loading
               ? 'Deleting...'
-              : 'Delete Customer'}
+              : `Delete ${entityConfig.singular}`}
           </Button>
         </DialogFooter>
       </DialogContent>

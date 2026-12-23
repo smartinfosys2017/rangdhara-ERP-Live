@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 
@@ -61,6 +60,36 @@ function normalizeRecipients(input) {
     ];
 }
 
+function parseCustomFields(value) {
+    if (!value) return {};
+    if (typeof value === "string") {
+        try {
+            const parsed = JSON.parse(value);
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                ? parsed
+                : {};
+        } catch {
+            return {};
+        }
+    }
+    return typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function formatCustomFieldLabel(key) {
+    return String(key)
+        .replace(/([A-Z])/g, " $1")
+        .replace(/[_-]/g, " ")
+        .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function formatCustomFieldValue(value) {
+    if (value === null || value === undefined || value === "") return "-";
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    if (Array.isArray(value)) return value.join(", ");
+    if (typeof value === "object") return JSON.stringify(value);
+    return String(value);
+}
+
 export async function POST(request) {
     try {
         // 1. Authentication
@@ -91,6 +120,8 @@ export async function POST(request) {
             sorting = [],
             sort,
             dir,
+            visibleColumns,
+            columnLabels = {},
         } = body;
 
         const allowedSortFields = [
@@ -106,24 +137,37 @@ export async function POST(request) {
             "updatedAt",
         ];
 
-        const requestedSort = Array.isArray(sorting) ? sorting[0] : null;
+        const requestedSort = Array.isArray(sorting)
+            ? sorting[0]
+            : null;
 
-        const sortField = allowedSortFields.includes(
-            requestedSort?.id || sort
-        )
-            ? requestedSort?.id || sort
+        const requestedSortField =
+            requestedSort?.id || sort;
+
+        const sortField = allowedSortFields.includes(requestedSortField)
+            ? requestedSortField
             : "createdAt";
 
-        const sortDirection =
-            requestedSort?.id
-                ? requestedSort.desc
-                    ? "desc"
-                    : "asc"
-                : dir === "asc"
-                    ? "asc"
-                    : "desc";
+        const sortDirection = requestedSort?.id
+            ? requestedSort.desc
+                ? "desc"
+                : "asc"
+            : dir === "asc"
+                ? "asc"
+                : "desc";
 
         const isDocumentGroup = moduleName === "document-group";
+
+        if (!["item-group", "document-group"].includes(moduleName)) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "Invalid item group report module.",
+                },
+                { status: 400 }
+            );
+        }
+
         // Support both recipients and to.
         const recipientEmails = normalizeRecipients(recipients ?? to);
 
@@ -190,8 +234,22 @@ export async function POST(request) {
             );
         }
 
+        if (
+            visibleColumns !== undefined &&
+            !Array.isArray(visibleColumns)
+        ) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "visibleColumns must be an array.",
+                },
+                { status: 400 }
+            );
+        }
+
         // 3. Read filters
         const query = String(filters?.query ?? "").trim();
+
         const status = String(filters?.status ?? "all")
             .trim()
             .toLowerCase();
@@ -246,12 +304,71 @@ export async function POST(request) {
             );
         }
 
-        // 4. Build Prisma filters.
-        // This assumes deletedAt exists and null means not deleted.
+        // 4. Build Prisma filters
+        // 4. Build Prisma filters
         const where = {
             deletedAt: null,
         };
 
+        // For Document Groups, include document roots and all their descendants.
+        if (isDocumentGroup) {
+            const allGroups = await prisma.ItemGroup.findMany({
+                where: {
+                    deletedAt: null,
+                },
+                select: {
+                    id: true,
+                    parentId: true,
+                    isDocument: true,
+                },
+            });
+
+            const childrenByParent = new Map();
+
+            allGroups.forEach((group) => {
+                const parentKey = String(group.parentId ?? "");
+
+                if (!childrenByParent.has(parentKey)) {
+                    childrenByParent.set(parentKey, []);
+                }
+
+                childrenByParent.get(parentKey).push(group.id);
+            });
+
+            const documentGroupIds = new Set(
+                allGroups
+                    .filter((group) => group.isDocument)
+                    .map((group) => String(group.id))
+            );
+
+            const queue = [...documentGroupIds];
+
+            while (queue.length > 0) {
+                const parentId = queue.shift();
+                const children = childrenByParent.get(parentId) || [];
+
+                children.forEach((childId) => {
+                    const childKey = String(childId);
+
+                    if (!documentGroupIds.has(childKey)) {
+                        documentGroupIds.add(childKey);
+                        queue.push(childKey);
+                    }
+                });
+            }
+
+            where.id = {
+                in: [...documentGroupIds].map((id) => {
+                    const group = allGroups.find(
+                        (item) => String(item.id) === id
+                    );
+
+                    return group.id;
+                }),
+            };
+        }
+
+        // Search filter
         if (query) {
             where.OR = [
                 {
@@ -269,19 +386,21 @@ export async function POST(request) {
             ];
         }
 
-        // Assumes status is a Boolean field.
+        // Status filter
         if (status === "active") {
             where.status = true;
         } else if (status === "inactive") {
             where.status = false;
         }
 
+        // Explicitly selected records
         if (selectedIds.length > 0) {
             where.id = {
                 in: selectedIds,
             };
         }
 
+        // Created date filter
         if (createdFrom || createdTo) {
             where.createdAt = {};
 
@@ -294,6 +413,7 @@ export async function POST(request) {
             }
         }
 
+        // Updated date filter
         if (updatedFrom || updatedTo) {
             where.updatedAt = {};
 
@@ -306,7 +426,7 @@ export async function POST(request) {
             }
         }
 
-        // 5. Fetch item groups.
+        // 5. Fetch item groups (add customFields: true)
         const itemGroups = await prisma.ItemGroup.findMany({
             where,
             orderBy: {
@@ -317,6 +437,7 @@ export async function POST(request) {
                 groupName: true,
                 parentId: true,
                 description: true,
+                customFields: true,
                 status: true,
                 isDefault: true,
                 isProduction: true,
@@ -337,21 +458,35 @@ export async function POST(request) {
                 { status: 404 }
             );
         }
+
+        // 6. Parent names
         const parentIds = [
             ...new Set(
-                itemGroups.map((item) => item.parentId).filter((id) => id != null)
+                itemGroups
+                    .map((item) => item.parentId)
+                    .filter((id) => id != null)
             ),
         ];
 
         const parents = parentIds.length
             ? await prisma.ItemGroup.findMany({
-                where: { id: { in: parentIds } },
-                select: { id: true, groupName: true },
+                where: {
+                    id: {
+                        in: parentIds,
+                    },
+                },
+                select: {
+                    id: true,
+                    groupName: true,
+                },
             })
             : [];
 
         const parentNameById = new Map(
-            parents.map((parent) => [String(parent.id), parent.groupName])
+            parents.map((parent) => [
+                String(parent.id),
+                parent.groupName,
+            ])
         );
 
         const getParentName = (item) =>
@@ -359,18 +494,32 @@ export async function POST(request) {
                 ? parentNameById.get(String(item.parentId)) || "-"
                 : "Root (No Parent)";
 
+        // 7. User names
         const userIds = [
             ...new Set(
                 itemGroups
-                    .flatMap((item) => [item.createby, item.updateby])
+                    .flatMap((item) => [
+                        item.createby,
+                        item.updateby,
+                    ])
                     .filter(Boolean)
             ),
         ];
 
         const users = userIds.length
             ? await prisma.user.findMany({
-                where: { id: { in: userIds } },
-                select: { id: true, name: true, firstName: true, lastName: true, email: true },
+                where: {
+                    id: {
+                        in: userIds,
+                    },
+                },
+                select: {
+                    id: true,
+                    name: true,
+                    firstName: true,
+                    lastName: true,
+                    email: true,
+                },
             })
             : [];
 
@@ -378,57 +527,117 @@ export async function POST(request) {
             users.map((u) => [
                 String(u.id),
                 u.name ||
-                [u.firstName, u.lastName].filter(Boolean).join(" ") ||
+                [u.firstName, u.lastName]
+                    .filter(Boolean)
+                    .join(" ") ||
                 u.email,
             ])
         );
 
         const getUserName = (id) =>
-            id ? userNameById.get(String(id)) || String(id) : "-";
+            id
+                ? userNameById.get(String(id)) || String(id)
+                : "-";
 
-        // 6. Generate Excel attachment when requested.
+        // 8. Export column definitions
+        const exportColumnDefinitions = {
+            id: { label: "ID", value: (item) => item.id, width: 18 },
+            groupName: { label: "Group Name", value: (item) => item.groupName ?? "", width: 28 },
+            parentId: { label: "Parent Category", value: (item) => getParentName(item), width: 25 },
+            parentName: { label: "Parent Category", value: (item) => getParentName(item), width: 25 },
+            isProduction: { label: "Is Production Group", value: (item) => (item.isProduction ? "True" : "False"), width: 22 },
+            isDocument: { label: "Is Document Group", value: (item) => (item.isDocument ? "True" : "False"), width: 22 },
+            description: { label: "Description", value: (item) => item.description ?? "", width: 45 },
+            status: { label: "Status", value: (item) => (item.status ? "Active" : "Inactive"), width: 16 },
+            isDefault: { label: "Default Group", value: (item) => (item.isDefault ? "Yes" : "No"), width: 18 },
+            createdAt: { label: "Created Date", value: (item) => formatDate(item.createdAt), width: 24 },
+            createdByName: {
+                label: "Created By",
+                value: (item) => getUserName(item.createby),
+                width: 25,
+            },
+            updatedAt: { label: "Updated Date", value: (item) => formatDate(item.updatedAt), width: 24 },
+            updatedByName: {
+                label: "Updated By",
+                value: (item) => getUserName(item.updateby),
+                width: 25,
+            },
+        };
+
+        // 9. Resolve only currently visible columns (including customFields.*)
+        const requestedColumnIds = Array.isArray(visibleColumns)
+            ? [...new Set(visibleColumns)]
+            : [];
+
+        const exportColumns = requestedColumnIds
+            .filter(
+                (columnId) =>
+                    typeof columnId === "string" &&
+                    columnId !== "select" &&
+                    columnId !== "actions" &&
+                    (Boolean(exportColumnDefinitions[columnId]) ||
+                        columnId.startsWith("customFields.")),
+            )
+            .map((columnId) => {
+                if (columnId.startsWith("customFields.")) {
+                    const fieldKey = columnId.slice("customFields.".length);
+                    const fallbackLabel = formatCustomFieldLabel(fieldKey);
+
+                    return {
+                        id: columnId,
+                        label: columnLabels?.[columnId] || fallbackLabel,
+                        width: Math.max(18, Math.min(fallbackLabel.length + 6, 35)),
+                        value: (item) => {
+                            const customFields = parseCustomFields(item.customFields);
+                            return formatCustomFieldValue(customFields[fieldKey]);
+                        },
+                    };
+                }
+
+                const definition = exportColumnDefinitions[columnId];
+                return {
+                    id: columnId,
+                    label: columnLabels?.[columnId] || definition.label,
+                    value: definition.value,
+                    width: definition.width,
+                };
+            });
+
+        // 10. Generate Excel attachment using selected columns
         let attachments = [];
         let fileName = null;
 
         if (attachExcel) {
-            const rows = itemGroups.map((item) => ({
-                ID: item.id,
-                "Group Name": item.groupName ?? "",
-                "Parent Category": getParentName(item),
-                "Is Production Group": item.isProduction ? "True" : "False",
-                "Is Document Group": item.isDocument ? "True" : "False",
-                Description: item.description ?? "",
-                Status: item.status ? "Active" : "Inactive",
-                "Default Group": item.isDefault ? "Yes" : "No",
-                "Created Date": formatDate(item.createdAt),
-                "Created By": getUserName(item.createby),
-                "Updated Date": formatDate(item.updatedAt),
-                "Updated By": getUserName(item.updateby),
-            }));
+            const rows = itemGroups.map((item) => {
+                const row = {};
 
-            const worksheet = XLSX.utils.json_to_sheet(rows);
+                exportColumns.forEach((column) => {
+                    row[column.label] = column.value(item);
+                });
 
-            worksheet["!cols"] = [
-                { wch: 38 },
-                { wch: 28 },
-                { wch: 25 },
-                { wch: 22 },
-                { wch: 22 },
-                { wch: 45 },
-                { wch: 16 },
-                { wch: 18 },
-                { wch: 24 },
-                { wch: 25 },
-                { wch: 24 },
-                { wch: 25 },
-            ];
+                return row;
+            });
+
+            const worksheet = XLSX.utils.json_to_sheet(rows, {
+                header: exportColumns.map(
+                    (column) => column.label
+                ),
+            });
+
+            worksheet["!cols"] = exportColumns.map(
+                (column) => ({
+                    wch: column.width || 20,
+                })
+            );
 
             const workbook = XLSX.utils.book_new();
 
             XLSX.utils.book_append_sheet(
                 workbook,
                 worksheet,
-                isDocumentGroup ? "Document Groups" : "Item Groups"
+                isDocumentGroup
+                    ? "Document Groups"
+                    : "Item Groups"
             );
 
             const excelBuffer = XLSX.write(workbook, {
@@ -440,9 +649,13 @@ export async function POST(request) {
                 ? "document-groups"
                 : "inventory-item-groups";
 
-            const scope = selectedIds.length > 0 ? "selected" : "all";
+            const scope = selectedIds.length > 0
+                ? "selected"
+                : "all";
 
-            fileName = `${baseName}-${scope}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+            fileName = `${baseName}-${scope}-${new Date()
+                .toISOString()
+                .slice(0, 10)}.xlsx`;
 
             attachments = [
                 {
@@ -454,18 +667,25 @@ export async function POST(request) {
             ];
         }
 
-        // 7. Build email content.
+        // 11. Build email content
         const plainMessage = String(message || "").trim();
 
-        const reportLabel = isDocumentGroup ? "Document Groups" : "Item Groups";
-        const reportLabelLower = isDocumentGroup ? "document groups" : "item groups";
+        const reportLabel = isDocumentGroup
+            ? "Document Groups"
+            : "Item Groups";
+
+        const reportLabelLower = isDocumentGroup
+            ? "document groups"
+            : "item groups";
 
         const emailText = [
             plainMessage ||
             `Please find the ${reportLabel} report for your review.`,
             "",
             `Total ${reportLabelLower}: ${itemGroups.length}`,
-            attachExcel ? `Attachment: ${fileName}` : "No Excel attachment included.",
+            attachExcel
+                ? `Attachment: ${fileName}`
+                : "No Excel attachment included.",
             "",
             "Regards,",
             "Inventory Management Team",
@@ -483,12 +703,12 @@ export async function POST(request) {
                 <p>${safeMessage}</p>
 
                 <p>
-                <strong>Total ${reportLabelLower}:</strong>
-                ${itemGroups.length}
+                    <strong>Total ${reportLabelLower}:</strong>
+                    ${itemGroups.length}
                 </p>
 
                 <p>
-                ${attachExcel
+                    ${attachExcel
                 ? "The Excel report is attached to this email."
                 : "No Excel attachment was requested."
             }
@@ -496,9 +716,9 @@ export async function POST(request) {
 
                 <p>Regards,<br>Inventory Management Team</p>
             </div>
-            `;
+        `;
 
-        // 8. Send using your existing SMTP/queue helper.
+        // 12. Send email
         const result = await sendEmail({
             to: recipientEmails.join(", "),
             subject: String(subject).trim(),
@@ -507,7 +727,7 @@ export async function POST(request) {
             attachments,
         });
 
-        // 9. Return result.
+        // 13. Return result
         return NextResponse.json({
             success: true,
             message: result.queued
@@ -521,6 +741,9 @@ export async function POST(request) {
             itemGroupCount: itemGroups.length,
             attachmentIncluded: attachments.length > 0,
             fileName,
+            exportedColumns: exportColumns.map(
+                (column) => column.id
+            ),
             sorting: {
                 sort: sortField,
                 dir: sortDirection,

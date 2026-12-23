@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { getEntityConfig } from "../entity-config";
 
 function CustomerBulkConfirmDialog({
   open,
@@ -69,7 +70,9 @@ export function CustomersActiveDialog({
   selectedCount = 0,
   loading = false,
   onConfirm,
+  entityType = "customer",
 }) {
+  const entityConfig = getEntityConfig(entityType);
   return (
     <CustomerBulkConfirmDialog
       open={open}
@@ -77,13 +80,13 @@ export function CustomersActiveDialog({
       selectedCount={selectedCount}
       loading={loading}
       onConfirm={onConfirm}
-      title="Mark Customers Active"
+      title={`Mark ${entityConfig.plural} Active`}
       icon={<CheckCircle className="size-5 text-green-600" />}
       description={
         <>
           Are you sure you want to mark{" "}
           <strong className="text-foreground">
-            {selectedCount} customer{selectedCount !== 1 ? "s" : ""}
+            {selectedCount} {selectedCount !== 1 ? entityConfig.pluralLower : entityConfig.singularLower}
           </strong>{" "}
           as active?
         </>
@@ -105,7 +108,9 @@ export function CustomersInactiveDialog({
   selectedCount = 0,
   loading = false,
   onConfirm,
+  entityType = "customer",
 }) {
+  const entityConfig = getEntityConfig(entityType);
   return (
     <CustomerBulkConfirmDialog
       open={open}
@@ -113,13 +118,13 @@ export function CustomersInactiveDialog({
       selectedCount={selectedCount}
       loading={loading}
       onConfirm={onConfirm}
-      title="Mark Customers Inactive"
+      title={`Mark ${entityConfig.plural} Inactive`}
       icon={<XCircle className="size-5 text-red-600" />}
       description={
         <>
           Are you sure you want to mark{" "}
           <strong className="text-foreground">
-            {selectedCount} customer{selectedCount !== 1 ? "s" : ""}
+            {selectedCount} {selectedCount !== 1 ? entityConfig.pluralLower : entityConfig.singularLower}
           </strong>{" "}
           as inactive?
         </>
@@ -142,7 +147,9 @@ export function CustomersBulkDeleteDialog({
   selectedCount = 0,
   loading = false,
   onConfirm,
+  entityType = "customer",
 }) {
+  const entityConfig = getEntityConfig(entityType);
   return (
     <CustomerBulkConfirmDialog
       open={open}
@@ -150,7 +157,7 @@ export function CustomersBulkDeleteDialog({
       selectedCount={selectedCount}
       loading={loading}
       onConfirm={onConfirm}
-      title="Delete Customers"
+      title={`Delete ${entityConfig.plural}`}
       icon={
         <span className="flex size-9 items-center justify-center rounded-full bg-destructive/10">
           <Trash2 className="size-5 text-destructive" />
@@ -160,7 +167,7 @@ export function CustomersBulkDeleteDialog({
         <>
           Are you sure you want to delete{" "}
           <strong className="text-foreground">
-            {selectedCount} customer{selectedCount !== 1 ? "s" : ""}
+            {selectedCount} {selectedCount !== 1 ? entityConfig.pluralLower : entityConfig.singularLower}
           </strong>
           ? This action cannot be undone.
         </>

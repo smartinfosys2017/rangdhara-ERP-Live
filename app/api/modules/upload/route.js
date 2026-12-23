@@ -1311,7 +1311,7 @@ export async function POST(request) {
     // READ MANIFEST
     // ===================================================
 
-    let manifestRaw = await readFile(manifestInfo.manifestPath, "utf8");
+    let manifestRaw = await readFile(/*turbopackIgnore: true*/ manifestInfo.manifestPath, "utf8");
 
     manifestRaw = manifestRaw.replace(/^\uFEFF/, "");
 
@@ -1927,7 +1927,7 @@ export async function POST(request) {
     try {
       if (Array.isArray(generatedBridges)) {
         for (const bridge of generatedBridges) {
-          const bridgePath = path.join(PROJECT_ROOT, bridge.bridge);
+          const bridgePath = path.join(/*turbopackIgnore: true*/ PROJECT_ROOT, bridge.bridge);
 
           if (await pathExists(bridgePath)) {
             await rm(bridgePath, {

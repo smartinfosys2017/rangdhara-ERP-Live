@@ -45,6 +45,16 @@ function parseDateEndExclusive(value) {
   return date;
 }
 
+const parseMultiParam = (searchParams, key) => [
+  ...new Set(
+    searchParams
+      .getAll(key)
+      .flatMap((value) => String(value ?? "").split(","))
+      .map((value) => value.trim())
+      .filter((value) => value && value.toLowerCase() !== "all"),
+  ),
+];
+
 // GET filters
 function buildWhere(searchParams) {
   const query = (searchParams.get("query") || "").trim();
@@ -56,8 +66,8 @@ function buildWhere(searchParams) {
   const updatedFrom = parseDateStart(searchParams.get("updatedFrom"));
   const updatedTo = parseDateEndExclusive(searchParams.get("updatedTo"));
 
-  const createdBy = searchParams.get("createdBy");
-  const updatedBy = searchParams.get("updatedBy");
+  const createdByIds = parseMultiParam(searchParams, "createdBy");
+  const updatedByIds = parseMultiParam(searchParams, "updatedBy");
 
   return {
     deletedAt: null,
@@ -100,8 +110,16 @@ function buildWhere(searchParams) {
       }
       : {}),
 
-    ...(createdBy && { createby: createdBy }),
-    ...(updatedBy && { updateby: updatedBy }),
+    ...(createdByIds.length === 1
+      ? { createby: createdByIds[0] }
+      : createdByIds.length > 1
+        ? { createby: { in: createdByIds } }
+        : {}),
+    ...(updatedByIds.length === 1
+      ? { updateby: updatedByIds[0] }
+      : updatedByIds.length > 1
+        ? { updateby: { in: updatedByIds } }
+        : {}),
   };
 }
 

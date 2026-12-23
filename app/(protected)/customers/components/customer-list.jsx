@@ -34,6 +34,7 @@ import { apiFetch } from "@/lib/api";
 import { formatDate } from "@/lib/helpers";
 import { can } from "@/lib/permissions";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardFooter, CardHeader, CardTable } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -55,7 +56,6 @@ import {
 } from "@/components/ui/tooltip";
 import { Input } from "@/components/ui/input";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
-import { SelectSearch } from "@/components/ui/select-search";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DataGridColumnVisibility } from '@/components/ui/data-grid-column-visibility';
 import CustomerDeleteDialog from "./customer-delete-dialog";
@@ -65,6 +65,15 @@ import {
   CustomersBulkDeleteDialog,
   CustomersInactiveDialog,
 } from "./customers-bulk-dialogs";
+import { CustomerEmailDialog } from "./customer-email-dialog";
+import { CustomerFiltersSheet } from "./sheet/filters-sheet";
+import {
+  buildEntityReportRows,
+  exportRowsToCsv,
+  exportRowsToXlsx,
+  openPrintWindow,
+} from "./export-utils";
+import { getEntityConfig } from "../entity-config";
 
 const STATUS_FILTER_OPTIONS = [
   { value: "all", label: "All Status" },
@@ -82,7 +91,9 @@ const createCustomerNotification = async ({
   message,
   customerId = null,
   customerName = null,
+  entityConfig,
 }) => {
+  const cfg = entityConfig || getEntityConfig("customer");
   try {
     const response = await fetch("/api/notifications", {
       method: "POST",
@@ -90,7 +101,7 @@ const createCustomerNotification = async ({
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        module: "customer",
+        module: cfg.notificationModule,
         action,
         title,
         message,
@@ -98,12 +109,12 @@ const createCustomerNotification = async ({
           customerId !== null && customerId !== undefined
             ? String(customerId)
             : null,
-        entityType: "customer",
-        entityName: customerName || "Customer",
+        entityType: cfg.notificationEntityType,
+        entityName: customerName || cfg.singular,
         url:
           customerId !== null && customerId !== undefined
-            ? `/customers/${customerId}/edit`
-            : "/customers",
+            ? cfg.editPath(customerId)
+            : cfg.basePath,
       }),
       cache: "no-store",
     });
@@ -139,11 +150,29 @@ const createCustomerNotification = async ({
 
 function CustomerListToolbar({
   table,
-  searchQuery,
-  onSearchSubmit,
-  onClearSearch,
+  entityConfig,
+  searchInput,
+  setSearchInput,
+  setSearchQuery,
+  handleSearch,
   statusFilter,
-  onStatusFilterChange,
+  setStatusFilter,
+  createdFrom,
+  setCreatedFrom,
+  createdTo,
+  setCreatedTo,
+  updatedFrom,
+  setUpdatedFrom,
+  updatedTo,
+  setUpdatedTo,
+  createdByFilter,
+  setCreatedByFilter,
+  updatedByFilter,
+  setUpdatedByFilter,
+  activeFilterCount,
+  activeFilterBadges,
+  onRemoveSingleFilter,
+  onClearAllFilters,
   isLoading,
   isFetching,
   dbStatus,
@@ -161,131 +190,198 @@ function CustomerListToolbar({
   onOpenInactiveDialog,
   onOpenBulkDeleteDialog,
 }) {
-  const [inputValue, setInputValue] = useState(searchQuery);
-
-  useEffect(() => {
-    setInputValue(searchQuery);
-  }, [searchQuery]);
-
-  const handleSearch = () => {
-    onSearchSubmit(inputValue.trim());
-  };
-
-  const handleClear = () => {
-    setInputValue("");
-    onClearSearch();
-  };
-
   return (
-    <CardHeader className="flex flex-col gap-4 py-5">
-      <div className="flex w-full flex-wrap items-center justify-between gap-3">
-        {/* LEFT SIDE: SEARCH + STATUS FILTER */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
-            <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder="Search customers"
-              value={inputValue}
-              onChange={(event) => setInputValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  handleSearch();
-                }
-              }}
-              disabled={isLoading || isFetching}
-              className="w-full ps-9 md:w-64"
-            />
-            {inputValue.length > 0 && (
-              <Button
-                type="button"
-                mode="icon"
-                variant="dim"
-                className="absolute end-1.5 top-1/2 h-6 w-6 -translate-y-1/2"
-                onClick={handleClear}
-              >
-                <X />
-              </Button>
-            )}
-          </div>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <Info className="size-4" />
-              </button>
-            </TooltipTrigger>
-
-            <TooltipContent>
-              <p>
-                Search by customer name,email, phone, city.
-              </p>
-            </TooltipContent>
-          </Tooltip>
-          <div className="w-40">
-            <SelectSearch
-              value={statusFilter}
-              onValueChange={(value) => onStatusFilterChange(value || "all")}
-              options={STATUS_FILTER_OPTIONS}
-              placeholder="All Status"
-              searchPlaceholder="Filter status..."
-              disabled={isLoading || isFetching}
-            />
-          </div>
-        </div>
-
-        {/* RIGHT SIDE: DB STATUS + ADD CUSTOMER */}
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 rounded-lg border px-3 py-1">
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${dbStatus.online && isOnline ? "bg-green-500" : "bg-red-500"
-                }`}
-            />
-            <span className="text-xs font-medium">
-              {dbStatus.loading
-                ? "Checking..."
-                : dbStatus.online && isOnline
-                  ? String(
-                    dbStatus.env || "Database",
-                  )
-                    .toLowerCase()
-                    .replace(/\b\w/g, (char) =>
-                      char.toUpperCase(),
-                    )
-                  : "Offline"}
-            </span>
-            <Button
+    <CardHeader className="flex-col flex-wrap items-stretch gap-3 py-5 sm:flex-row sm:items-center">
+      <div className="flex w-full items-center gap-2 sm:w-auto">
+        <div className="relative flex-1 sm:w-[250px] sm:flex-none">
+          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="text"
+            placeholder={`Search ${entityConfig.pluralLower}`}
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                handleSearch(event);
+              }
+            }}
+            disabled={isLoading || isFetching}
+            className="w-full pl-9 pr-9"
+            autoComplete="off"
+          />
+          {searchInput.length > 0 && (
+            <button
               type="button"
-              mode="icon"
-              variant="ghost"
-              className="h-7 w-7"
-              disabled={checkingDb || syncing}
-              onClick={onCheckDbStatus}
+              aria-label="Clear search input"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                setSearchInput("");
+                setSearchQuery("");
+              }}
             >
-              <RefreshCw className={checkingDb ? "animate-spin" : ""} />
+              <X className="size-4" />
+            </button>
+          )}
+        </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <Info className="size-4" />
+            </button>
+          </TooltipTrigger>
+
+          <TooltipContent>
+            <p>
+              Search by {entityConfig.singularLower} name, email, phone, city.
+            </p>
+          </TooltipContent>
+        </Tooltip>
+      </div>
+
+      {/* RIGHT SIDE: DB STATUS + ADD + COLUMNS + FILTER */}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <div
+          className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
+          role="status"
+          aria-live="polite"
+        >
+          <span
+            className={`size-2.5 shrink-0 rounded-full ${
+              dbStatus.loading
+                ? "animate-pulse bg-yellow-500"
+                : dbStatus.online && isOnline
+                  ? "bg-green-500"
+                  : "bg-red-500"
+            }`}
+          />
+          <span className="text-xs font-medium">
+            {dbStatus.loading
+              ? "Checking..."
+              : dbStatus.online && isOnline
+                ? String(dbStatus.env || "Database")
+                    .toLowerCase()
+                    .replace(/\b\w/g, (char) => char.toUpperCase())
+                : "Offline"}
+          </span>
+          <Button
+            type="button"
+            mode="icon"
+            variant="ghost"
+            size="sm"
+            className="size-7"
+            disabled={checkingDb || syncing}
+            onClick={onCheckDbStatus}
+            aria-label="Refresh database connection status"
+          >
+            <RefreshCw className={`size-4 ${checkingDb ? "animate-spin" : ""}`} />
+          </Button>
+        </div>
+
+        {canManage && (
+          <Button
+            type="button"
+            disabled={isLoading || isFetching}
+            onClick={onAddCustomer}
+          >
+            <Plus className="mr-2 size-4" />
+            Add {entityConfig.singular}
+          </Button>
+        )}
+
+        <DataGridColumnVisibility
+          table={table}
+          trigger={
+            <Button variant="outline">
+              <Settings2 />
+              Columns
             </Button>
+          }
+        />
+
+        <CustomerFiltersSheet
+          entityConfig={entityConfig}
+          trigger={
+            <Button type="button" variant="outline" className="gap-1.5">
+              <Funnel className="size-4" />
+              <span>Filter</span>
+              {activeFilterCount > 0 && (
+                <Badge
+                  variant="primary"
+                  size="xs"
+                  shape="circle"
+                  className="px-1.5"
+                >
+                  {activeFilterCount}
+                </Badge>
+              )}
+            </Button>
+          }
+          statusFilter={statusFilter}
+          setStatusFilter={setStatusFilter}
+          createdFrom={createdFrom}
+          setCreatedFrom={setCreatedFrom}
+          createdTo={createdTo}
+          setCreatedTo={setCreatedTo}
+          updatedFrom={updatedFrom}
+          setUpdatedFrom={setUpdatedFrom}
+          updatedTo={updatedTo}
+          setUpdatedTo={setUpdatedTo}
+          createdByFilter={createdByFilter}
+          setCreatedByFilter={setCreatedByFilter}
+          updatedByFilter={updatedByFilter}
+          setUpdatedByFilter={setUpdatedByFilter}
+          searchInput={searchInput}
+          setSearchInput={setSearchInput}
+          setSearchQuery={setSearchQuery}
+          handleSearch={handleSearch}
+        />
+      </div>
+
+      {/* ACTIVE FILTER BADGES */}
+      {activeFilterBadges.length > 0 && (
+        <div className="w-full space-y-1.5 rounded-md border border-border/80 bg-muted/30 px-3 py-2">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+              <Funnel className="size-3.5" />
+              <span>Filter Options</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClearAllFilters}
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-destructive"
+            >
+              <X className="size-3.5" />
+              Clear all
+            </button>
           </div>
 
-          {canManage && (
-            <Button
-              disabled={isLoading || isFetching}
-              onClick={onAddCustomer}
-            >
-              <Plus />
-              Add Customer
-            </Button>
-          )}
-          <DataGridColumnVisibility
-            table={table}
-            trigger={
-              <Button variant="outline">
-                <Settings2 />
-                Columns
-              </Button>
-            } />
+          <div className="flex flex-wrap gap-1.5">
+            {activeFilterBadges.map(({ key, label }) => (
+              <Badge
+                key={key}
+                variant="outline"
+                size="sm"
+                className="gap-1.5 bg-background font-normal"
+              >
+                {label}
+                <button
+                  type="button"
+                  aria-label={`Remove filter: ${label}`}
+                  title="Remove filter"
+                  onClick={() => onRemoveSingleFilter(key)}
+                  className="text-muted-foreground hover:text-destructive"
+                >
+                  <X className="size-3" />
+                </button>
+              </Badge>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* BULK ACTION BAR */}
       {selectedIds.length > 0 && (
@@ -335,7 +431,8 @@ function CustomerListToolbar({
 // CUSTOMER LIST
 // =======================================================
 
-const CustomerList = () => {
+const CustomerList = ({ entityType = "customer" }) => {
+  const entityConfig = useMemo(() => getEntityConfig(entityType), [entityType]);
   const router = useRouter();
   const queryClient = useQueryClient();
 
@@ -363,8 +460,15 @@ const CustomerList = () => {
     },
   ]);
 
+  const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [createdFrom, setCreatedFrom] = useState("");
+  const [createdTo, setCreatedTo] = useState("");
+  const [updatedFrom, setUpdatedFrom] = useState("");
+  const [updatedTo, setUpdatedTo] = useState("");
+  const [createdByFilter, setCreatedByFilter] = useState("");
+  const [updatedByFilter, setUpdatedByFilter] = useState("");
 
   // Selection & bulk state
   const [selectedIds, setSelectedIds] = useState([]);
@@ -391,22 +495,26 @@ const CustomerList = () => {
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
 
-  // Dialog state (View + Single Delete)
+  // Dialog state (View + Single Delete + Email)
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
 
-  const getCustomerName = useCallback((customer) => {
-    if (!customer) return "Customer";
-    return (
-      customer.company ||
-      customer.name ||
-      customer.customerName ||
-      customer.fullName ||
-      customer.email ||
-      `Customer #${customer.id || ""}`
-    );
-  }, []);
+  const getCustomerName = useCallback(
+    (customer) => {
+      if (!customer) return entityConfig.singular;
+      return (
+        customer.company ||
+        customer.name ||
+        customer.customerName ||
+        customer.fullName ||
+        customer.email ||
+        `${entityConfig.singular} #${customer.id || ""}`
+      );
+    },
+    [entityConfig.singular],
+  );
 
   const isCustomerActive = useCallback((customer) => {
     return (
@@ -510,7 +618,19 @@ const CustomerList = () => {
 
   // Fetch customers
   const fetchCustomers = useCallback(
-    async ({ pageIndex, pageSize, sorting, searchQuery, statusFilter }) => {
+    async ({
+      pageIndex,
+      pageSize,
+      sorting,
+      searchQuery,
+      statusFilter,
+      createdFrom,
+      createdTo,
+      updatedFrom,
+      updatedTo,
+      createdByFilter,
+      updatedByFilter,
+    }) => {
       const sortField = sorting?.[0]?.id || "id";
       const sortDirection = sorting?.[0]?.desc ? "desc" : "asc";
 
@@ -519,26 +639,48 @@ const CustomerList = () => {
         limit: String(pageSize),
         sort: sortField,
         dir: sortDirection,
+        entityType: entityConfig.type,
         ...(statusFilter && statusFilter !== "all"
           ? { status: statusFilter }
           : {}),
         ...(searchQuery ? { query: searchQuery } : {}),
+        ...(createdFrom ? { createdFrom } : {}),
+        ...(createdTo ? { createdTo } : {}),
+        ...(updatedFrom ? { updatedFrom } : {}),
+        ...(updatedTo ? { updatedTo } : {}),
+        ...(createdByFilter ? { createdBy: createdByFilter } : {}),
+        ...(updatedByFilter ? { updatedBy: updatedByFilter } : {}),
       });
 
       const response = await apiFetch(`/api/customers?${params.toString()}`);
       const result = await response.json().catch(() => ({}));
 
       if (!response.ok || !result?.success) {
-        throw new Error(result?.message || "Failed to fetch customers.");
+        throw new Error(
+          result?.message || `Failed to fetch ${entityConfig.pluralLower}.`,
+        );
       }
 
       return result;
     },
-    [],
+    [entityConfig.pluralLower],
   );
 
   const { data, isLoading, isFetching } = useQuery({
-    queryKey: ["customers", pagination, sorting, searchQuery, statusFilter],
+    queryKey: [
+      "customers",
+      entityConfig.type,
+      pagination,
+      sorting,
+      searchQuery,
+      statusFilter,
+      createdFrom,
+      createdTo,
+      updatedFrom,
+      updatedTo,
+      createdByFilter,
+      updatedByFilter,
+    ],
     queryFn: () =>
       fetchCustomers({
         pageIndex: pagination.pageIndex,
@@ -546,6 +688,12 @@ const CustomerList = () => {
         sorting,
         searchQuery,
         statusFilter,
+        createdFrom,
+        createdTo,
+        updatedFrom,
+        updatedTo,
+        createdByFilter,
+        updatedByFilter,
       }),
     staleTime: 0,
     gcTime: 1000 * 60 * 60,
@@ -554,7 +702,239 @@ const CustomerList = () => {
     retry: 1,
   });
 
+  const { data: filterUsersData } = useQuery({
+    queryKey: ["inventory-filter-users"],
+    queryFn: async () => {
+      const response = await apiFetch("/api/inventory/filter-users");
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) return [];
+      return result.data || [];
+    },
+    enabled: Boolean(createdByFilter || updatedByFilter),
+    staleTime: 60000,
+  });
+
+  const filterUserLabels = useMemo(() => {
+    const labels = {};
+    (filterUsersData || []).forEach((user) => {
+      if (user?.id) {
+        labels[String(user.id)] = user.name || user.email || String(user.id);
+      }
+    });
+    return labels;
+  }, [filterUsersData]);
+
+  const handleSearch = useCallback(
+    (event) => {
+      event?.preventDefault?.();
+      setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+      setSearchQuery(searchInput.trim());
+    },
+    [searchInput],
+  );
+
+  const activeFilterBadges = useMemo(() => {
+    const badges = [];
+    const rangeLabel = (from, to) =>
+      `${from ? formatDate(from) : "Any"} - ${to ? formatDate(to) : "Any"}`;
+
+    if (searchQuery) {
+      badges.push({ key: "search", label: `Search: ${searchQuery}` });
+    }
+    if (statusFilter && statusFilter !== "all") {
+      const statusText =
+        String(statusFilter).charAt(0).toUpperCase() +
+        String(statusFilter).slice(1);
+      badges.push({ key: "status", label: `Status: ${statusText}` });
+    }
+    if (createdFrom || createdTo) {
+      badges.push({
+        key: "created",
+        label: `Created: ${rangeLabel(createdFrom, createdTo)}`,
+      });
+    }
+    if (updatedFrom || updatedTo) {
+      badges.push({
+        key: "updated",
+        label: `Updated: ${rangeLabel(updatedFrom, updatedTo)}`,
+      });
+    }
+    if (createdByFilter) {
+      badges.push({
+        key: "createdBy",
+        label: `Created By: ${filterUserLabels[String(createdByFilter)] || createdByFilter}`,
+      });
+    }
+    if (updatedByFilter) {
+      badges.push({
+        key: "updatedBy",
+        label: `Updated By: ${filterUserLabels[String(updatedByFilter)] || updatedByFilter}`,
+      });
+    }
+    return badges;
+  }, [
+    searchQuery,
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+    filterUserLabels,
+  ]);
+
+  const activeFilterCount = activeFilterBadges.length;
+
+  const handleRemoveSingleFilter = useCallback((key) => {
+    switch (key) {
+      case "search":
+        setSearchInput("");
+        setSearchQuery("");
+        break;
+      case "status":
+        setStatusFilter("all");
+        break;
+      case "created":
+        setCreatedFrom("");
+        setCreatedTo("");
+        break;
+      case "updated":
+        setUpdatedFrom("");
+        setUpdatedTo("");
+        break;
+      case "createdBy":
+        setCreatedByFilter("");
+        break;
+      case "updatedBy":
+        setUpdatedByFilter("");
+        break;
+      default:
+        break;
+    }
+  }, []);
+
+  const handleClearAllFilters = useCallback(() => {
+    setSearchInput("");
+    setSearchQuery("");
+    setStatusFilter("all");
+    setCreatedFrom("");
+    setCreatedTo("");
+    setUpdatedFrom("");
+    setUpdatedTo("");
+    setCreatedByFilter("");
+    setUpdatedByFilter("");
+    setPagination((prev) =>
+      prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+    );
+  }, []);
+
   const customers = useMemo(() => data?.data || [], [data?.data]);
+
+  const getExportRecords = useCallback(() => {
+    if (selectedIds.length > 0) {
+      const selectedSet = new Set(selectedIds);
+      const selectedRows = customers.filter((item) =>
+        selectedSet.has(String(item.id)),
+      );
+      if (selectedRows.length > 0) return selectedRows;
+    }
+    return customers;
+  }, [customers, selectedIds]);
+
+  const handlePrint = useCallback(() => {
+    const rows = buildEntityReportRows(getExportRecords(), entityConfig);
+    if (!rows.length) {
+      toast.error(`No ${entityConfig.singularLower} records available to print.`);
+      return;
+    }
+    const result = openPrintWindow(rows, entityConfig.reportTitle);
+    if (!result.ok && result.reason === "blocked") {
+      toast.error("Please allow pop-ups to print the report.");
+    }
+  }, [getExportRecords, entityConfig]);
+
+  const handleExportPdf = useCallback(() => {
+    const rows = buildEntityReportRows(getExportRecords(), entityConfig);
+    if (!rows.length) {
+      toast.error(`No ${entityConfig.singularLower} records available to export.`);
+      return;
+    }
+    const result = openPrintWindow(rows, entityConfig.reportTitle, {
+      showPdfHint: true,
+    });
+    if (!result.ok && result.reason === "blocked") {
+      toast.error("Please allow pop-ups to export PDF.");
+    }
+  }, [getExportRecords, entityConfig]);
+
+  const handleExportCsv = useCallback(() => {
+    const rows = buildEntityReportRows(getExportRecords(), entityConfig);
+    if (!rows.length) {
+      toast.error(`No ${entityConfig.singularLower} records available to export.`);
+      return;
+    }
+    exportRowsToCsv(rows, entityConfig.filePrefix);
+    toast.success(`${entityConfig.plural} CSV exported successfully.`);
+  }, [getExportRecords, entityConfig]);
+
+  const handleExportXlsx = useCallback(() => {
+    const rows = buildEntityReportRows(getExportRecords(), entityConfig);
+    if (!rows.length) {
+      toast.error(`No ${entityConfig.singularLower} records available to export.`);
+      return;
+    }
+    exportRowsToXlsx(rows, entityConfig.filePrefix, entityConfig.sheetName);
+    toast.success(`${entityConfig.plural} XLSX exported successfully.`);
+  }, [getExportRecords, entityConfig]);
+
+  // Global header Print / Export (pdf, csv, xlsx) / Email Report events
+  useEffect(() => {
+    const handleReportButtonClick = (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest("#Print, #Email");
+      if (!button) return;
+
+      const pathname = window.location.pathname || "";
+      if (!pathname.startsWith(entityConfig.basePath)) return;
+
+      if (button.id === "Print") {
+        event.preventDefault();
+        handlePrint();
+      } else if (button.id === "Email") {
+        event.preventDefault();
+        setEmailDialogOpen(true);
+      }
+    };
+
+    const handleGlobalExport = (event) => {
+      const pathname = window.location.pathname || "";
+      if (!pathname.startsWith(entityConfig.basePath)) return;
+
+      const format = String(event.detail?.format || "").toLowerCase();
+      if (format === "pdf") {
+        handleExportPdf();
+      } else if (format === "csv") {
+        handleExportCsv();
+      } else if (format === "xlsx" || format === "xls") {
+        handleExportXlsx();
+      }
+    };
+
+    document.addEventListener("click", handleReportButtonClick);
+    window.addEventListener("export", handleGlobalExport);
+
+    return () => {
+      document.removeEventListener("click", handleReportButtonClick);
+      window.removeEventListener("export", handleGlobalExport);
+    };
+  }, [
+    entityConfig.basePath,
+    handlePrint,
+    handleExportPdf,
+    handleExportCsv,
+    handleExportXlsx,
+  ]);
 
   const currentPageIds = useMemo(
     () => customers.map((item) => String(item.id)),
@@ -573,10 +953,37 @@ const CustomerList = () => {
     });
   }, [queryClient]);
 
-  // Reset selection when page, page size, search, or status changes
+  // Reset pagination when filters change
+  useEffect(() => {
+    setPagination((prev) =>
+      prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+    );
+  }, [
+    searchQuery,
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+  ]);
+
+  // Reset selection when page, page size, search, or filters change
   useEffect(() => {
     setSelectedIds([]);
-  }, [pagination.pageIndex, pagination.pageSize, searchQuery, statusFilter]);
+  }, [
+    pagination.pageIndex,
+    pagination.pageSize,
+    searchQuery,
+    statusFilter,
+    createdFrom,
+    createdTo,
+    updatedFrom,
+    updatedTo,
+    createdByFilter,
+    updatedByFilter,
+  ]);
 
   // Online / Offline listeners
   useEffect(() => {
@@ -636,7 +1043,9 @@ const CustomerList = () => {
   const handleToggleStatus = useCallback(
     async (customer) => {
       if (!(canManage || canEdit)) {
-        toast.error("You do not have permission to change customer status.");
+        toast.error(
+          `You do not have permission to change ${entityConfig.singularLower} status.`,
+        );
         return;
       }
 
@@ -658,7 +1067,10 @@ const CustomerList = () => {
         const result = await response.json().catch(() => ({}));
 
         if (!response.ok || !result?.success) {
-          throw new Error(result?.message || "Failed to update customer status.");
+          throw new Error(
+            result?.message ||
+              `Failed to update ${entityConfig.singularLower} status.`,
+          );
         }
 
         toast.success(
@@ -669,16 +1081,20 @@ const CustomerList = () => {
 
         await createCustomerNotification({
           action: "updated",
-          title: `Customer Marked ${nextActive ? "Active" : "Inactive"}`,
+          title: `${entityConfig.singular} Marked ${nextActive ? "Active" : "Inactive"}`,
           message: `${customerName} has been marked ${nextActive ? "active" : "inactive"}.`,
           customerId: customer.id,
           customerName,
+          entityConfig,
         });
 
         await syncCustomers();
       } catch (error) {
         console.error("[CUSTOMER STATUS ERROR]", error);
-        toast.error(error?.message || "Failed to update customer status.");
+        toast.error(
+          error?.message ||
+            `Failed to update ${entityConfig.singularLower} status.`,
+        );
       }
     },
     [
@@ -688,6 +1104,7 @@ const CustomerList = () => {
       getCustomerName,
       refreshCustomers,
       syncCustomers,
+      entityConfig,
     ],
   );
 
@@ -695,12 +1112,14 @@ const CustomerList = () => {
   const handleBulkStatus = useCallback(
     async (nextActive) => {
       if (!selectedIds.length || bulkLoading) {
-        toast.error("Select at least one customer.");
+        toast.error(`Select at least one ${entityConfig.singularLower}.`);
         return;
       }
 
       if (!(canManage || canEdit)) {
-        toast.error("You do not have permission to change customer status.");
+        toast.error(
+          `You do not have permission to change ${entityConfig.singularLower} status.`,
+        );
         return;
       }
 
@@ -722,13 +1141,14 @@ const CustomerList = () => {
 
         if (!response.ok || !result?.success) {
           throw new Error(
-            result?.message || "Failed to update selected customers.",
+            result?.message ||
+              `Failed to update selected ${entityConfig.pluralLower}.`,
           );
         }
 
         toast.success(
           result?.message ||
-          `${result.count ?? selectedIds.length} customer(s) marked ${nextActive ? "active" : "inactive"}.`,
+            `${result.count ?? selectedIds.length} ${entityConfig.singularLower}(s) marked ${nextActive ? "active" : "inactive"}.`,
         );
 
         setActiveDialogOpen(false);
@@ -739,17 +1159,19 @@ const CustomerList = () => {
 
         await createCustomerNotification({
           action: "updated",
-          title: `Customers Marked ${nextActive ? "Active" : "Inactive"}`,
-          message: `${result.count ?? selectedIds.length} customer(s) marked ${nextActive ? "active" : "inactive"}.`,
+          title: `${entityConfig.plural} Marked ${nextActive ? "Active" : "Inactive"}`,
+          message: `${result.count ?? selectedIds.length} ${entityConfig.singularLower}(s) marked ${nextActive ? "active" : "inactive"}.`,
           customerId: null,
-          customerName: "Customers",
+          customerName: entityConfig.plural,
+          entityConfig,
         });
 
         await syncCustomers();
       } catch (error) {
-        console.error("[CUSTOMER BULK STATUS ERROR]", error);
+        console.error("[BULK STATUS ERROR]", error);
         toast.error(
-          error?.message || "Failed to update selected customers.",
+          error?.message ||
+            `Failed to update selected ${entityConfig.pluralLower}.`,
         );
       } finally {
         setBulkLoading(false);
@@ -762,18 +1184,21 @@ const CustomerList = () => {
       canEdit,
       refreshCustomers,
       syncCustomers,
+      entityConfig,
     ],
   );
 
   // Bulk Delete
   const handleConfirmBulkDelete = useCallback(async () => {
     if (!selectedIds.length || bulkLoading) {
-      toast.error("Select at least one customer.");
+      toast.error(`Select at least one ${entityConfig.singularLower}.`);
       return;
     }
 
     if (!canDelete) {
-      toast.error("You do not have permission to delete customers.");
+      toast.error(
+        `You do not have permission to delete ${entityConfig.pluralLower}.`,
+      );
       return;
     }
 
@@ -794,13 +1219,14 @@ const CustomerList = () => {
 
       if (!response.ok || !result?.success) {
         throw new Error(
-          result?.message || "Failed to delete selected customers.",
+          result?.message ||
+            `Failed to delete selected ${entityConfig.pluralLower}.`,
         );
       }
 
       toast.success(
         result?.message ||
-        `${result.count ?? selectedIds.length} customer(s) deleted.`,
+          `${result.count ?? selectedIds.length} ${entityConfig.singularLower}(s) deleted.`,
       );
 
       setBulkDeleteDialogOpen(false);
@@ -810,22 +1236,31 @@ const CustomerList = () => {
 
       await createCustomerNotification({
         action: "deleted",
-        title: "Customers Deleted",
-        message: `${result.count ?? selectedIds.length} customer(s) have been deleted.`,
+        title: `${entityConfig.plural} Deleted`,
+        message: `${result.count ?? selectedIds.length} ${entityConfig.singularLower}(s) have been deleted.`,
         customerId: null,
-        customerName: "Customers",
+        customerName: entityConfig.plural,
+        entityConfig,
       });
 
       await syncCustomers();
     } catch (error) {
-      console.error("[CUSTOMER BULK DELETE ERROR]", error);
+      console.error("[BULK DELETE ERROR]", error);
       toast.error(
-        error?.message || "Failed to delete selected customers.",
+        error?.message ||
+          `Failed to delete selected ${entityConfig.pluralLower}.`,
       );
     } finally {
       setBulkLoading(false);
     }
-  }, [selectedIds, bulkLoading, canDelete, refreshCustomers, syncCustomers]);
+  }, [
+    selectedIds,
+    bulkLoading,
+    canDelete,
+    refreshCustomers,
+    syncCustomers,
+    entityConfig,
+  ]);
 
   const handleDelete = useCallback((customer) => {
     setSelectedCustomer(customer);
@@ -853,7 +1288,7 @@ const CustomerList = () => {
           {canEdit && (
             <DropdownMenuItem
               onClick={() => {
-                router.push(`/customers/${item.id}/edit`);
+                router.push(entityConfig.editPath(item.id));
               }}
             >
               <Pencil className="mr-2 size-4" />
@@ -903,6 +1338,7 @@ const CustomerList = () => {
       handleToggleStatus,
       handleDelete,
       isCustomerActive,
+      entityConfig,
     ],
   );
   // Columns
@@ -912,7 +1348,7 @@ const CustomerList = () => {
         id: "select",
         header: () => (
           <Checkbox
-            aria-label="Select all customers on this page"
+            aria-label={`Select all ${entityConfig.pluralLower} on this page`}
             checked={allCurrentPageSelected}
             onClick={(event) => event.stopPropagation()}
             onCheckedChange={toggleCurrentPageSelection}
@@ -961,7 +1397,11 @@ const CustomerList = () => {
         accessorKey: "company",
         id: "company",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Customer" column={column} visibility />
+          <DataGridColumnHeader
+            title={entityConfig.singular}
+            column={column}
+            visibility
+          />
         ),
         cell: ({ row }) => (
           <span className="font-medium">{getCustomerName(row.original)}</span>
@@ -970,7 +1410,7 @@ const CustomerList = () => {
         enableSorting: true,
         enableHiding: true,
         meta: {
-          headerTitle: "Customer",
+          headerTitle: entityConfig.singular,
           skeleton: <Skeleton className="h-7 w-40" />,
         },
       },
@@ -1071,7 +1511,7 @@ const CustomerList = () => {
         ),
 
         cell: ({ row }) =>
-          formatDate(row.original?.createdAt),
+          row.original?.createdAt ? formatDate(row.original.createdAt) : "-",
 
         size: 150,
         enableSorting: true,
@@ -1126,7 +1566,7 @@ const CustomerList = () => {
         ),
 
         cell: ({ row }) =>
-          formatDate(row.original?.updatedAt),
+          row.original?.updatedAt ? formatDate(row.original.updatedAt) : "-",
 
         size: 150,
         enableSorting: true,
@@ -1208,6 +1648,7 @@ const CustomerList = () => {
       isCustomerActive,
       renderRowActionItems,
       router,
+      entityConfig,
     ],
   );
 
@@ -1261,7 +1702,7 @@ const CustomerList = () => {
           <div>
             <h3 className="text-lg font-semibold">Access Denied</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              You do not have permission to view customers.
+              You do not have permission to view {entityConfig.pluralLower}.
             </p>
           </div>
         </CardHeader>
@@ -1288,20 +1729,29 @@ const CustomerList = () => {
         <Card>
           <CustomerListToolbar
             table={table}
-            searchQuery={searchQuery}
-            onSearchSubmit={(query) => {
-              setSearchQuery(query);
-              setPagination((previous) => ({ ...previous, pageIndex: 0 }));
-            }}
-            onClearSearch={() => {
-              setSearchQuery("");
-              setPagination((previous) => ({ ...previous, pageIndex: 0 }));
-            }}
+            entityConfig={entityConfig}
+            searchInput={searchInput}
+            setSearchInput={setSearchInput}
+            setSearchQuery={setSearchQuery}
+            handleSearch={handleSearch}
             statusFilter={statusFilter}
-            onStatusFilterChange={(nextStatus) => {
-              setStatusFilter(nextStatus);
-              setPagination((previous) => ({ ...previous, pageIndex: 0 }));
-            }}
+            setStatusFilter={setStatusFilter}
+            createdFrom={createdFrom}
+            setCreatedFrom={setCreatedFrom}
+            createdTo={createdTo}
+            setCreatedTo={setCreatedTo}
+            updatedFrom={updatedFrom}
+            setUpdatedFrom={setUpdatedFrom}
+            updatedTo={updatedTo}
+            setUpdatedTo={setUpdatedTo}
+            createdByFilter={createdByFilter}
+            setCreatedByFilter={setCreatedByFilter}
+            updatedByFilter={updatedByFilter}
+            setUpdatedByFilter={setUpdatedByFilter}
+            activeFilterCount={activeFilterCount}
+            activeFilterBadges={activeFilterBadges}
+            onRemoveSingleFilter={handleRemoveSingleFilter}
+            onClearAllFilters={handleClearAllFilters}
             isLoading={isLoading}
             isFetching={isFetching}
             dbStatus={dbStatus}
@@ -1312,7 +1762,7 @@ const CustomerList = () => {
             canManage={canManage}
             canEdit={canEdit}
             canDelete={canDelete}
-            onAddCustomer={() => router.push("/customers/add")}
+            onAddCustomer={() => router.push(entityConfig.addPath)}
             selectedIds={selectedIds}
             bulkLoading={bulkLoading}
             onOpenActiveDialog={() => setActiveDialogOpen(true)}
@@ -1320,8 +1770,8 @@ const CustomerList = () => {
             onOpenBulkDeleteDialog={() => setBulkDeleteDialogOpen(true)}
           />
 
-          <CardTable onContextMenu={handleRowContextMenu}>
-            <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu} >
+          <CardTable>
+            <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
               <DataGridTable />
               <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
               <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
@@ -1333,32 +1783,27 @@ const CustomerList = () => {
           </CardFooter>
         </Card>
       </DataGrid>
-      {/* RIGHT-CLICK ROW MENU */}
+      {/* RIGHT-CLICK ROW MENU (one-click open matching inventory/location) */}
       {contextMenu && (
         <DropdownMenu
-          open={true}
+          open
           modal={false}
           onOpenChange={(open) => {
             if (!open) setContextMenu(null);
           }}
         >
           <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-hidden="true"
-              tabIndex={-1}
-              className="fixed z-50 h-px w-px opacity-0"
-              style={{
-                left: contextMenu.x,
-                top: contextMenu.y,
-              }}
+            <span
+              aria-hidden
+              className="pointer-events-none fixed size-0"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
             />
           </DropdownMenuTrigger>
 
           <DropdownMenuContent
             align="start"
             side="bottom"
-            sideOffset={2}
+            sideOffset={0}
             className="min-w-44"
             onCloseAutoFocus={(event) => event.preventDefault()}
           >
@@ -1378,11 +1823,12 @@ const CustomerList = () => {
         />
       )}
 
-      {/* SINGLE DELETE CUSTOMER */}
+      {/* SINGLE DELETE */}
       {selectedCustomer && (
         <CustomerDeleteDialog
           open={deleteDialogOpen}
           customer={selectedCustomer}
+          entityType={entityType}
           closeDialog={() => {
             setDeleteDialogOpen(false);
             setSelectedCustomer(null);
@@ -1401,10 +1847,11 @@ const CustomerList = () => {
 
             await createCustomerNotification({
               action: "deleted",
-              title: "Customer Deleted",
+              title: `${entityConfig.singular} Deleted`,
               message: `${customerName} has been deleted.`,
               customerId,
               customerName,
+              entityConfig,
             });
 
             await syncCustomers();
@@ -1418,6 +1865,7 @@ const CustomerList = () => {
         onOpenChange={setActiveDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
+        entityType={entityType}
         onConfirm={() => void handleBulkStatus(true)}
       />
 
@@ -1426,6 +1874,7 @@ const CustomerList = () => {
         onOpenChange={setInactiveDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
+        entityType={entityType}
         onConfirm={() => void handleBulkStatus(false)}
       />
 
@@ -1434,7 +1883,26 @@ const CustomerList = () => {
         onOpenChange={setBulkDeleteDialogOpen}
         selectedCount={selectedIds.length}
         loading={bulkLoading}
+        entityType={entityType}
         onConfirm={() => void handleConfirmBulkDelete()}
+      />
+
+      {/* EMAIL REPORT DIALOG */}
+      <CustomerEmailDialog
+        open={emailDialogOpen}
+        onOpenChange={setEmailDialogOpen}
+        entityConfig={entityConfig}
+        selectedIds={selectedIds}
+        filters={{
+          query: searchQuery,
+          status: statusFilter,
+          createdFrom,
+          createdTo,
+          updatedFrom,
+          updatedTo,
+          createdBy: createdByFilter,
+          updatedBy: updatedByFilter,
+        }}
       />
     </>
   );

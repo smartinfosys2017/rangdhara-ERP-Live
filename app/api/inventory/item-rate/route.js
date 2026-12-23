@@ -543,14 +543,28 @@ const getItemRateWhere = (searchParams, options = {}) => {
   }
 
   // Created By
-  if (options.createdBy) {
+  if (Array.isArray(options.createdBy) && options.createdBy.length > 0) {
+    andConditions.push({
+      createby:
+        options.createdBy.length === 1
+          ? String(options.createdBy[0])
+          : { in: options.createdBy.map(String) },
+    });
+  } else if (options.createdBy && typeof options.createdBy === "string") {
     andConditions.push({
       createby: options.createdBy,
     });
   }
 
   // Updated By
-  if (options.updatedBy) {
+  if (Array.isArray(options.updatedBy) && options.updatedBy.length > 0) {
+    andConditions.push({
+      updateby:
+        options.updatedBy.length === 1
+          ? String(options.updatedBy[0])
+          : { in: options.updatedBy.map(String) },
+    });
+  } else if (options.updatedBy && typeof options.updatedBy === "string") {
     andConditions.push({
       updateby: options.updatedBy,
     });
@@ -880,8 +894,24 @@ export async function GET(request) {
       ),
     ];
 
-    const createdBy = searchParams.get("createdBy")?.trim() || "";
-    const updatedBy = searchParams.get("updatedBy")?.trim() || "";
+    const createdBy = [
+      ...new Set(
+        searchParams
+          .getAll("createdBy")
+          .flatMap((value) => String(value ?? "").split(","))
+          .map((value) => value.trim())
+          .filter((value) => value && value.toLowerCase() !== "all"),
+      ),
+    ];
+    const updatedBy = [
+      ...new Set(
+        searchParams
+          .getAll("updatedBy")
+          .flatMap((value) => String(value ?? "").split(","))
+          .map((value) => value.trim())
+          .filter((value) => value && value.toLowerCase() !== "all"),
+      ),
+    ];
 
     // Global search lookup
     const [groups, itemMasters, brands, units, conditions] =

@@ -578,7 +578,7 @@ export default function DocumentGroupEditDialog({
 
       onSuccess?.(result.data);
 
-      handleClose();
+      // handleClose();
     } catch (error) {
       console.error("DOCUMENT GROUP UPDATE ERROR:", error);
 

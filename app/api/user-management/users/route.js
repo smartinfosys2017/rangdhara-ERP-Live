@@ -218,6 +218,13 @@ export async function GET(req) {
           lastSignInAt: true,
           createby: true,
           updateby: true,
+          customFields: true,
+          customer: {
+            select: {
+              id: true,
+              company: true,
+            },
+          },
           UserRole: {
             select: {
               id: true,
@@ -269,16 +276,25 @@ export async function GET(req) {
     // FORMAT USER DATA
     // ---------------------------------------------------
 
-    const formattedUsers = users.map(({ UserRole, ...user }) => ({
-      ...user,
+    const formattedUsers = users.map(({ UserRole, customer, customFields, ...user }) => {
+      const meta =
+        customFields && typeof customFields === "object" && !Array.isArray(customFields)
+          ? customFields
+          : {};
+      return {
+        ...user,
 
-      // Role details
-      role: UserRole,
+        // Role details
+        role: UserRole,
 
-      // Created / Updated user names
-      createdByName: userMap.get(String(user.createby)) || "-",
-      updatedByName: userMap.get(String(user.updateby)) || "-",
-    }));
+        // Linked company name (from Customer/Vendor or saved customFields)
+        companyName: customer?.company || meta.companyName || "-",
+
+        // Created / Updated user names
+        createdByName: userMap.get(String(user.createby)) || "-",
+        updatedByName: userMap.get(String(user.updateby)) || "-",
+      };
+    });
 
     return NextResponse.json({
       success: true,

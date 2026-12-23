@@ -169,7 +169,7 @@ export function DropdownMenuUser({ trigger }) {
 
         <DropdownMenuItem asChild>
           <Link
-            href="https://devs.keenthemes.com"
+            href="/"
             className="flex items-center gap-2">
 
             <FileText />

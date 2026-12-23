@@ -22,6 +22,10 @@ const MODULE_FIELD_MAP = {
   holiday: "human_resource",
   position: "human_resource",
   security: "human_resource",
+  "payhead-type": "human_resource",
+  payhead: "human_resource",
+  "attendance-entry-type": "human_resource",
+  "employee-attendance-entry": "human_resource",
 
   // PRODUCTION
   production: "production",

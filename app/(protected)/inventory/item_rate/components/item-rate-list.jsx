@@ -294,6 +294,41 @@ const formatCustomFieldValue = (value) => {
 
   return String(value);
 };
+
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter((item) => item && item !== "all");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "all") return [];
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "all");
+  }
+  return [];
+};
+
+const appendMultiParam = (params, key, values) => {
+  normalizeMultiValues(values).forEach((value) => {
+    params.append(key, value);
+  });
+};
+
+const escapeHtmlValue = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (char) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[char],
+  );
+
 /* -------------------------------------------------------------------------- */
 /*                               MAIN COMPONENT                               */
 /* -------------------------------------------------------------------------- */
@@ -325,6 +360,8 @@ export default function ItemRateList() {
 
   /* -------------------------- SEARCH / FILTERS -------------------------- */
   const [columnVisibility, setColumnVisibility] = useState({});
+  const visibleColumnIdsRef = useRef([]);
+  const columnLabelsRef = useRef({});
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -333,10 +370,10 @@ export default function ItemRateList() {
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
 
-  const [createdBy, setCreatedBy] = useState("");
-  const [updatedBy, setUpdatedBy] = useState("");
-  const [createdByFilter, setCreatedByFilter] = useState("");
-  const [updatedByFilter, setUpdatedByFilter] = useState("");
+  const [createdBy, setCreatedBy] = useState([]);
+  const [updatedBy, setUpdatedBy] = useState([]);
+  const [createdByFilter, setCreatedByFilter] = useState([]);
+  const [updatedByFilter, setUpdatedByFilter] = useState([]);
   const [selectedGroupIds, setSelectedGroupIds] = useState([]);
 
   /* ---------------------------- SELECTION ------------------------------- */
@@ -546,13 +583,8 @@ export default function ItemRateList() {
         params.set("applicableToDateTo", applicableToDateTo);
       }
 
-      if (createdBy.trim()) {
-        params.set("createdBy", createdBy.trim());
-      }
-
-      if (updatedBy.trim()) {
-        params.set("updatedBy", updatedBy.trim());
-      }
+      appendMultiParam(params, "createdBy", createdBy);
+      appendMultiParam(params, "updatedBy", updatedBy);
 
       return params;
     },
@@ -680,7 +712,9 @@ export default function ItemRateList() {
 
       return result.data || [];
     },
-    enabled: Boolean(reportDialogOpen || createdBy || updatedBy),
+    enabled: Boolean(
+      reportDialogOpen || createdBy.length > 0 || updatedBy.length > 0,
+    ),
     staleTime: 60000,
   });
 
@@ -795,116 +829,84 @@ export default function ItemRateList() {
   /*                              EXCEL EXPORT                               */
   /* ---------------------------------------------------------------------- */
 
-  const buildItemRateExcel = useCallback((items) => {
-    const rows = items.map((item) => ({
-      ID: item.id || "",
-      "Item Group": getGroupName(item),
-      "Item Name": getItemRateName(item),
-      "Brand / Manufacturer": item.BrandManufacturerName,
-      "Item Condition": item.ItemConditionName,
-      "Applicable From": formatDate(
-        item.ApplicableFromDate
-      ),
-      "Applicable To": formatDate(
-        item.ApplicableToDate
-      ),
-      Rate: item.Rate ?? "",
-      Unit: getUnitName(item),
-      Comments: item.Comments || "",
-      "Created Date": formatDate(item.createdAt),
-      "Created By": getCreatedBy(item),
-      "Updated Date": formatDate(item.updatedAt),
-      "Updated By": getUpdatedBy(item),
-    }));
+  const getItemRateColumnValue = useCallback((item, columnId) => {
+    if (columnId.startsWith("customFields.")) {
+      const key = columnId.slice("customFields.".length);
+      const customFields = parseCustomFields(item.customFields);
+      return formatCustomFieldValue(customFields[key]);
+    }
 
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-
-    worksheet["!cols"] = [
-      { wch: 38 },
-      { wch: 25 },
-      { wch: 30 },
-      { wch: 25 },
-      { wch: 20 },
-      { wch: 18 },
-      { wch: 18 },
-      { wch: 15 },
-      { wch: 22 },
-      { wch: 35 },
-      { wch: 20 },
-      { wch: 25 },
-      { wch: 20 },
-      { wch: 25 },
-    ];
-
-    const workbook = XLSX.utils.book_new();
-
-    XLSX.utils.book_append_sheet(
-      workbook,
-      worksheet,
-      "Item Rates"
-    );
-
-    return workbook;
+    switch (columnId) {
+      case "id":
+        return item.id || "";
+      case "ItemGroupid":
+        return getGroupName(item);
+      case "ItemMasterid":
+        return getItemRateName(item);
+      case "BrandManufacturerid":
+        return item.BrandManufacturerName || "-";
+      case "ItemConditionid":
+        return item.ItemConditionName || "-";
+      case "ApplicableFromDate":
+        return formatDate(item.ApplicableFromDate);
+      case "ApplicableToDate":
+        return formatDate(item.ApplicableToDate);
+      case "Rate":
+        return formatRate(item.Rate);
+      case "Unitid":
+        return getUnitName(item);
+      case "Comments":
+        return item.Comments || "-";
+      case "createdAt":
+        return formatDate(item.createdAt);
+      case "createby":
+      case "createdByName":
+        return getCreatedBy(item);
+      case "updatedAt":
+        return formatDate(item.updatedAt);
+      case "updateby":
+      case "updatedByName":
+        return getUpdatedBy(item);
+      default:
+        return item?.[columnId] ?? "-";
+    }
   }, []);
 
-  const handleExportExcel = useCallback(async () => {
-    try {
-      toast.loading("Preparing Excel export...", {
-        id: "item-rate-export",
-      });
+  const buildItemRateExcel = useCallback(
+    (items) => {
+      const reportColumns = visibleColumnIdsRef.current.map((id) => ({
+        id,
+        label: columnLabelsRef.current[id] || id,
+      }));
 
-      const items = await getItemRateReportRows();
-
-      if (!items.length) {
-        toast.dismiss("item-rate-export");
-        showErrorToast("No Item Rates to export.");
-        return;
-      }
-
-      XLSX.writeFile(
-        buildItemRateExcel(items),
-        "item-rates.xlsx"
+      const headers = reportColumns.map((col) => col.label);
+      const rows = items.map((item) =>
+        reportColumns.map((col) => getItemRateColumnValue(item, col.id)),
       );
 
-      toast.dismiss("item-rate-export");
+      const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+      worksheet["!cols"] = reportColumns.map((col) => ({
+        wch: Math.min(Math.max(String(col.label).length + 4, 16), 45),
+      }));
 
-      showSuccessToast(
-        `${items.length} Item Rate(s) exported successfully.`
-      );
-    } catch (error) {
-      console.error("ITEM RATE EXPORT ERROR:", error);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Item Rates");
 
-      toast.dismiss("item-rate-export");
-
-      showErrorToast(
-        error.message || "Excel export failed."
-      );
-    }
-  }, [
-    getItemRateReportRows,
-    buildItemRateExcel,
-  ]);
-
-  /* ---------------------------------------------------------------------- */
-  /*                               PRINT REPORT                              */
-  /* ---------------------------------------------------------------------- */
+      return workbook;
+    },
+    [getItemRateColumnValue],
+  );
 
   const handlePrintItemRates = useCallback(async () => {
-    const printWindow = window.open(
-      "",
-      "_blank",
-      "width=1200,height=800"
-    );
+    const printWindow = window.open("", "_blank", "width=1200,height=800");
 
     if (!printWindow) {
-      showErrorToast(
-        "Please allow pop-ups to print the report."
-      );
+      showErrorToast("Please allow pop-ups to print the report.");
       return;
     }
 
     printWindow.document.write(
-      "<p style='font-family:Arial;padding:24px'>Preparing report...</p>"
+      "<p style='font-family:Arial;padding:24px'>Preparing report...</p>",
     );
 
     try {
@@ -916,39 +918,33 @@ export default function ItemRateList() {
         return;
       }
 
-      const escapeHtml = (value) =>
-        String(value ?? "").replace(
-          /[&<>"']/g,
-          (char) =>
-            ({
-              "&": "&amp;",
-              "<": "&lt;",
-              ">": "&gt;",
-              '"': "&quot;",
-              "'": "&#39;",
-            })[char]
-        );
+      const reportColumns = visibleColumnIdsRef.current.map((id) => ({
+        id,
+        label: columnLabelsRef.current[id] || id,
+      }));
+
+      if (!reportColumns.length) {
+        printWindow.close();
+        showErrorToast("Please select at least one visible column to print.");
+        return;
+      }
+
+      const headerHtml = reportColumns
+        .map((col) => `<th>${escapeHtmlValue(col.label)}</th>`)
+        .join("");
 
       const rows = items
         .map(
           (item) => `
             <tr>
-              <td>${escapeHtml(item.id)}</td>
-              <td>${escapeHtml(getGroupName(item))}</td>
-              <td>${escapeHtml(getItemRateName(item))}</td>
-              <td>${escapeHtml(item.BrandManufacturerName)}</td>
-              <td>${escapeHtml(item.ItemConditionName)}</td>
-              <td>${escapeHtml(formatDate(item.ApplicableFromDate))}</td>
-              <td>${escapeHtml(formatDate(item.ApplicableToDate))}</td>
-              <td>${escapeHtml(formatRate(item.Rate))}</td>
-              <td>${escapeHtml(getUnitName(item))}</td>
-              <td>${escapeHtml(item.Comments || "-")}</td>
-              <td>${escapeHtml(formatDate(item.createdAt))}</td>
-              <td>${escapeHtml(getCreatedBy(item))}</td>
-              <td>${escapeHtml(formatDate(item.updatedAt))}</td>
-              <td>${escapeHtml(getUpdatedBy(item))}</td>
+              ${reportColumns
+                .map(
+                  (col) =>
+                    `<td>${escapeHtmlValue(getItemRateColumnValue(item, col.id))}</td>`,
+                )
+                .join("")}
             </tr>
-          `
+          `,
         )
         .join("");
 
@@ -988,6 +984,7 @@ export default function ItemRateList() {
                 padding: 7px;
                 text-align: left;
                 font-size: 10px;
+                overflow-wrap: anywhere;
               }
 
               th {
@@ -999,6 +996,10 @@ export default function ItemRateList() {
               }
 
               @media print {
+                @page {
+                  size: landscape;
+                  margin: 10mm;
+                }
                 body {
                   padding: 0;
                 }
@@ -1010,31 +1011,14 @@ export default function ItemRateList() {
             <h1>Item Rate Report</h1>
 
             <p>
-              Generated: ${escapeHtml(
-        new Date().toLocaleString()
-      )}
+              Generated: ${escapeHtmlValue(new Date().toLocaleString())}
             </p>
 
             <p>Total records: ${items.length}</p>
 
             <table>
               <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Item Group</th>
-                  <th>Item Name</th>
-                  <th>Brand / Manufacturer</th>
-                  <th>Item Condition</th>
-                  <th>Applicable From</th>
-                  <th>Applicable To</th>
-                  <th>Rate</th>
-                  <th>Unit</th>
-                  <th>Comments</th>
-                  <th>Created Date</th>
-                  <th>Created By</th>
-                  <th>Updated Date</th>
-                  <th>Updated By</th>
-                </tr>
+                <tr>${headerHtml}</tr>
               </thead>
 
               <tbody>${rows}</tbody>
@@ -1056,11 +1040,70 @@ export default function ItemRateList() {
 
       console.error("ITEM RATE PRINT ERROR:", error);
 
-      showErrorToast(
-        error.message || "Unable to prepare print report."
-      );
+      showErrorToast(error.message || "Unable to prepare print report.");
     }
-  }, [getItemRateReportRows]);
+  }, [getItemRateReportRows, getItemRateColumnValue]);
+
+  const handleExportFile = useCallback(
+    async (format = "xlsx") => {
+      const normalizedFormat = String(format || "xlsx").toLowerCase();
+
+      if (normalizedFormat === "pdf") {
+        await handlePrintItemRates();
+        return;
+      }
+
+      if (!["csv", "xls", "xlsx"].includes(normalizedFormat)) {
+        showErrorToast("Unsupported export format.");
+        return;
+      }
+
+      try {
+        toast.loading("Preparing export...", {
+          id: "item-rate-export",
+        });
+
+        const items = await getItemRateReportRows();
+
+        if (!items.length) {
+          toast.dismiss("item-rate-export");
+          showErrorToast("No Item Rates to export.");
+          return;
+        }
+
+        if (!visibleColumnIdsRef.current.length) {
+          toast.dismiss("item-rate-export");
+          showErrorToast("Please select at least one visible column to export.");
+          return;
+        }
+
+        const date = new Date().toISOString().slice(0, 10);
+        XLSX.writeFile(
+          buildItemRateExcel(items),
+          `item-rates-${date}.${normalizedFormat}`,
+          {
+            bookType: normalizedFormat === "xls" ? "biff8" : normalizedFormat,
+          },
+        );
+
+        toast.dismiss("item-rate-export");
+
+        showSuccessToast(`${items.length} Item Rate(s) exported successfully.`);
+      } catch (error) {
+        console.error("ITEM RATE EXPORT ERROR:", error);
+
+        toast.dismiss("item-rate-export");
+
+        showErrorToast(error.message || "Export failed.");
+      }
+    },
+    [getItemRateReportRows, buildItemRateExcel, handlePrintItemRates],
+  );
+
+  const handleExportExcel = useCallback(
+    () => handleExportFile("xlsx"),
+    [handleExportFile],
+  );
 
   /* ---------------------------------------------------------------------- */
   /*                             SEARCH HANDLERS                             */
@@ -1437,6 +1480,8 @@ export default function ItemRateList() {
             message: emailMessage.trim(),
             attachExcel,
             selectedIds,
+            visibleColumns: visibleColumnIdsRef.current,
+            columnLabels: columnLabelsRef.current,
             filters: {
               query: searchQuery,
               groupIds: selectedGroupIds,
@@ -1456,8 +1501,8 @@ export default function ItemRateList() {
               updatedFrom,
               updatedTo,
 
-              createdBy,
-              updatedBy,
+              createdBy: normalizeMultiValues(createdBy),
+              updatedBy: normalizeMultiValues(updatedBy),
             },
           }),
         }
@@ -1498,28 +1543,52 @@ export default function ItemRateList() {
   /* ---------------------------------------------------------------------- */
 
   useEffect(() => {
+    const handleItemRateExport = (event) => {
+      const format = String(event.detail?.format || "").toLowerCase();
+      if (["pdf", "csv", "xls", "xlsx"].includes(format)) {
+        void handleExportFile(format);
+      }
+    };
+
+    window.addEventListener("export", handleItemRateExport);
+
+    return () => {
+      window.removeEventListener("export", handleItemRateExport);
+    };
+  }, [handleExportFile]);
+
+  useEffect(() => {
     const handleHeaderButtonClick = (event) => {
+      if (!(event.target instanceof Element)) return;
       const button = event.target.closest(
-        "#Print, #Email, #Export"
+        "#Print, #Email, #Export, #ExportExcel, #ExportCSV, #ExportXLS, #ExportPDF",
       );
 
       if (!button) return;
+      if (!window.location.pathname.includes("/item_rate")) return;
 
       event.preventDefault();
 
       switch (button.id) {
         case "Print":
-          handlePrintItemRates();
+          void handlePrintItemRates();
           break;
-
         case "Email":
           handleOpenEmailDialog();
           break;
-
         case "Export":
-          handleExportExcel();
+        case "ExportExcel":
+          void handleExportExcel();
           break;
-
+        case "ExportCSV":
+          void handleExportFile("csv");
+          break;
+        case "ExportXLS":
+          void handleExportFile("xls");
+          break;
+        case "ExportPDF":
+          void handleExportFile("pdf");
+          break;
         default:
           break;
       }
@@ -1540,6 +1609,7 @@ export default function ItemRateList() {
     handlePrintItemRates,
     handleOpenEmailDialog,
     handleExportExcel,
+    handleExportFile,
   ]);
 
   /* ---------------------------------------------------------------------- */
@@ -2057,6 +2127,11 @@ export default function ItemRateList() {
       );
   }, [columns, columnVisibility]);
 
+  useEffect(() => {
+    visibleColumnIdsRef.current = visibleColumnIds;
+    columnLabelsRef.current = columnLabels;
+  }, [visibleColumnIds, columnLabels]);
+
   const applyReportTemplate = useCallback(
     (template, { silent = false } = {}) => {
       if (!template) return;
@@ -2091,8 +2166,8 @@ export default function ItemRateList() {
       setUpdatedFrom(filters.updatedFrom ?? "");
       setUpdatedTo(filters.updatedTo ?? "");
 
-      setCreatedBy(filters.createdBy ?? "");
-      setUpdatedBy(filters.updatedBy ?? "");
+      setCreatedBy(normalizeMultiValues(filters.createdBy));
+      setUpdatedBy(normalizeMultiValues(filters.updatedBy));
 
       if (Array.isArray(template.columns) && template.columns.length > 0) {
         const visibleSet = new Set(template.columns);
@@ -2192,11 +2267,11 @@ export default function ItemRateList() {
         break;
 
       case "createdBy":
-        setCreatedBy("");
+        setCreatedBy([]);
         break;
 
       case "updatedBy":
-        setUpdatedBy("");
+        setUpdatedBy([]);
         break;
 
       default:
@@ -2271,19 +2346,19 @@ export default function ItemRateList() {
       });
     }
 
-    if (createdBy) {
+    if (createdBy.length > 0) {
+      const names = createdBy.map((id) => filterUserLabels[String(id)] || id);
       badges.push({
         key: "createdBy",
-        label: `Created By: ${filterUserLabels[String(createdBy)] || createdBy
-          }`,
+        label: `Created By: ${names.join(", ")}`,
       });
     }
 
-    if (updatedBy) {
+    if (updatedBy.length > 0) {
+      const names = updatedBy.map((id) => filterUserLabels[String(id)] || id);
       badges.push({
         key: "updatedBy",
-        label: `Updated By: ${filterUserLabels[String(updatedBy)] || updatedBy
-          }`,
+        label: `Updated By: ${names.join(", ")}`,
       });
     }
 
@@ -2326,11 +2401,11 @@ export default function ItemRateList() {
     setUpdatedFrom("");
     setUpdatedTo("");
 
-    setCreatedBy("");
-    setUpdatedBy("");
+    setCreatedBy([]);
+    setUpdatedBy([]);
 
-    setCreatedByFilter("");
-    setUpdatedByFilter("");
+    setCreatedByFilter([]);
+    setUpdatedByFilter([]);
 
     setStatusFilter("all");
     setColumnVisibility({});
@@ -2413,8 +2488,8 @@ export default function ItemRateList() {
       Boolean(applicableToDate || applicableToDateTo),
       Boolean(createdFrom || createdTo),
       Boolean(updatedFrom || updatedTo),
-      Boolean(createdBy),
-      Boolean(updatedBy),
+      createdBy.length > 0,
+      updatedBy.length > 0,
     ].filter(Boolean).length;
   }, [
     searchQuery,
@@ -2455,8 +2530,8 @@ export default function ItemRateList() {
       updatedFrom,
       updatedTo,
 
-      createdBy,
-      updatedBy,
+      createdBy: normalizeMultiValues(createdBy),
+      updatedBy: normalizeMultiValues(updatedBy),
     }),
     [
       searchQuery,
@@ -2493,10 +2568,12 @@ export default function ItemRateList() {
     state: {
       pagination,
       sorting,
+      columnVisibility,
     },
     columnResizeMode: 'onChange',
     onPaginationChange: setPagination,
     onSortingChange: setSorting,
+    onColumnVisibilityChange: setColumnVisibility,
 
     getCoreRowModel: getCoreRowModel(),
 
@@ -2533,7 +2610,7 @@ export default function ItemRateList() {
       Boolean(searchInput || searchQuery) ||
       Boolean(createdFrom || createdTo) ||
       Boolean(updatedFrom || updatedTo) ||
-      Boolean(createdBy || updatedBy) ||
+      (createdBy.length > 0 || updatedBy.length > 0) ||
       selectedGroupIds.length > 0 ||
       rateMin !== "" ||
       rateMax !== "" ||

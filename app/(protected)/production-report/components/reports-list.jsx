@@ -8,23 +8,18 @@ import {
   Eye,
   FileSpreadsheet,
   FileText,
-  Globe,
   Info,
   Loader2,
-  Lock,
-  RefreshCw,
   Search,
   Settings2,
   Star,
   Trash2,
   X,
   ShieldAlert,
-  CalendarDays,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
-import { format, parseISO } from "date-fns";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
@@ -52,12 +47,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Calendar } from "@/components/ui/calendar";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import {
@@ -73,6 +62,15 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+
+// Stable empty array so memo dependencies don't change while data loads.
+const EMPTY_ARRAY = [];
+
+// This page only lists production reports.
+const IS_PRODUCTION = true;
+
+const GROUPED_REPORT_NAME = "production data grouped by machine";
+const GROUPED_REPORT_URL = "/production-report/production-group";
 
 // =======================================================
 // TOAST HELPERS
@@ -115,18 +113,16 @@ const showError = (message, id) => {
 // HELPERS
 // =======================================================
 
+const HTML_ESCAPES = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
 const escapeHtml = (value) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (char) =>
-      ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;",
-      })[char],
-  );
+  String(value ?? "").replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
 
 const formatDate = (value) => {
   if (!value) return "-";
@@ -170,16 +166,15 @@ const formatFieldLabel = (key) =>
     .replace(/\s+/g, " ")
     .trim()
     .replace(/\b\w/g, (char) => char.toUpperCase());
+
 const formatUnitValue = (item) => {
-  const unitName =
-    item?.UnitName ||
-    item?.unitName ||
-    "";
+  const unitName = item?.UnitName || item?.unitName || "";
 
   const abbreviation =
+    item?.abbreviation ||
+    item?.unitAbbreviation ||
     item?.UnitAbbreviation ||
     item?.UnitAbbr ||
-    item?.abbreviation ||
     "";
 
   if (unitName && abbreviation) {
@@ -188,6 +183,7 @@ const formatUnitValue = (item) => {
 
   return unitName || abbreviation || item?.Unitid || "-";
 };
+
 const getRelationName = (value, keys = []) => {
   if (value === null || value === undefined || value === "") return "-";
 
@@ -202,50 +198,16 @@ const getRelationName = (value, keys = []) => {
   return "-";
 };
 
-const getProductionShift = (item) =>
-  getRelationName(item.shift, [
+const getProductionShift = (item) => {
+  const name = getRelationName(item.shift, [
     "shiftName",
     "name",
     "ShiftName",
     "shift",
     "label",
-  ]) !== "-"
-    ? getRelationName(item.shift, [
-      "shiftName",
-      "name",
-      "ShiftName",
-      "shift",
-      "label",
-    ])
-    : item.shiftName || "-";
+  ]);
 
-const getProductionMachine = (item) => {
-  const machine = item.machine || {};
-
-  const name =
-    item.machineName ||
-    machine.machineName ||
-    machine.name ||
-    "-";
-
-  const number =
-    item.machineNumber ||
-    machine.machineNumber ||
-    machine.number ||
-    "";
-
-  const code =
-    item.machineCode ||
-    machine.machineCode ||
-    machine.code ||
-    "";
-
-  return {
-    name,
-    number,
-    code,
-    heading: `${name}${number ? ` - ${number}` : ""}${code ? ` (${code})` : ""}`,
-  };
+  return name !== "-" ? name : item.shiftName || "-";
 };
 
 const getProductionPeople = (value) => {
@@ -253,15 +215,111 @@ const getProductionPeople = (value) => {
 
   const values = Array.isArray(value) ? value : [value];
 
-  return values
-    .map((person) =>
-      typeof person === "object"
-        ? person.name || person.staffName || person.departmentName || "-"
-        : String(person)
-    )
-    .filter((name) => name !== "-")
-    .join(", ") || "-";
+  return (
+    values
+      .map((person) =>
+        typeof person === "object"
+          ? person.name || person.staffName || person.departmentName || "-"
+          : String(person),
+      )
+      .filter((name) => name !== "-")
+      .join(", ") || "-"
+  );
 };
+
+const getDepartmentNames = (row) =>
+  getProductionPeople(
+    row?.departmentNames || row?.departments || row?.department,
+  );
+
+const getStaffNames = (row) =>
+  getProductionPeople(row?.staffNames || row?.staff || row?.staffs);
+
+const getUnitAbbreviation = (unit) =>
+  unit?.abbreviation ||
+  unit?.unitAbbreviation ||
+  unit?.UnitAbbreviation ||
+  unit?.UnitAbbr ||
+  "";
+
+const getDisplayQuantity = (row, unit) => {
+  const quantities = row?.displayQuantities;
+
+  if (!quantities || typeof quantities !== "object" || Array.isArray(quantities)) {
+    return "-";
+  }
+
+  const value = quantities[String(unit?.id ?? unit?.unitId ?? "")];
+
+  if (value === undefined || value === null || value === "") {
+    return "-";
+  }
+
+  const abbreviation = getUnitAbbreviation(unit);
+
+  return `${value}${abbreviation ? ` ${abbreviation}` : ""}`;
+};
+
+const getProductionReportCellValue = (row, columnId, units = []) => {
+  switch (columnId) {
+    case "shiftName":
+    case "shift":
+      return row?.shift?.name || row?.shift?.shiftName || row?.shiftName || "-";
+
+    case "machineName":
+      return row?.machine?.machineName || row?.machineName || "-";
+
+    case "machineNumber":
+      return row?.machine?.machineNumber || row?.machineNumber || "-";
+
+    case "itemName":
+      return row?.item?.ItemName || row?.itemName || row?.ItemName || "-";
+
+    case "Quantity":
+    case "quantity":
+    case "productionQuantity":
+    case "primaryQuantity": {
+      const quantity = row?.productionQuantity ?? row?.quantity;
+
+      const abbreviation =
+        getUnitAbbreviation(row?.unit) ||
+        getUnitAbbreviation(row?.item?.unit) ||
+        row?.unitAbbreviation ||
+        row?.UnitAbbreviation ||
+        row?.UnitAbbr ||
+        "";
+
+      return quantity == null
+        ? "-"
+        : `${quantity}${abbreviation ? ` ${abbreviation}` : ""}`;
+    }
+
+    case "departmentNames":
+    case "department":
+      return getDepartmentNames(row);
+
+    case "staffNames":
+    case "staff":
+      return getStaffNames(row);
+
+    default: {
+      if (columnId.startsWith("displayQuantities.")) {
+        const unitId = columnId.substring("displayQuantities.".length);
+
+        const unit = units.find(
+          (entry) => String(entry.id ?? entry.unitId) === unitId,
+        );
+
+        return unit
+          ? getDisplayQuantity(row, unit)
+          : row?.displayQuantities?.[unitId] ?? "-";
+      }
+
+      return "-";
+    }
+  }
+};
+
 const formatGenericValue = (value) => {
   if (value === null || value === undefined || value === "") return "-";
   if (typeof value === "boolean") return value ? "Yes" : "No";
@@ -276,34 +334,13 @@ const sanitizeFilename = (name) =>
     .replace(/[<>:"/\\|?*]+/g, "-")
     .replace(/\s+/g, "_") || "report";
 
+const isGroupedProductionReport = (item) =>
+  item.name?.trim().toLowerCase() === GROUPED_REPORT_NAME;
+
 // =======================================================
-// MODULE REPORT CONFIG
+// DATE RANGE HELPERS
 // =======================================================
 
-const WAREHOUSE_CONFIG = {
-  label: "Warehouse",
-  endpoint: "/api/inventory/location",
-  defaultColumns: [
-    "id",
-    "locationName",
-    "locationCode",
-    "status",
-    "createdAt",
-    "createdByName",
-    "updatedAt",
-    "updatedByName",
-  ],
-  columnMap: {
-    id: { label: "ID", format: (item) => item.id ?? "-" },
-    locationName: { label: "Warehouse Name", format: (item) => item.locationName || "-", },
-    locationCode: { label: "Warehouse Code", format: (item) => item.locationCode || "-", },
-    status: { label: "Status", format: (item) => (item.status ? "Active" : "Inactive"), },
-    createdAt: { label: "Created Date", format: (item) => formatDate(item.createdAt), },
-    createdByName: { label: "Created By", format: (item) => item.createdByName || "-", },
-    updatedAt: { label: "Updated Date", format: (item) => formatDate(item.updatedAt), },
-    updatedByName: { label: "Updated By", format: (item) => item.updatedByName || "-", },
-  },
-};
 const PRODUCTION_DATE_OPTIONS = [
   { label: "Today", value: "today" },
   { label: "Yesterday", value: "yesterday" },
@@ -316,6 +353,14 @@ const PRODUCTION_DATE_OPTIONS = [
   { label: "Custom Date", value: "custom" },
 ];
 
+const formatDateKey = (date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+};
+
 const getDateKey = (value) => {
   if (!value) return "";
 
@@ -324,21 +369,7 @@ const getDateKey = (value) => {
   if (match) return match[1];
 
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-};
-
-const formatDateKey = (date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
+  return Number.isNaN(date.getTime()) ? "" : formatDateKey(date);
 };
 
 const getProductionDateRange = (preset, customFrom, customTo) => {
@@ -382,116 +413,314 @@ const getProductionDateRange = (preset, customFrom, customTo) => {
       break;
 
     case "custom":
-      return {
-        from: customFrom || "",
-        to: customTo || "",
-      };
+      return { from: customFrom || "", to: customTo || "" };
 
     case "all":
     default:
       return { from: "", to: "" };
   }
 
+  return { from: formatDateKey(start), to: formatDateKey(end) };
+};
+
+const hasFilterValue = (v) => v !== undefined && v !== null && v !== "";
+
+// Dynamic preset (if user picked one) -> otherwise the date range saved in the template
+const getEffectiveProductionRange = (filters = {}) => {
+  const dateFilter = filters.productionDateFilter;
+
+  if (dateFilter?.preset && dateFilter.preset !== "all") {
+    return getProductionDateRange(
+      dateFilter.preset,
+      dateFilter.from,
+      dateFilter.to,
+    );
+  }
+
   return {
-    from: formatDateKey(start),
-    to: formatDateKey(end),
+    from: filters.productionFrom || filters.productionDateFrom || "",
+    to: filters.productionTo || filters.productionDateTo || "",
   };
 };
 
-const filterProductionRowsByDate = (rows, filter) => {
-  if (!filter || filter.preset === "all") return rows;
-
-  const { from, to } = getProductionDateRange(
-    filter.preset,
-    filter.from,
-    filter.to,
-  );
-
+const filterProductionRowsByDate = (rows, filters) => {
+  const { from, to } = getEffectiveProductionRange(filters);
   if (!from && !to) return rows;
 
   return rows.filter((item) => {
     const date = getDateKey(item.productionDate || item.date);
-
     if (!date) return false;
     if (from && date < from) return false;
     if (to && date > to) return false;
-
     return true;
   });
 };
+
+// =======================================================
+// MODULE REPORT CONFIG
+// =======================================================
+
+const PRODUCTION_REPORT_CONFIG = {
+  label: "Production",
+  endpoint: "/api/production",
+  defaultColumns: [
+    "productionDate",
+    "shift",
+    "itemName",
+    "productionQuantity",
+    "unitName",
+    "department",
+    "staff",
+    "remarks",
+  ],
+  columnMap: {
+    productionDate: {
+      label: "Date",
+      format: (item) => formatDate(item.productionDate || item.date),
+    },
+    shift: {
+      label: "Shift",
+      format: getProductionShift,
+    },
+    itemName: {
+      label: "Item",
+      format: (item) =>
+        item.itemName ||
+        item.ItemName ||
+        item.item?.ItemName ||
+        item.item?.itemName ||
+        "-",
+    },
+    productionQuantity: {
+      label: "Qty",
+      format: (item) => Number(item.productionQuantity ?? 0),
+    },
+    unitName: {
+      label: "Unit",
+      format: (item) =>
+        item.unitName ||
+        item.UnitName ||
+        item.unit?.unitName ||
+        item.unit?.UnitName ||
+        "-",
+    },
+    department: {
+      label: "Department",
+      format: (item) =>
+        getProductionPeople(
+          item.departmentNames || item.departments || item.department,
+        ),
+    },
+    staff: {
+      label: "Staff",
+      format: (item) =>
+        getProductionPeople(item.staffNames || item.staff || item.staffs),
+    },
+    remarks: {
+      label: "Remark",
+      format: (item) => item.remarks || "-",
+    },
+  },
+};
+
 const MODULE_CONFIG_MAP = {
-  warehouse: WAREHOUSE_CONFIG,
-  location: WAREHOUSE_CONFIG,
-  production: {
-    label: "Production",
-    endpoint: "/api/production",
+  production: PRODUCTION_REPORT_CONFIG,
+
+  productiondata: { ...PRODUCTION_REPORT_CONFIG, label: "Production Data" },
+
+  productionitem: {
+    label: "Production Item",
+    endpoint: "/api/inventory/item-master",
     defaultColumns: [
-      "productionDate",
-      "shift",
-      "itemName",
-      "productionQuantity",
-      "unitName",
-      "department",
-      "staff",
-      "remarks",
+      "id",
+      "ItemName",
+      "SKU",
+      "Barcode",
+      "UnitName",
+      "DisplayUnitids",
+      "GroupName",
+      "openingBalance",
+      "WarehouseName",
+      "MachineName",
+      "ItemConditionName",
+      "brands",
+      "brandRestockLevels",
+      "RestockLevelType",
+      "ApplicableForRelocateLevel",
+      "RelocateLevel",
+      "rather",
+      "Tax1",
+      "Tax2",
+      "Description",
+      "isDefault",
+      "Address",
+      "Pnumber",
+      "Innumber",
+      "Homephone",
+      "status",
+      "createdAt",
+      "createdByName",
+      "updatedAt",
+      "updatedByName",
     ],
     columnMap: {
-      productionDate: {
-        label: "Date",
-        format: (item) => formatDate(item.productionDate || item.date),
+      id: {
+        label: "Id",
+        format: (item) => item.id || "-",
       },
-      shift: {
-        label: "Shift",
-        format: getProductionShift,
+      ItemName: {
+        label: "Item Name",
+        format: (item) => item.ItemName || item.itemName || "-",
       },
-      itemName: {
-        label: "Item",
-        format: (item) =>
-          item.itemName ||
-          item.ItemName ||
-          item.item?.ItemName ||
-          item.item?.itemName ||
-          "-",
+      SKU: {
+        label: "S K U",
+        format: (item) => item.SKU || "-",
       },
-      productionQuantity: {
-        label: "Qty",
-        format: (item) => Number(item.productionQuantity ?? 0),
+      Barcode: {
+        label: "Barcode",
+        format: (item) => item.Barcode || "-",
       },
-      unitName: {
+      UnitName: {
         label: "Unit",
-        format: (item) =>
-          item.unitName ||
-          item.UnitName ||
-          item.unit?.unitName ||
-          item.unit?.UnitName ||
-          "-",
+        format: (item) => formatUnitValue(item.unit || item),
       },
-      department: {
-        label: "Department",
+      DisplayUnitids: {
+        label: "Display Units",
         format: (item) =>
-          getProductionPeople(
-            item.departmentNames ||
-            item.departments ||
-            item.department
-          ),
+          item.DisplayUnitNames ||
+          item.displayUnitNames ||
+          (Array.isArray(item.DisplayUnitids)
+            ? item.DisplayUnitids.join(", ")
+            : item.DisplayUnitids || "-"),
       },
-      staff: {
-        label: "Staff",
+      GroupName: {
+        label: "Group Name",
+        format: (item) => item.GroupName || "-",
+      },
+      openingBalance: {
+        label: "Opening Balance",
+        format: (item) => item.openingBalance ?? 0,
+      },
+      WarehouseName: {
+        label: "Warehouse Name",
+        format: (item) => item.WarehouseName || "-",
+      },
+      MachineName: {
+        label: "Machine Name",
+        format: (item) => item.MachineName || "-",
+      },
+      ItemConditionName: {
+        label: "Item Condition Name",
+        format: (item) => item.ItemConditionName || "-",
+      },
+      brands: {
+        label: "Brands",
         format: (item) =>
-          getProductionPeople(
-            item.staffNames ||
-            item.staff ||
-            item.staffs
-          ),
+          Array.isArray(item.brands)
+            ? item.brands
+              .map(
+                (entry) =>
+                  entry.brand?.brandName ||
+                  entry.brand?.manufacturerName ||
+                  entry.brandName ||
+                  entry.manufacturerName ||
+                  entry.ItemBrandid ||
+                  "-",
+              )
+              .filter((value) => value !== "-")
+              .join(", ") || "-"
+            : "-",
       },
-
-      remarks: {
-        label: "Remark",
-        format: (item) => item.remarks || "-",
+      brandRestockLevels: {
+        label: "Brand Restock Levels",
+        format: (item) =>
+          Array.isArray(item.brands) && item.brands.length
+            ? item.brands
+              .map(
+                (e) =>
+                  `${e.brand?.brandName || e.brand?.manufacturerName || "Brand"}: ${e.RestockLevel ?? "-"}`,
+              )
+              .join(" | ")
+            : "-",
+      },
+      RestockLevelType: {
+        label: "Restock Level Type",
+        format: (item) => item.RestockLevelType || "-",
+      },
+      ApplicableForRelocateLevel: {
+        label: "Applicable For Relocate Level",
+        format: (item) => (item.ApplicableForRelocateLevel ? "Yes" : "No"),
+      },
+      RelocateLevel: {
+        label: "Relocate Level",
+        format: (item) => item.RelocateLevel ?? "-",
+      },
+      rather: {
+        label: "Rather",
+        format: (item) => item.rather ?? "-",
+      },
+      Tax1: {
+        label: "Tax1",
+        format: (item) => item.Tax1 ?? "-",
+      },
+      Tax2: {
+        label: "Tax2",
+        format: (item) => item.Tax2 ?? "-",
+      },
+      Description: {
+        label: "Description",
+        format: (item) => item.Description || "-",
+      },
+      isDefault: {
+        label: "Is Default",
+        format: (item) => (item.isDefault ? "Yes" : "No"),
+      },
+      Address: {
+        label: "Address",
+        format: (item) => item.Address || "-",
+      },
+      Pnumber: {
+        label: "Pnumber",
+        format: (item) => item.Pnumber || "-",
+      },
+      Innumber: {
+        label: "Innumber",
+        format: (item) => item.Innumber || "-",
+      },
+      Homephone: {
+        label: "Homephone",
+        format: (item) => item.Homephone || "-",
+      },
+      status: {
+        label: "Status",
+        format: (item) =>
+          typeof item.status === "boolean"
+            ? item.status
+              ? "Active"
+              : "Inactive"
+            : item.status || "-",
+      },
+      createdAt: {
+        label: "Created Date",
+        format: (item) => formatDate(item.createdAt),
+      },
+      createdByName: {
+        label: "Createby",
+        format: (item) => item.createdByName || item.createby || "-",
+      },
+      updatedAt: {
+        label: "Updated Date",
+        format: (item) => formatDate(item.updatedAt),
+      },
+      updatedByName: {
+        label: "Updateby",
+        format: (item) => item.updatedByName || item.updateby || "-",
       },
     },
   },
 };
+
+const PRODUCTION_MODULES = new Set(["production", "productiondata"]);
 
 const normalizeModuleName = (moduleName) =>
   String(moduleName || "")
@@ -499,31 +728,57 @@ const normalizeModuleName = (moduleName) =>
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 
-const getModuleConfig = (moduleName) => {
-  const normalizedName = normalizeModuleName(moduleName);
+const getModuleConfig = (moduleName) =>
+  MODULE_CONFIG_MAP[normalizeModuleName(moduleName)] || null;
 
-  const matchedEntry = Object.entries(MODULE_CONFIG_MAP).find(
-    ([key]) => normalizeModuleName(key) === normalizedName,
-  );
-
-  return matchedEntry?.[1] || null;
-};
-const getProductionReportColumns = (columns = []) => {
-  return columns.filter(
-    (col) =>
-      !["machineName", "machineNumber", "machineCode", "machine"].includes(
-        col.id,
-      ),
-  );
-};
 const getProductionItemName = (item) =>
   String(
     item.itemName ||
     item.ItemName ||
     item.item?.ItemName ||
     item.item?.itemName ||
-    ""
+    "",
   ).trim();
+
+// =======================================================
+// FILTER HELPERS
+// =======================================================
+
+const IGNORED_FILTER_VALUES = new Set(["", "all", "undefined", "null", "none"]);
+
+// Accepts array / single value / "all" and returns a clean unique list
+const getFilterValues = (filters, keys) => {
+  for (const key of keys) {
+    const raw = filters?.[key];
+    if (raw === undefined || raw === null) continue;
+
+    const list = [
+      ...new Set(
+        (Array.isArray(raw) ? raw : [raw])
+          .map((v) => String(v ?? "").trim())
+          .filter((v) => !IGNORED_FILTER_VALUES.has(v.toLowerCase())),
+      ),
+    ];
+
+    if (list.length) return list;
+  }
+  return [];
+};
+
+const appendList = (params, key, values) =>
+  values.forEach((value) => params.append(key, String(value)));
+
+const PRODUCTION_BADGE_FILTERS = [
+  { keys: ["shiftIds", "shift"], label: "Shifts" },
+  { keys: ["machineIds", "machine"], label: "Machines" },
+  { keys: ["itemIds", "item"], label: "Items" },
+  { keys: ["departmentIds", "departments"], label: "Departments" },
+  { keys: ["staffIds", "staff"], label: "Staff" },
+];
+
+const rangeBadge = (label, from, to) =>
+  `${label}: ${from || "..."} - ${to || "..."}`;
+
 const extractFilterBadges = (filterOptions, userLabels = {}) => {
   if (!filterOptions || typeof filterOptions !== "object") return [];
 
@@ -547,37 +802,78 @@ const extractFilterBadges = (filterOptions, userLabels = {}) => {
 
   if (filterOptions.applicableFromDate || filterOptions.applicableFromDateTo) {
     badges.push(
-      `Applicable From: ${filterOptions.applicableFromDate || "..."} - ${filterOptions.applicableFromDateTo || "..."}`,
+      rangeBadge(
+        "Applicable From",
+        filterOptions.applicableFromDate,
+        filterOptions.applicableFromDateTo,
+      ),
     );
   }
 
   if (filterOptions.applicableToDate || filterOptions.applicableToDateTo) {
     badges.push(
-      `Applicable To: ${filterOptions.applicableToDate || "..."} - ${filterOptions.applicableToDateTo || "..."}`,
+      rangeBadge(
+        "Applicable To",
+        filterOptions.applicableToDate,
+        filterOptions.applicableToDateTo,
+      ),
     );
   }
 
   if (filterOptions.createdFrom || filterOptions.createdTo) {
     badges.push(
-      `Created: ${filterOptions.createdFrom || "..."} - ${filterOptions.createdTo || "..."}`,
+      rangeBadge("Created", filterOptions.createdFrom, filterOptions.createdTo),
     );
   }
 
-  if (filterOptions.createdBy) {
+  const createdByIds = getFilterValues(filterOptions, ["createdBy"]);
+  if (createdByIds.length) {
     badges.push(
-      `Created By: ${userLabels[filterOptions.createdBy] || filterOptions.createdBy}`,
+      `Created By: ${createdByIds.map((id) => userLabels[id] || id).join(", ")}`,
     );
   }
 
   if (filterOptions.updatedFrom || filterOptions.updatedTo) {
     badges.push(
-      `Updated: ${filterOptions.updatedFrom || "..."} - ${filterOptions.updatedTo || "..."}`,
+      rangeBadge("Updated", filterOptions.updatedFrom, filterOptions.updatedTo),
     );
   }
 
-  if (filterOptions.updatedBy) {
+  const updatedByIds = getFilterValues(filterOptions, ["updatedBy"]);
+  if (updatedByIds.length) {
     badges.push(
-      `Updated By: ${userLabels[filterOptions.updatedBy] || filterOptions.updatedBy}`,
+      `Updated By: ${updatedByIds.map((id) => userLabels[id] || id).join(", ")}`,
+    );
+  }
+
+  const restock = String(filterOptions.restockFilter ?? "all");
+  if (restock === "true" || restock === "false") {
+    badges.push(`Applicable for Restock: ${restock === "true" ? "Yes" : "No"}`);
+  }
+
+  const rMin = filterOptions.restockLevelMin;
+  const rMax = filterOptions.restockLevelMax;
+  if (hasFilterValue(rMin) || hasFilterValue(rMax)) {
+    badges.push(
+      `Restock Level: ${hasFilterValue(rMin) ? rMin : "Any"} - ${hasFilterValue(rMax) ? rMax : "Any"}`,
+    );
+  }
+
+  const cFrom = filterOptions.closingBalanceFrom;
+  const cTo = filterOptions.closingBalanceTo;
+  if (hasFilterValue(cFrom) || hasFilterValue(cTo)) {
+    badges.push(
+      `Closing Balance: ${hasFilterValue(cFrom) ? cFrom : "Any"} - ${hasFilterValue(cTo) ? cTo : "Any"}`,
+    );
+  }
+
+  if (filterOptions.productionFrom || filterOptions.productionTo) {
+    badges.push(
+      rangeBadge(
+        "Production Date",
+        filterOptions.productionFrom,
+        filterOptions.productionTo,
+      ),
     );
   }
 
@@ -589,18 +885,149 @@ const extractFilterBadges = (filterOptions, userLabels = {}) => {
     );
 
     if (dateFilter.preset === "custom") {
-      badges.push(
-        `Production Date: ${dateFilter.from || "..."} - ${dateFilter.to || "..."}`,
-      );
+      badges.push(rangeBadge("Production Date", dateFilter.from, dateFilter.to));
     } else if (selectedOption) {
       badges.push(`Production Date: ${selectedOption.label}`);
     }
   }
+
+  PRODUCTION_BADGE_FILTERS.forEach(({ keys, label }) => {
+    const values = getFilterValues(filterOptions, keys);
+
+    if (values.length) {
+      badges.push(`${label}: ${values.length} selected`);
+    }
+  });
+
   return badges;
 };
 
-const resolveExportColumns = (report, rows, moduleConfig) => {
+// =======================================================
+// EXPORT COLUMNS
+// =======================================================
+
+const PRODUCTION_LABELS = {
+  productionDate: "Date",
+  date: "Date",
+  shiftName: "Shift Name",
+  shift: "Shift Name",
+  machineName: "Machine Name",
+  machineNumber: "Machine Number",
+  machineCode: "Machine Code",
+  itemName: "Item",
+  Quantity: "Quantity",
+  quantity: "Quantity",
+  productionQuantity: "Quantity",
+  primaryQuantity: "Quantity",
+  departmentNames: "Department Names",
+  department: "Department Names",
+  staffNames: "Staff Names",
+  staff: "Staff Names",
+  remarks: "Remark",
+  createdAt: "Created At",
+  createdByName: "Created By Name",
+  updatedAt: "Updated At",
+  updatedByName: "Updated By Name",
+};
+
+// Distinct display units found on the production rows
+const collectProductionUnits = (rows) => {
+  const unitsMap = new Map();
+
+  rows.forEach((row) => {
+    const displayUnits = [
+      ...(Array.isArray(row?.displayUnits) ? row.displayUnits : []),
+      ...(Array.isArray(row?.item?.displayUnits) ? row.item.displayUnits : []),
+    ];
+
+    displayUnits.forEach((unit) => {
+      const unitId = unit?.id || unit?.unitId || unit?.Unitid;
+
+      if (unitId !== null && unitId !== undefined) {
+        unitsMap.set(String(unitId), { ...unit, id: String(unitId) });
+      }
+    });
+  });
+
+  return [...unitsMap.values()];
+};
+
+// Created By / Updated By columns of the Production Item module
+const resolveAuditColumn = (colId, userLabels) => {
+  const isCreated = ["createdByName", "createby"].includes(colId);
+  const isUpdated = ["updatedByName", "updateby"].includes(colId);
+
+  if (!isCreated && !isUpdated) return null;
+
+  const [nameKey, idKeys, shortKey, longLabel, shortLabel] = isCreated
+    ? ["createdByName", ["createdBy", "createby"], "createby", "Createby", "Created By"]
+    : ["updatedByName", ["updatedBy", "updateby"], "updateby", "Updateby", "Updated By"];
+
+  return {
+    id: colId,
+    label: colId === shortKey ? shortLabel : longLabel,
+    getValue: (row) => {
+      const userId = row?.[idKeys[0]] ?? row?.[idKeys[1]];
+
+      return (
+        row?.[nameKey] ||
+        userLabels[String(userId)] ||
+        (userId ? String(userId) : "-")
+      );
+    },
+  };
+};
+
+const resolveProductionColumn = (colId, columnMap, productionUnits) => {
+  if (colId.startsWith("displayQuantities.")) {
+    const unitId = colId.substring("displayQuantities.".length);
+
+    const unit = productionUnits.find((entry) => String(entry.id) === unitId);
+
+    return {
+      id: colId,
+      label: unit
+        ? `Display Quantity (${getUnitAbbreviation(unit) || unit.unitName || "Unit"})`
+        : `Display Quantity (${unitId})`,
+      getValue: (row) =>
+        getProductionReportCellValue(row, colId, productionUnits),
+    };
+  }
+
+  return {
+    id: colId,
+    label:
+      PRODUCTION_LABELS[colId] ||
+      columnMap[colId]?.label ||
+      formatFieldLabel(colId),
+
+    getValue: (row) => {
+      if (colId === "productionDate" || colId === "date") {
+        return formatDate(row?.productionDate || row?.date);
+      }
+
+      if (colId === "remarks") {
+        return row?.remarks || "-";
+      }
+
+      if (colId === "createdAt" || colId === "updatedAt") {
+        return formatDate(row?.[colId]);
+      }
+
+      if (colId === "createdByName" || colId === "updatedByName") {
+        return row?.[colId] || "-";
+      }
+
+      return getProductionReportCellValue(row, colId, productionUnits);
+    },
+  };
+};
+
+const resolveExportColumns = (report, rows, moduleConfig, userLabels = {}) => {
   const columnMap = moduleConfig?.columnMap || {};
+  const normalizedModule = normalizeModuleName(report?.moduleName);
+  const isProductionModule = PRODUCTION_MODULES.has(normalizedModule);
+
   const savedCols = Array.isArray(report?.columns)
     ? report.columns.filter((id) => id && id !== "select" && id !== "actions")
     : [];
@@ -622,17 +1049,27 @@ const resolveExportColumns = (report, rows, moduleConfig) => {
     );
   }
 
+  const productionUnits = isProductionModule ? collectProductionUnits(rows) : [];
+
   return colIds.map((colId) => {
     if (colId.startsWith("customFields.")) {
       const cfKey = colId.slice("customFields.".length);
+
       return {
         id: colId,
         label: formatFieldLabel(cfKey),
-        getValue: (row) => {
-          const cf = parseCustomFields(row?.customFields);
-          return formatGenericValue(cf[cfKey]);
-        },
+        getValue: (row) =>
+          formatGenericValue(parseCustomFields(row?.customFields)[cfKey]),
       };
+    }
+
+    if (isProductionModule) {
+      return resolveProductionColumn(colId, columnMap, productionUnits);
+    }
+
+    if (normalizedModule === "productionitem") {
+      const auditColumn = resolveAuditColumn(colId, userLabels);
+      if (auditColumn) return auditColumn;
     }
 
     if (columnMap[colId]) {
@@ -650,138 +1087,37 @@ const resolveExportColumns = (report, rows, moduleConfig) => {
         if (colId === "status" && typeof row?.[colId] === "boolean") {
           return row[colId] ? "Active" : "Inactive";
         }
-        if (
-          (colId === "createdAt" || colId === "updatedAt") &&
-          row?.[colId]
-        ) {
+
+        if ((colId === "createdAt" || colId === "updatedAt") && row?.[colId]) {
           return formatDate(row[colId]);
         }
+
         return formatGenericValue(row?.[colId]);
       },
     };
   });
 };
-const buildProductionGroups = (rows = []) => {
-  const groups = new Map();
 
-  rows.forEach((item) => {
-    const machine = getProductionMachine(item);
+// =======================================================
+// TABLE HELPERS
+// =======================================================
 
-    const machineId =
-      item.machineId ||
-      item.machine?.id ||
-      machine.heading;
+const sortHeader =
+  (title) =>
+    ({ column }) => (
+      <DataGridColumnHeader title={title} column={column} visibility />
+    );
 
-    if (!groups.has(String(machineId))) {
-      groups.set(String(machineId), {
-        machine,
-        rows: [],
-        totals: new Map(),
-      });
-    }
+const textMeta = (headerTitle, skeletonClass = "h-7 w-24") => ({
+  headerTitle,
+  skeleton: <Skeleton className={skeletonClass} />,
+});
 
-    const group = groups.get(String(machineId));
+const resetPageIndex = (prev) => ({ ...prev, pageIndex: 0 });
 
-    group.rows.push(item);
-
-    const itemName =
-      item.itemName ||
-      item.ItemName ||
-      item.item?.ItemName ||
-      item.item?.itemName ||
-      "Unknown Item";
-
-    const unitName =
-      item.unit?.UnitAbbreviation ||
-      item.unit?.UnitAbbr ||
-      item.UnitAbbreviation ||
-      item.UnitAbbr ||
-      item.unitName ||
-      item.UnitName ||
-      item.unit?.unitName ||
-      item.unit?.UnitName ||
-      "-";
-
-    const totalKey = `${itemName}|||${unitName}`;
-
-    const currentTotal = group.totals.get(totalKey) || {
-      itemName,
-      unitName,
-      quantity: 0,
-    };
-
-    currentTotal.quantity += Number(item.productionQuantity || 0);
-
-    group.totals.set(totalKey, currentTotal);
-  });
-
-  return Array.from(groups.values()).map((group) => ({
-    ...group,
-    totals: Array.from(group.totals.values()),
-  }));
-};
-const parseCalendarDate = (value) => {
-  if (!value) return undefined;
-
-  const parsed = parseISO(value);
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
-};
-
-const ProductionDateRangePicker = ({ from, to, onChange }) => {
-  const dateRange = {
-    from: parseCalendarDate(from),
-    to: parseCalendarDate(to),
-  };
-
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          className="h-8 w-auto justify-start gap-2 px-2 text-left text-xs font-normal"
-        >
-          <CalendarDays className="size-4 shrink-0" />
-
-          {dateRange.from ? (
-            dateRange.to ? (
-              <span>
-                {format(dateRange.from, "LLL dd, y")} -{" "}
-                {format(dateRange.to, "LLL dd, y")}
-              </span>
-            ) : (
-              format(dateRange.from, "LLL dd, y")
-            )
-          ) : (
-            <span>Select date range</span>
-          )}
-        </Button>
-      </PopoverTrigger>
-
-      <PopoverContent
-        className="z-[99999] w-auto p-0"
-        align="start"
-        side="bottom"
-        sideOffset={4}
-      >
-        <Calendar
-          mode="range"
-          defaultMonth={dateRange.from}
-          selected={dateRange}
-          onSelect={(range) =>
-            onChange({
-              from: range?.from ? format(range.from, "yyyy-MM-dd") : "",
-              to: range?.to ? format(range.to, "yyyy-MM-dd") : "",
-            })
-          }
-          numberOfMonths={2}
-        />
-      </PopoverContent>
-    </Popover>
-  );
-};
 const ReportsList = () => {
   const queryClient = useQueryClient();
+  const router = useRouter();
 
   // Table & filter state
   const [pagination, setPagination] = useState({
@@ -793,8 +1129,9 @@ const ReportsList = () => {
 
   const [searchInput, setSearchInput] = useState("");
   const [moduleFilter, setModuleFilter] = useState("all");
-  const [visibilityFilter, setVisibilityFilter] = useState("all");
-  const [productionDateFilters, setProductionDateFilters] = useState({});
+  const [visibilityFilter] = useState("all");
+  const [productionDateFilters] = useState({});
+
   // Row action states
   const [exportingState, setExportingState] = useState({
     id: null,
@@ -815,24 +1152,19 @@ const ReportsList = () => {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [reportToDelete, setReportToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
-  // Right-click row context menu
-  const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
-  const isProduction = true;
-  const router = useRouter();
+
+  // Right-click row context menu: { x, y, item }
+  const [contextMenu, setContextMenu] = useState(null);
+
   // ===================================================
   // FETCH SAVED REPORT TEMPLATES
   // ===================================================
 
-  const {
-    data: reportsResponse,
-    isLoading,
-    isFetching,
-    refetch,
-  } = useQuery({
-    queryKey: ["saved-reports", isProduction],
+  const { data: reportsResponse, isLoading } = useQuery({
+    queryKey: ["saved-reports", IS_PRODUCTION],
     queryFn: async () => {
       const response = await apiFetch(
-        `/api/inventory/report?isProduction=${isProduction}`
+        `/api/inventory/report?isProduction=${IS_PRODUCTION}`,
       );
       const result = await response.json();
 
@@ -866,7 +1198,10 @@ const ReportsList = () => {
     return map;
   }, [filterUsersData]);
 
-  const allReports = useMemo(() => reportsResponse || [], [reportsResponse]);
+  const allReports = useMemo(
+    () => reportsResponse || EMPTY_ARRAY,
+    [reportsResponse],
+  );
 
   const availableModules = useMemo(() => {
     const modules = new Set();
@@ -883,6 +1218,11 @@ const ReportsList = () => {
   const filteredReports = useMemo(() => {
     const keyword = searchInput.trim().toLowerCase();
 
+    const includesKeyword = (value) =>
+      String(value || "")
+        .toLowerCase()
+        .includes(keyword);
+
     const filtered = allReports.filter((report) => {
       if (moduleFilter !== "all" && report.moduleName !== moduleFilter) {
         return false;
@@ -897,22 +1237,12 @@ const ReportsList = () => {
       }
 
       if (keyword) {
-        const matchesName = String(report.name || "")
-          .toLowerCase()
-          .includes(keyword);
-        const matchesDesc = String(report.description || "")
-          .toLowerCase()
-          .includes(keyword);
-        const matchesModule = String(report.moduleName || "")
-          .toLowerCase()
-          .includes(keyword);
-        const matchesCreator = String(report.createdByName || "")
-          .toLowerCase()
-          .includes(keyword);
-
-        if (!matchesName && !matchesDesc && !matchesModule && !matchesCreator) {
-          return false;
-        }
+        return (
+          includesKeyword(report.name) ||
+          includesKeyword(report.description) ||
+          includesKeyword(report.moduleName) ||
+          includesKeyword(report.createdByName)
+        );
       }
 
       return true;
@@ -922,10 +1252,9 @@ const ReportsList = () => {
     if (!activeSort?.id) return filtered;
 
     const dir = activeSort.desc ? -1 : 1;
+    const field = activeSort.id;
 
     return [...filtered].sort((a, b) => {
-      const field = activeSort.id;
-
       if (field === "createdAt" || field === "updatedAt") {
         const aTime = new Date(a[field] || 0).getTime();
         const bTime = new Date(b[field] || 0).getTime();
@@ -947,156 +1276,169 @@ const ReportsList = () => {
     return filteredReports.slice(start, start + pagination.pageSize);
   }, [filteredReports, pagination.pageIndex, pagination.pageSize]);
 
-  const fetchReportDataset = useCallback(async (report) => {
-    const moduleConfig = getModuleConfig(report?.moduleName);
+  // ===================================================
+  // REPORT DATA
+  // ===================================================
 
-    if (!moduleConfig?.endpoint) {
-      throw new Error(
-        `Export endpoint is not configured for module "${report?.moduleName || "Unknown"}".`,
-      );
-    }
-    const filters = report.filterOptions || {};
-    const normalizedModule = normalizeModuleName(report.moduleName);
-    if (
-      normalizedModule === "production" &&
-      filters.productionDateFilter?.preset === "custom"
-    ) {
-      const { from, to } = filters.productionDateFilter;
+  const fetchReportDataset = useCallback(
+    async (report) => {
+      const moduleConfig = getModuleConfig(report?.moduleName);
 
-      if (!from || !to) {
-        throw new Error("Please select both From Date and To Date.");
+      if (!moduleConfig?.endpoint) {
+        throw new Error(
+          `Export endpoint is not configured for module "${report?.moduleName || "Unknown"}".`,
+        );
       }
 
-      if (from > to) {
-        throw new Error("From Date cannot be greater than To Date.");
+      const filters = report.filterOptions || {};
+      const normalizedModule = normalizeModuleName(report.moduleName);
+      const isProductionModule = PRODUCTION_MODULES.has(normalizedModule);
+
+      const sortList = Array.isArray(report.sortBy) ? report.sortBy : [];
+      const primarySort = sortList[0];
+
+      const sortField =
+        primarySort?.id ||
+        (report.sortBy && typeof report.sortBy === "object"
+          ? report.sortBy.field
+          : "") ||
+        "createdAt";
+
+      const sortDir =
+        primarySort !== undefined
+          ? primarySort.desc
+            ? "desc"
+            : "asc"
+          : report.sortBy && typeof report.sortBy === "object"
+            ? report.sortBy.order === "asc"
+              ? "asc"
+              : "desc"
+            : "desc";
+
+      const params = new URLSearchParams({
+        page: "1",
+        limit: "10000",
+        query: String(filters.search ?? filters.query ?? "").trim(),
+        status: String(filters.status || "all"),
+        createdFrom: String(filters.createdFrom || ""),
+        createdTo: String(filters.createdTo || ""),
+        updatedFrom: String(filters.updatedFrom || ""),
+        updatedTo: String(filters.updatedTo || ""),
+        sort: sortField,
+        dir: sortDir,
+      });
+
+      const createdByIds = getFilterValues(filters, ["createdBy"]);
+      const updatedByIds = getFilterValues(filters, ["updatedBy"]);
+
+      if (createdByIds.length) params.set("createdBy", createdByIds.join(","));
+      if (updatedByIds.length) params.set("updatedBy", updatedByIds.join(","));
+
+      if (normalizedModule === "productionitem") {
+        params.set("isProduction", "true");
+
+        // Same names the Production Item list page sends to the API
+        const groupIds = getFilterValues(filters, ["groupIds", "itemGroupIds"]);
+        if (groupIds.length) params.set("itemGroupIds", groupIds.join(","));
+
+        params.set(
+          "applicableForRestockLevel",
+          String(filters.restockFilter ?? "all"),
+        );
+
+        [
+          "restockLevelMin",
+          "restockLevelMax",
+          "closingBalanceFrom",
+          "closingBalanceTo",
+        ].forEach((key) => {
+          if (hasFilterValue(filters[key])) params.set(key, String(filters[key]));
+        });
       }
-    }
-    const sortList = Array.isArray(report.sortBy) ? report.sortBy : [];
-    const primarySort = sortList[0];
 
-    const sortField =
-      primarySort?.id ||
-      (report.sortBy && typeof report.sortBy === "object"
-        ? report.sortBy.field
-        : "") ||
-      "createdAt";
+      // Production filters
+      if (isProductionModule) {
+        const dateRange = getEffectiveProductionRange(filters);
+        params.set("productionDateFrom", dateRange.from);
+        params.set("productionDateTo", dateRange.to);
 
-    const sortDir =
-      primarySort !== undefined
-        ? primarySort.desc
-          ? "desc"
-          : "asc"
-        : report.sortBy && typeof report.sortBy === "object"
-          ? report.sortBy.order === "asc"
-            ? "asc"
-            : "desc"
-          : "desc";
+        appendList(params, "shiftIds", getFilterValues(filters, ["shiftIds", "shift"]));
+        appendList(params, "machineIds", getFilterValues(filters, ["machineIds", "machine"]));
+        appendList(params, "itemIds", getFilterValues(filters, ["itemIds", "item"]));
+        appendList(params, "departmentIds", getFilterValues(filters, ["departmentIds", "departments"]));
+        appendList(params, "staffIds", getFilterValues(filters, ["staffIds", "staff"]));
 
-    const params = new URLSearchParams({
-      page: "1",
-      limit: "10000",
-      query: String(filters.search ?? filters.query ?? "").trim(),
-      status: String(filters.status || "all"),
-      createdFrom: String(filters.createdFrom || ""),
-      createdTo: String(filters.createdTo || ""),
-      updatedFrom: String(filters.updatedFrom || ""),
-      updatedTo: String(filters.updatedTo || ""),
-      createdBy: String(filters.createdBy || ""),
-      updatedBy: String(filters.updatedBy || ""),
-      sort: sortField,
-      dir: sortDir,
-    });
+        if (hasFilterValue(filters.quantityMin)) params.set("quantityMin", String(filters.quantityMin));
+        if (hasFilterValue(filters.quantityMax)) params.set("quantityMax", String(filters.quantityMax));
+      }
 
-    // Production filters
-    if (normalizedModule === "production") {
-      const dateRange = getProductionDateRange(
-        filters.productionDateFilter?.preset || "all",
-        filters.productionDateFilter?.from,
-        filters.productionDateFilter?.to,
+      const response = await apiFetch(
+        `${moduleConfig.endpoint}?${params.toString()}`,
       );
 
-      params.set("productionDateFrom", dateRange.from);
-      params.set("productionDateTo", dateRange.to);
+      const result = await response.json();
 
-      ["shiftIds", "machineIds", "itemIds", "departmentIds", "staffIds"].forEach(
-        (key) => {
-          const values = Array.isArray(filters[key]) ? filters[key] : [];
-          values.forEach((value) => params.append(key, String(value)));
-        },
-      );
-    }
+      if (!response.ok || result.success === false) {
+        throw new Error(
+          result.message || `Failed to load ${moduleConfig.label} report data.`,
+        );
+      }
 
-    const response = await apiFetch(
-      `${moduleConfig.endpoint}?${params.toString()}`,
-    );
+      let rows = Array.isArray(result.data)
+        ? result.data
+        : Array.isArray(result.data?.rows)
+          ? result.data.rows
+          : Array.isArray(result.rows)
+            ? result.rows
+            : [];
 
-    const result = await response.json();
+      if (isProductionModule) {
+        rows = filterProductionRowsByDate(rows, filters);
 
-    if (!response.ok || result.success === false) {
-      throw new Error(
-        result.message || `Failed to load ${moduleConfig.label} report data.`,
-      );
-    }
+        // Sort Item name in ascending order (A-Z)
+        rows = [...rows].sort((a, b) =>
+          getProductionItemName(a).localeCompare(
+            getProductionItemName(b),
+            undefined,
+            { sensitivity: "base", numeric: true },
+          ),
+        );
+      }
 
-    let rows = Array.isArray(result.data)
-      ? result.data
-      : Array.isArray(result.data?.rows)
-        ? result.data.rows
-        : Array.isArray(result.rows)
-          ? result.rows
-          : [];
-
-    if (normalizedModule === "production") {
-      rows = filterProductionRowsByDate(
+      return {
         rows,
-        filters.productionDateFilter,
-      );
+        columns: resolveExportColumns(report, rows, moduleConfig, userLabels),
+        moduleConfig,
+      };
+    },
+    [userLabels],
+  );
 
-      // Sort Item name in ascending order (A-Z)
-      rows = [...rows].sort((a, b) =>
-        getProductionItemName(a).localeCompare(
-          getProductionItemName(b),
-          undefined,
-          {
-            sensitivity: "base",
-            numeric: true,
-          }
-        )
-      );
-    }
-    const resolvedColumns = resolveExportColumns(report, rows, moduleConfig);
-
-    return {
-      rows,
-      columns: resolvedColumns,
-      moduleConfig,
-    };
-  }, []);
   const getReportWithDynamicFilters = useCallback(
-    (report) => ({
-      ...report,
-      filterOptions: {
-        ...(report.filterOptions || {}),
-        ...(normalizeModuleName(report.moduleName) === "production"
-          ? {
-            productionDateFilter: productionDateFilters[report.id] || {
-              preset: "all",
-              from: "",
-              to: "",
-            },
-          }
-          : {}),
-      },
-    }),
+    (report) => {
+      const isProductionReport = PRODUCTION_MODULES.has(
+        normalizeModuleName(report.moduleName),
+      );
+      const dynamicDate = productionDateFilters[report.id];
+
+      if (!isProductionReport || !dynamicDate) return report;
+
+      return {
+        ...report,
+        filterOptions: {
+          ...(report.filterOptions || {}),
+          productionDateFilter: dynamicDate,
+        },
+      };
+    },
     [productionDateFilters],
   );
+
   const handleExportExcel = useCallback(
     async (report) => {
       if (!report?.id || exportingState.id) return;
 
       const toastId = `report-excel-${report.id}`;
-      const isProduction =
-        normalizeModuleName(report.moduleName) === "production";
       try {
         setExportingState({ id: report.id, type: "excel" });
 
@@ -1117,105 +1459,28 @@ const ReportsList = () => {
           userLabels,
         );
 
-        let worksheet;
+        // Same layout as the preview popup: one flat table, saved columns only.
+        const excelRows = rows.map((row) => {
+          const record = {};
 
-        if (isProduction) {
-          // Machine is displayed as a separate heading, not a table column.
-          const productionColumns = getProductionReportColumns(columns);
-
-          const groups = buildProductionGroups(rows);
-          const sheetRows = [];
-          const merges = [];
-
-          const columnCount = productionColumns.length;
-          const lastColumn = Math.max(columnCount - 1, 0);
-
-          groups.forEach((group) => {
-            // Machine heading
-            const headingRowIndex = sheetRows.length;
-
-            sheetRows.push([group.machine.heading]);
-
-            if (lastColumn > 0) {
-              merges.push({
-                s: { r: headingRowIndex, c: 0 },
-                e: { r: headingRowIndex, c: lastColumn },
-              });
-            }
-
-            // Table header
-            sheetRows.push(productionColumns.map((col) => col.label));
-
-            // Production records
-            group.rows.forEach((row) => {
-              sheetRows.push(
-                productionColumns.map((col) => col.getValue(row)),
-              );
-            });
-
-            // Item-wise totals
-            const totalText = group.totals
-              .map(
-                (total) =>
-                  `${Number(total.quantity.toFixed(3))} ${total.itemName} (${total.unitName})`,
-              )
-              .join(", ");
-
-            const totalRowIndex = sheetRows.length;
-
-            sheetRows.push([`Total: ${totalText}`]);
-
-            if (lastColumn > 0) {
-              merges.push({
-                s: { r: totalRowIndex, c: 0 },
-                e: { r: totalRowIndex, c: lastColumn },
-              });
-            }
-
-            // Empty row between machines
-            sheetRows.push([]);
+          columns.forEach((col) => {
+            record[col.label] = col.getValue(row);
           });
 
-          worksheet = XLSX.utils.aoa_to_sheet(sheetRows);
-          worksheet["!merges"] = merges;
+          return record;
+        });
 
-          worksheet["!cols"] = productionColumns.map((col, index) => {
-            const maxCellLength = sheetRows.reduce((maxLen, row) => {
-              return Math.max(
-                maxLen,
-                String(row?.[index] ?? "").length,
-              );
-            }, col.label.length);
+        const worksheet = XLSX.utils.json_to_sheet(excelRows);
 
-            return {
-              wch: Math.min(Math.max(maxCellLength + 4, 14), 40),
-            };
-          });
-        } else {
-          // Existing flat export for all other modules.
-          const excelRows = rows.map((row) => {
-            const record = {};
+        worksheet["!cols"] = columns.map((col) => {
+          const maxCellLength = excelRows.reduce(
+            (maxLen, item) =>
+              Math.max(maxLen, String(item[col.label] ?? "").length),
+            col.label.length,
+          );
 
-            columns.forEach((col) => {
-              record[col.label] = col.getValue(row);
-            });
-
-            return record;
-          });
-
-          worksheet = XLSX.utils.json_to_sheet(excelRows);
-
-          worksheet["!cols"] = columns.map((col) => {
-            const maxCellLength = excelRows.reduce((maxLen, item) => {
-              const len = String(item[col.label] ?? "").length;
-              return Math.max(maxLen, len);
-            }, col.label.length);
-
-            return {
-              wch: Math.min(Math.max(maxCellLength + 4, 14), 45),
-            };
-          });
-        }
+          return { wch: Math.min(Math.max(maxCellLength + 4, 14), 45) };
+        });
 
         const metaRows = [
           { Property: "Report Name", Value: report.name },
@@ -1228,44 +1493,25 @@ const ReportsList = () => {
               : "All records",
           },
           { Property: "Total Records", Value: rows.length },
-          {
-            Property: "Machine Groups",
-            Value: isProduction ? buildProductionGroups(rows).length : "-",
-          },
           { Property: "Generated At", Value: formatDateTime(new Date()) },
         ];
 
         const metaSheet = XLSX.utils.json_to_sheet(metaRows);
         metaSheet["!cols"] = [{ wch: 22 }, { wch: 80 }];
 
-        XLSX.utils.book_append_sheet(
-          workbook,
-          worksheet,
-          "Report Data",
-        );
-
-        XLSX.utils.book_append_sheet(
-          workbook,
-          metaSheet,
-          "Report Info",
-        );
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Report Data");
+        XLSX.utils.book_append_sheet(workbook, metaSheet, "Report Info");
 
         const dateTag = new Date().toISOString().slice(0, 10);
         const filename = `${sanitizeFilename(report.name)}_${dateTag}.xlsx`;
 
         XLSX.writeFile(workbook, filename);
 
-        showSuccess(
-          `Exported ${rows.length} record(s) to ${filename}.`,
-          toastId,
-        );
+        showSuccess(`Exported ${rows.length} record(s) to ${filename}.`, toastId);
       } catch (error) {
         console.error("REPORT EXCEL EXPORT ERROR:", error);
 
-        showError(
-          error?.message || "Failed to export Excel report.",
-          toastId,
-        );
+        showError(error?.message || "Failed to export Excel report.", toastId);
       } finally {
         setExportingState({ id: null, type: null });
       }
@@ -1278,9 +1524,6 @@ const ReportsList = () => {
       if (!report?.id || exportingState.id) return;
 
       const toastId = `report-pdf-${report.id}`;
-      const isProduction =
-        normalizeModuleName(report.moduleName) === "production";
-
       try {
         setExportingState({ id: report.id, type: "pdf" });
 
@@ -1319,90 +1562,19 @@ const ReportsList = () => {
             .join("")
           : `<span class="filter-pill">All records (no filters)</span>`;
 
-        let reportContentHtml = "";
+        const headerHtml = columns
+          .map((col) => `<th>${escapeHtml(col.label)}</th>`)
+          .join("");
 
-        if (isProduction) {
-          const productionColumns = getProductionReportColumns(columns);
+        const rowsHtml = rows
+          .map((row) => {
+            const cells = columns
+              .map((col) => `<td>${escapeHtml(col.getValue(row))}</td>`)
+              .join("");
 
-          const groups = buildProductionGroups(rows);
-
-          reportContentHtml = groups
-            .map((group) => {
-              const headerHtml = productionColumns
-                .map((col) => `<th>${escapeHtml(col.label)}</th>`)
-                .join("");
-
-              const rowsHtml = group.rows
-                .map((row) => {
-                  const cells = productionColumns
-                    .map(
-                      (col) =>
-                        `<td>${escapeHtml(col.getValue(row))}</td>`,
-                    )
-                    .join("");
-
-                  return `<tr>${cells}</tr>`;
-                })
-                .join("");
-
-              const totalText = group.totals
-                .map(
-                  (total) =>
-                    `${Number(total.quantity.toFixed(3))} ${escapeHtml(total.itemName)} (${escapeHtml(total.unitName)})`,
-                )
-                .join(", ");
-
-              return `
-              <section class="machine-section">
-                <h2 class="machine-heading">
-                  ${escapeHtml(group.machine.heading)}
-                </h2>
-
-                <table class="production-table">
-                  <thead>
-                    <tr>${headerHtml}</tr>
-                  </thead>
-                  <tbody>
-                    ${rowsHtml}
-                  </tbody>
-                </table>
-
-                <div class="machine-total">
-                  <strong>Total:</strong> ${totalText}
-                </div>
-              </section>
-            `;
-            })
-            .join("");
-        } else {
-          const headerHtml = columns
-            .map((col) => `<th>${escapeHtml(col.label)}</th>`)
-            .join("");
-
-          const rowsHtml = rows
-            .map((row) => {
-              const cells = columns
-                .map(
-                  (col) =>
-                    `<td>${escapeHtml(col.getValue(row))}</td>`,
-                )
-                .join("");
-
-              return `<tr>${cells}</tr>`;
-            })
-            .join("");
-
-          reportContentHtml = `
-          <table>
-            <thead>
-              <tr>${headerHtml}</tr>
-            </thead>
-            <tbody>
-              ${rowsHtml}
-            </tbody>
-          </table>
-        `;
-        }
+            return `<tr>${cells}</tr>`;
+          })
+          .join("");
 
         printWindow.document.write(`
         <!doctype html>
@@ -1515,49 +1687,9 @@ const ReportsList = () => {
                 break-inside: avoid;
               }
 
-              .machine-section {
-                margin-bottom: 24px;
-                break-inside: auto;
-              }
-
-              .machine-heading {
-                font-size: 15px;
-                font-weight: 700;
-                margin: 0;
-                padding: 9px 10px;
-                background: #f3f4f6;
-                border: 1px solid #9ca3af;
-                border-bottom: 2px solid #374151;
-              }
-
-              .machine-total {
-                padding: 10px;
-                border: 1px solid #d1d5db;
-                border-top: 0;
-                background: #f9fafb;
-                font-size: 11px;
-                line-height: 1.6;
-              }
-
-              .machine-total strong {
-                font-weight: 700;
-              }
-
               @media print {
                 body {
                   padding: 0;
-                }
-
-                .machine-section {
-                  page-break-inside: auto;
-                }
-
-                .machine-heading {
-                  break-after: avoid;
-                }
-
-                .machine-total {
-                  break-inside: avoid;
                 }
               }
             </style>
@@ -1579,10 +1711,6 @@ const ReportsList = () => {
 
               <div class="meta">
                 <div><strong>Total Records:</strong> ${rows.length}</div>
-                ${isProduction
-            ? `<div><strong>Total Machines:</strong> ${buildProductionGroups(rows).length}</div>`
-            : ""
-          }
                 <div>
                   <strong>Generated:</strong>
                   ${escapeHtml(formatDateTime(new Date()))}
@@ -1595,7 +1723,14 @@ const ReportsList = () => {
               ${filtersHtml}
             </div>
 
-            ${reportContentHtml}
+            <table>
+              <thead>
+                <tr>${headerHtml}</tr>
+              </thead>
+              <tbody>
+                ${rowsHtml}
+              </tbody>
+            </table>
 
             <script>
               window.onload = function () {
@@ -1618,10 +1753,7 @@ const ReportsList = () => {
       } catch (error) {
         console.error("REPORT PDF EXPORT ERROR:", error);
 
-        showError(
-          error?.message || "Failed to generate PDF report.",
-          toastId,
-        );
+        showError(error?.message || "Failed to generate PDF report.", toastId);
       } finally {
         setExportingState({ id: null, type: null });
       }
@@ -1633,37 +1765,17 @@ const ReportsList = () => {
     async (report) => {
       setPreviewReport(report);
       setPreviewOpen(true);
-      setPreviewData({
-        rows: [],
-        columns: [],
-        groups: [],
-        isProduction: false,
-        loading: true,
-        error: "",
-      });
+
+      setPreviewData({ rows: [], columns: [], loading: true, error: "" });
 
       try {
         const { rows, columns } = await fetchReportDataset(report);
 
-        const isProduction =
-          normalizeModuleName(report.moduleName) === "production";
-        const groups = isProduction
-          ? buildProductionGroups(rows)
-          : [];
-        setPreviewData({
-          rows,
-          columns,
-          groups,
-          isProduction,
-          loading: false,
-          error: "",
-        });
+        setPreviewData({ rows, columns, loading: false, error: "" });
       } catch (error) {
         setPreviewData({
           rows: [],
           columns: [],
-          groups: [],
-          isProduction: false,
           loading: false,
           error: error?.message || "Failed to preview report data.",
         });
@@ -1672,46 +1784,17 @@ const ReportsList = () => {
     [fetchReportDataset],
   );
 
-  // ===================================================
-  // UPDATE DEFAULT / PUBLIC FLAGS & DELETE
-  // ===================================================
-
-  const handleToggleTemplateFlag = useCallback(
-    async (report, field) => {
-      if (!report?.id || !report?.isOwner) return;
-
-      try {
-        const response = await apiFetch("/api/inventory/report", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: report.id,
-            [field]: !report[field],
-          }),
-        });
-
-        const result = await response.json();
-
-        if (!response.ok || !result.success) {
-          throw new Error(result.message || "Failed to update report template.");
-        }
-
-        await queryClient.invalidateQueries({ queryKey: ["saved-reports"] });
-        await queryClient.invalidateQueries({
-          queryKey: ["report-templates", report.moduleName],
-        });
-
-        showSuccess(
-          result.message || "Report template updated.",
-          "report-update",
-        );
-      } catch (error) {
-        console.error("REPORT TOGGLE ERROR:", error);
-        showError(error?.message || "Update failed.", "report-update");
-      }
-    },
-    [queryClient],
+  const previewBadges = useMemo(
+    () =>
+      previewReport
+        ? extractFilterBadges(previewReport.filterOptions, userLabels)
+        : EMPTY_ARRAY,
+    [previewReport, userLabels],
   );
+
+  // ===================================================
+  // DELETE
+  // ===================================================
 
   const handleConfirmDelete = useCallback(async () => {
     if (!reportToDelete?.id || deleting) return;
@@ -1747,96 +1830,110 @@ const ReportsList = () => {
     }
   }, [reportToDelete, deleting, queryClient]);
 
+  // ===================================================
+  // ROW ACTIONS
+  // ===================================================
+
   const renderRowActionItems = useCallback(
-    (item) => (
+    (item, { context = false } = {}) => (
       <>
-        <DropdownMenuItem
-          onClick={() => void handleOpenPreview(getReportWithDynamicFilters(item))}
-        >
-          <Eye className="size-4" />
-          <span>Preview Data</span>
-        </DropdownMenuItem>
-
-        <DropdownMenuItem
-          onClick={() => void handleExportExcel(getReportWithDynamicFilters(item))}
-        >
-          <FileSpreadsheet className="size-4" />
-          <span>Download Excel (.xlsx)</span>
-        </DropdownMenuItem>
-
-        <DropdownMenuItem onClick={() => void handleExportPdf(getReportWithDynamicFilters(item))}>
-          <FileText className="size-4" />
-          <span>Get PDF</span>
-        </DropdownMenuItem>
-
-        {item.isOwner && (
+        {context && isGroupedProductionReport(item) ? (
+          <DropdownMenuItem onClick={() => router.push(GROUPED_REPORT_URL)}>
+            <Eye className="size-4" />
+            <span>View Data</span>
+          </DropdownMenuItem>
+        ) : (
           <>
-            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={() =>
+                void handleOpenPreview(getReportWithDynamicFilters(item))
+              }
+            >
+              <Eye className="size-4" />
+              <span>Preview Data</span>
+            </DropdownMenuItem>
 
             <DropdownMenuItem
-              variant="destructive"
-              onClick={() => {
-                setReportToDelete(item);
-                setDeleteDialogOpen(true);
-              }}
+              onClick={() =>
+                void handleExportExcel(getReportWithDynamicFilters(item))
+              }
             >
-              <Trash2 className="size-4" />
-              <span>Delete</span>
+              <FileSpreadsheet className="size-4" />
+              <span>Download Excel (.xlsx)</span>
             </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onClick={() =>
+                void handleExportPdf(getReportWithDynamicFilters(item))
+              }
+            >
+              <FileText className="size-4" />
+              <span>Get PDF</span>
+            </DropdownMenuItem>
+
+            {item.isOwner && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => {
+                    setReportToDelete(item);
+                    setDeleteDialogOpen(true);
+                  }}
+                >
+                  <Trash2 className="size-4" />
+                  <span>Delete</span>
+                </DropdownMenuItem>
+              </>
+            )}
           </>
         )}
       </>
     ),
     [
+      router,
       handleExportExcel,
       handleExportPdf,
       handleOpenPreview,
       getReportWithDynamicFilters,
     ],
   );
+
   const columns = useMemo(
     () => [
       {
         accessorKey: "name",
         id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Report Name" column={column} visibility />
-        ),
-        meta: {
-          headerTitle: "Report Name",
-          skeleton: <Skeleton className="h-7 w-50" />,
-        },
+        header: sortHeader("Report Name"),
+        meta: textMeta("Report Name", "h-7 w-50"),
         cell: ({ row }) => {
           const item = row.original;
-          const isProtected = row.original.isProtected;
+          const isProtected = item.isProtected;
           return (
             <div className="min-w-[250px] max-w-[500px] whitespace-normal">
               <button
                 type="button"
                 onClick={() => {
-                  if (
-                    item.name?.trim().toLowerCase() ===
-                    "production data grouped by machine"
-                  ) {
-                    router.push("/production-report/production-group");
+                  if (isGroupedProductionReport(item)) {
+                    router.push(GROUPED_REPORT_URL);
                     return;
                   }
 
                   void handleOpenPreview(getReportWithDynamicFilters(item));
                 }}
-                className="flex items-center gap-1.5 text-left font-medium text-foreground hover:text-primary hover:underline"
+                className="flex items-center gap-1.5 text-left font-medium text-foreground hover:text-primary hover:underline hover:cursor-pointer"
               >
                 <span>{item.name}</span>
                 {item.isDefault && (
                   <Star className="size-3.5 shrink-0 fill-amber-500 text-amber-500" />
                 )}
               </button>
-              {isProtected &&
+              {isProtected && (
                 <Badge variant="outline">
                   <ShieldAlert className="text-destructive" />
-                  predefine
+                  Built-in Report
                 </Badge>
-              }
+              )}
               {item.description && (
                 <p
                   className="truncate text-xs text-muted-foreground"
@@ -1854,13 +1951,8 @@ const ReportsList = () => {
       {
         accessorKey: "moduleName",
         id: "moduleName",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Module" column={column} visibility />
-        ),
-        meta: {
-          headerTitle: "Module",
-          skeleton: <Skeleton className="h-7 w-24" />,
-        },
+        header: sortHeader("Module"),
+        meta: textMeta("Module"),
         cell: ({ row }) => (
           <Badge variant="primary" appearance="light" size="sm">
             {row.original.moduleName}
@@ -1871,17 +1963,8 @@ const ReportsList = () => {
       {
         id: "filterOptions",
         accessorFn: (row) => JSON.stringify(row.filterOptions || {}),
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Saved Filter Options"
-            column={column}
-            visibility
-          />
-        ),
-        meta: {
-          headerTitle: "Saved Filter Options",
-          skeleton: <Skeleton className="h-7 w-52" />,
-        },
+        header: sortHeader("Saved Filter Options"),
+        meta: textMeta("Saved Filter Options", "h-7 w-52"),
         cell: ({ row }) => {
           const badges = extractFilterBadges(
             row.original.filterOptions,
@@ -1917,53 +2000,19 @@ const ReportsList = () => {
         size: 320,
         enableSorting: false,
       },
-      //   {
-      //     accessorKey: "isPublic",
-      //     id: "isPublic",
-      //     header: ({ column }) => (
-      //       <DataGridColumnHeader title="Visibility" column={column} visibility />
-      //     ),
-      //     meta: {
-      //       headerTitle: "Visibility",
-      //       skeleton: <Skeleton className="h-7 w-24" />,
-      //     },
-      //     cell: ({ row }) =>
-      //       row.original.isPublic ? (
-      //         <Badge variant="secondary" size="sm" className="gap-1">
-      //           <Globe className="size-3" />
-      //           Public
-      //         </Badge>
-      //       ) : (
-      //         <Badge variant="outline" size="sm" className="gap-1">
-      //           <Lock className="size-3" />
-      //           Personal
-      //         </Badge>
-      //       ),
-      //     size: 120,
-      //   },
       {
         accessorKey: "createdAt",
         id: "createdAt",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Created Date" column={column} visibility />
-        ),
-        meta: {
-          headerTitle: "Created Date",
-          skeleton: <Skeleton className="h-7 w-24" />,
-        },
+        header: sortHeader("Created Date"),
+        meta: textMeta("Created Date"),
         cell: ({ row }) => formatDate(row.original.createdAt),
         size: 140,
       },
       {
         accessorKey: "createdByName",
         id: "createdByName",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Created By" column={column} visibility />
-        ),
-        meta: {
-          headerTitle: "Created By",
-          skeleton: <Skeleton className="h-7 w-28" />,
-        },
+        header: sortHeader("Created By"),
+        meta: textMeta("Created By", "h-7 w-28"),
         cell: ({ row }) => (
           <span className="text-sm">{row.original.createdByName || "-"}</span>
         ),
@@ -1972,26 +2021,16 @@ const ReportsList = () => {
       {
         accessorKey: "updatedAt",
         id: "updatedAt",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Updated Date" column={column} visibility />
-        ),
-        meta: {
-          headerTitle: "Updated Date",
-          skeleton: <Skeleton className="h-7 w-24" />,
-        },
+        header: sortHeader("Updated Date"),
+        meta: textMeta("Updated Date"),
         cell: ({ row }) => formatDate(row.original.updatedAt),
         size: 140,
       },
       {
         accessorKey: "updatedByName",
         id: "updatedByName",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="updated By" column={column} visibility />
-        ),
-        meta: {
-          headerTitle: "updated By",
-          skeleton: <Skeleton className="h-7 w-28" />,
-        },
+        header: sortHeader("Updated By"),
+        meta: textMeta("Updated By", "h-7 w-28"),
         cell: ({ row }) => (
           <span className="text-sm">{row.original.updatedByName || "-"}</span>
         ),
@@ -2006,10 +2045,6 @@ const ReportsList = () => {
         cell: ({ row }) => {
           const item = row.original;
 
-          const isGroupedProductionReport =
-            item.name?.trim().toLowerCase() ===
-            "production data grouped by machine";
-
           const isExportingExcel =
             exportingState.id === item.id && exportingState.type === "excel";
 
@@ -2020,15 +2055,13 @@ const ReportsList = () => {
 
           return (
             <div className="flex flex-wrap items-center gap-1.5">
-              {isGroupedProductionReport ? (
+              {isGroupedProductionReport(item) ? (
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
                   className="gap-1.5"
-                  onClick={() =>
-                    router.push("/production-report/production-group")
-                  }
+                  onClick={() => router.push(GROUPED_REPORT_URL)}
                 >
                   <Eye className="size-3.5" />
                   <span>View Data</span>
@@ -2045,9 +2078,7 @@ const ReportsList = () => {
                         className="gap-1.5 border-emerald-500/30 bg-emerald-500/5 text-emerald-700 hover:bg-emerald-500/15 hover:text-emerald-800 dark:text-emerald-400"
                         disabled={Boolean(exportingState.id)}
                         onClick={() =>
-                          void handleExportExcel(
-                            getReportWithDynamicFilters(item)
-                          )
+                          void handleExportExcel(getReportWithDynamicFilters(item))
                         }
                       >
                         {isExportingExcel ? (
@@ -2073,9 +2104,7 @@ const ReportsList = () => {
                         className="gap-1.5 border-rose-500/30 bg-rose-500/5 text-rose-700 hover:bg-rose-500/15 hover:text-rose-800 dark:text-rose-400"
                         disabled={Boolean(exportingState.id)}
                         onClick={() =>
-                          void handleExportPdf(
-                            getReportWithDynamicFilters(item)
-                          )
+                          void handleExportPdf(getReportWithDynamicFilters(item))
                         }
                       >
                         {isExportingPdf ? (
@@ -2121,11 +2150,11 @@ const ReportsList = () => {
       exportingState,
       renderRowActionItems,
       userLabels,
-      productionDateFilters,
       getReportWithDynamicFilters,
       handleOpenPreview,
       handleExportExcel,
       handleExportPdf,
+      router,
     ],
   );
 
@@ -2154,16 +2183,9 @@ const ReportsList = () => {
     manualFiltering: true,
   });
 
-  // ===================================================
-  // TOOLBAR
-  // ===================================================
   // Right-click on a body row -> open the same actions menu at the cursor
-  const hasRowActions = handleExportExcel || handleExportPdf || handleOpenPreview || handleToggleTemplateFlag;
-
   const handleRowContextMenu = useCallback(
     (event) => {
-      if (!hasRowActions) return;
-
       // Only react to body rows. Header right-click keeps the browser default.
       const tr = event.target.closest("tbody tr");
       if (!tr) return;
@@ -2175,8 +2197,13 @@ const ReportsList = () => {
       event.preventDefault();
       setContextMenu({ x: event.clientX, y: event.clientY, item });
     },
-    [hasRowActions, paginatedReports],
+    [paginatedReports],
   );
+
+  // ===================================================
+  // TOOLBAR
+  // ===================================================
+
   const renderToolbar = () => (
     <CardHeader className="flex-col flex-wrap items-stretch gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
@@ -2188,7 +2215,7 @@ const ReportsList = () => {
             value={searchInput}
             onChange={(event) => {
               setSearchInput(event.target.value);
-              setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+              setPagination(resetPageIndex);
             }}
             className="w-full pl-9 pr-9"
             autoComplete="off"
@@ -2200,7 +2227,7 @@ const ReportsList = () => {
               className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
               onClick={() => {
                 setSearchInput("");
-                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+                setPagination(resetPageIndex);
               }}
             >
               <X className="size-4" />
@@ -2231,10 +2258,10 @@ const ReportsList = () => {
           value={moduleFilter}
           onValueChange={(value) => {
             setModuleFilter(value);
-            setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+            setPagination(resetPageIndex);
           }}
         >
-          <SelectTrigger className="w-[160px]">
+          <SelectTrigger className="w-[160px] hover:cursor-pointer">
             <SelectValue placeholder="All Modules" />
           </SelectTrigger>
           <SelectContent>
@@ -2256,18 +2283,6 @@ const ReportsList = () => {
             </Button>
           }
         />
-
-        {/* <Button
-          type="button"
-          variant="outline"
-          disabled={isFetching}
-          onClick={() => void refetch()}
-        >
-          <RefreshCw
-            className={`size-4 ${isFetching ? "animate-spin" : ""}`}
-          />
-          Refresh
-        </Button> */}
       </div>
     </CardHeader>
   );
@@ -2275,6 +2290,12 @@ const ReportsList = () => {
   // ===================================================
   // RENDER
   // ===================================================
+
+  const previewActionsDisabled =
+    previewData.loading ||
+    Boolean(previewData.error) ||
+    previewData.rows.length === 0 ||
+    Boolean(exportingState.id);
 
   return (
     <>
@@ -2295,7 +2316,10 @@ const ReportsList = () => {
           {renderToolbar()}
 
           <CardTable>
-            <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
+            <ScrollArea
+              className="w-full whitespace-nowrap rounded-md"
+              onContextMenu={handleRowContextMenu}
+            >
               <DataGridTable />
               <ScrollBar
                 orientation="horizontal"
@@ -2313,6 +2337,7 @@ const ReportsList = () => {
           </CardFooter>
         </Card>
       </DataGrid>
+
       {/* Right-click row menu */}
       {contextMenu && (
         <DropdownMenu
@@ -2337,157 +2362,116 @@ const ReportsList = () => {
             className="min-w-44"
             onCloseAutoFocus={(event) => event.preventDefault()}
           >
-            {renderRowActionItems(contextMenu.item)}
+            {renderRowActionItems(contextMenu.item, { context: true })}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+
       {/* PREVIEW REPORT DATA DIALOG */}
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-        <DialogContent className="max-w-[1200px] max-h-[90vh]">
-          <DialogHeader>
-            <DialogTitle>
-              {previewReport?.name || "Report Preview"}
-            </DialogTitle>
-
-            <DialogDescription>
-              {previewReport?.description || previewReport?.moduleName}
-            </DialogDescription>
+        <DialogContent className="w-[95vw] max-w-[1000px] max-h-[90vh] flex flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="shrink-0 border-b border-border px-6 py-4 mb-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+              <div>
+                <DialogTitle className="flex items-center gap-2 text-base">
+                  <span>{previewReport?.name || "Report Preview"}</span>
+                  {previewReport?.moduleName && (
+                    <Badge variant="primary" appearance="light" size="sm">
+                      {previewReport.moduleName}
+                    </Badge>
+                  )}
+                </DialogTitle>
+                <DialogDescription className="mt-1 text-xs">
+                  {previewReport?.description ||
+                    "Live dataset generated using this saved report's filter options and columns."}
+                </DialogDescription>
+              </div>
+              {!previewData.loading && !previewData.error && (
+                <Badge variant="secondary" size="sm">
+                  {previewData.rows.length}{" "}
+                  {previewData.rows.length === 1 ? "record" : "records"}
+                </Badge>
+              )}
+            </div>
           </DialogHeader>
 
-          <DialogBody className="max-h-[70vh] overflow-auto">
+          <DialogBody className="grow min-h-0 overflow-hidden p-6 space-y-4">
+            {previewReport && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs">
+                <span className="font-medium text-muted-foreground mr-1">
+                  Filters:
+                </span>
+                {previewBadges.length > 0 ? (
+                  previewBadges.map((badge) => (
+                    <Badge
+                      key={badge}
+                      variant="outline"
+                      size="xs"
+                      className="bg-background font-normal"
+                    >
+                      {badge}
+                    </Badge>
+                  ))
+                ) : (
+                  <span className="text-muted-foreground">
+                    All records (no filters)
+                  </span>
+                )}
+              </div>
+            )}
+
             {previewData.loading ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="size-6 animate-spin" />
-                <span className="ml-2">Loading report data...</span>
+              <div className="flex h-48 items-center justify-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+                <span>Loading report data...</span>
               </div>
             ) : previewData.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>{previewData.error}</AlertTitle>
-              </Alert>
-            ) : !previewData.rows.length ? (
-              <div className="py-12 text-center text-muted-foreground">
-                No records matched this report's filters.
+              <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+                {previewData.error}
+              </div>
+            ) : previewData.rows.length === 0 ? (
+              <div className="flex h-48 items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
+                No records match this report&apos;s saved filter options.
               </div>
             ) : (
-              <>
-                {previewData.isProduction ? (
-                  <div className="space-y-6">
-                    {previewData.groups.map((group, groupIndex) => {
-                      const productionColumns =
-                        getProductionReportColumns(previewData.columns);
-
-                      return (
-                        <section
-                          key={`${group.machine.heading}-${groupIndex}`}
-                          className="overflow-hidden rounded-md border"
+              <ScrollArea className="h-[46vh] rounded-md border border-border">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 bg-muted">
+                    <tr className="border-b border-border">
+                      {previewData.columns.map((col) => (
+                        <th
+                          key={col.id}
+                          className="whitespace-nowrap px-3 py-2.5 font-semibold text-foreground"
                         >
-                          {/* Machine heading */}
-                          <div className="border-b-2 bg-muted px-4 py-3">
-                            <h3 className="text-base font-semibold">
-                              {group.machine.heading}
-                            </h3>
-                          </div>
-
-                          {/* Production records */}
-                          <ScrollArea className="w-full">
-                            <table className="w-full min-w-[850px] border-collapse text-sm">
-                              <thead>
-                                <tr className="bg-muted/50">
-                                  {productionColumns.map((col) => (
-                                    <th
-                                      key={col.id}
-                                      className="border-b px-3 py-2 text-left font-semibold"
-                                    >
-                                      {col.label}
-                                    </th>
-                                  ))}
-                                </tr>
-                              </thead>
-
-                              <tbody>
-                                {group.rows.map((row, rowIndex) => (
-                                  <tr
-                                    key={row.id || rowIndex}
-                                    className="even:bg-muted/20"
-                                  >
-                                    {productionColumns.map((col) => (
-                                      <td
-                                        key={col.id}
-                                        className="border-b px-3 py-2 align-top"
-                                      >
-                                        {formatGenericValue(col.getValue(row))}
-                                      </td>
-                                    ))}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                            <ScrollBar orientation="horizontal" />
-                          </ScrollArea>
-
-                          {/* Machine totals */}
-                          <div className="border-t bg-muted/30 px-4 py-3">
-                            <div className="text-sm leading-6">
-                              <strong>Total: </strong>
-
-                              {group.totals.map((total, index) => (
-                                <span key={`${total.itemName}-${total.unitName}`}>
-                                  {index > 0 && ", "}
-                                  {Number(total.quantity.toFixed(3))}{" "}
-                                  {total.itemName} ({total.unitName})
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        </section>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <ScrollArea className="w-full">
-                    <table className="w-full border-collapse text-sm">
-                      <thead>
-                        <tr className="bg-muted">
-                          {previewData.columns.map((col) => (
-                            <th
-                              key={col.id}
-                              className="border px-3 py-2 text-left"
-                            >
-                              {col.label}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-
-                      <tbody>
-                        {previewData.rows.map((row, rowIndex) => (
-                          <tr key={row.id || rowIndex}>
-                            {previewData.columns.map((col) => (
-                              <td
-                                key={col.id}
-                                className="border px-3 py-2"
-                              >
-                                {formatGenericValue(col.getValue(row))}
-                              </td>
-                            ))}
-                          </tr>
+                          {col.label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {previewData.rows.map((row, idx) => (
+                      <tr
+                        key={row.id || idx}
+                        className="border-b border-border/60 last:border-0 hover:bg-muted/30"
+                      >
+                        {previewData.columns.map((col) => (
+                          <td
+                            key={col.id}
+                            className="whitespace-nowrap px-3 py-2 text-foreground"
+                          >
+                            {col.getValue(row)}
+                          </td>
                         ))}
-                      </tbody>
-                    </table>
-                    <ScrollBar orientation="horizontal" />
-                  </ScrollArea>
-                )}
-              </>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <ScrollBar orientation="horizontal" />
+              </ScrollArea>
             )}
           </DialogBody>
 
-          <DialogFooter>
-            <div className="mr-auto text-sm text-muted-foreground">
-              Total Records: {previewData.rows.length}
-              {previewData.isProduction &&
-                ` | Total Machines: ${previewData.groups.length}`}
-            </div>
-
+          <DialogFooter className="shrink-0 gap-2 border-t border-border px-6 py-3.5 pt-3.5">
             <Button
               type="button"
               variant="outline"
@@ -2495,6 +2479,30 @@ const ReportsList = () => {
             >
               Close
             </Button>
+
+            {previewReport && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-1.5 border-emerald-500/30 bg-emerald-500/5 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400"
+                  disabled={previewActionsDisabled}
+                  onClick={() => void handleExportExcel(previewReport)}
+                >
+                  <FileSpreadsheet className="size-4" />
+                  Download Excel
+                </Button>
+
+                <Button
+                  type="button"
+                  disabled={previewActionsDisabled}
+                  onClick={() => void handleExportPdf(previewReport)}
+                >
+                  <FileText className="size-4" />
+                  Get PDF
+                </Button>
+              </>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -2520,22 +2528,26 @@ const ReportsList = () => {
             </DialogDescription>
           </DialogHeader>
 
-          <DialogFooter className="gap-2">
+          <DialogFooter>
             <Button
               type="button"
               variant="outline"
               disabled={deleting}
-              onClick={() => setDeleteDialogOpen(false)}
+              onClick={() => {
+                setDeleteDialogOpen(false);
+                setReportToDelete(null);
+              }}
             >
               Cancel
             </Button>
+
             <Button
               type="button"
               variant="destructive"
               disabled={deleting}
               onClick={() => void handleConfirmDelete()}
             >
-              <Trash2 className="size-4" />
+              {deleting && <Loader2 className="mr-2 size-4 animate-spin" />}
               {deleting ? "Deleting..." : "Delete"}
             </Button>
           </DialogFooter>

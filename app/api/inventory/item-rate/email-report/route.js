@@ -81,6 +81,43 @@ function normalizeRecipients(input) {
   ];
 }
 
+function normalizeMultiValues(input) {
+  const list = Array.isArray(input)
+    ? input
+    : String(input ?? "").split(",");
+
+  return [
+    ...new Set(
+      list
+        .map((value) => String(value ?? "").trim())
+        .filter((value) => value && value.toLowerCase() !== "all"),
+    ),
+  ];
+}
+
+function parseCustomFields(value) {
+  if (!value) return {};
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function formatCustomFieldValue(value) {
+  if (value === null || value === undefined || value === "") return "-";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.join(", ") || "-";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
 function getUnitName(unit) {
   if (!unit) return "";
 
@@ -132,6 +169,8 @@ export async function POST(request) {
       attachExcel = true,
       selectedIds = [],
       filters = {},
+      visibleColumns,
+      columnLabels = {},
     } = body;
 
     const recipientEmails = normalizeRecipients(
@@ -178,8 +217,17 @@ export async function POST(request) {
       return badRequest("attachExcel must be true or false.");
     }
 
+    if (visibleColumns !== undefined && !Array.isArray(visibleColumns)) {
+      return badRequest("visibleColumns must be an array.");
+    }
+
     // 3. Read filters
     const query = String(filters?.query ?? "").trim();
+    const createdByIds = normalizeMultiValues(filters?.createdBy);
+    const updatedByIds = normalizeMultiValues(filters?.updatedBy);
+    const groupIds = normalizeMultiValues(filters?.groupIds);
+    const rateMin = filters?.rateMin;
+    const rateMax = filters?.rateMax;
 
     const createdFrom = parseDate(
       filters?.createdFrom,
@@ -202,7 +250,7 @@ export async function POST(request) {
     );
 
     const applicableFromDateFrom = parseDate(
-      filters?.applicableFromDateFrom,
+      filters?.applicableFromDateFrom || filters?.applicableFromDate,
       "applicableFromDateFrom",
     );
 
@@ -212,7 +260,7 @@ export async function POST(request) {
     );
 
     const applicableToDateFrom = parseDate(
-      filters?.applicableToDateFrom,
+      filters?.applicableToDateFrom || filters?.applicableToDate,
       "applicableToDateFrom",
     );
 
@@ -386,6 +434,36 @@ export async function POST(request) {
       };
     }
 
+    if (createdByIds.length === 1) {
+      where.createby = createdByIds[0];
+    } else if (createdByIds.length > 1) {
+      where.createby = { in: createdByIds };
+    }
+
+    if (updatedByIds.length === 1) {
+      where.updateby = updatedByIds[0];
+    } else if (updatedByIds.length > 1) {
+      where.updateby = { in: updatedByIds };
+    }
+
+    if (groupIds.length > 0) {
+      where.ItemGroupid = { in: groupIds };
+    }
+
+    if (
+      (rateMin !== undefined && rateMin !== "" && rateMin !== null) ||
+      (rateMax !== undefined && rateMax !== "" && rateMax !== null)
+    ) {
+      where.Rate = {
+        ...(rateMin !== undefined && rateMin !== "" && rateMin !== null
+          ? { gte: Number(rateMin) }
+          : {}),
+        ...(rateMax !== undefined && rateMax !== "" && rateMax !== null
+          ? { lte: Number(rateMax) }
+          : {}),
+      };
+    }
+
     if (createdFrom || createdTo) {
       where.createdAt = {
         ...(createdFrom ? { gte: createdFrom } : {}),
@@ -439,6 +517,7 @@ export async function POST(request) {
         Rate: true,
         Unitid: true,
         Comments: true,
+        customFields: true,
         createby: true,
         updateby: true,
         createdAt: true,
@@ -462,13 +541,14 @@ export async function POST(request) {
       groups,
       items,
       brands,
+      conditions,
       units,
       users,
     ] = await Promise.all([
       prisma.itemGroup.findMany({
         where: {
           id: {
-            in: [...new Set(itemRates.map((row) => row.ItemGroupid))],
+            in: [...new Set(itemRates.map((row) => row.ItemGroupid).filter(Boolean))],
           },
         },
         select: {
@@ -480,7 +560,7 @@ export async function POST(request) {
       prisma.itemMaster.findMany({
         where: {
           id: {
-            in: [...new Set(itemRates.map((row) => row.ItemMasterid))],
+            in: [...new Set(itemRates.map((row) => row.ItemMasterid).filter(Boolean))],
           },
         },
         select: {
@@ -494,7 +574,7 @@ export async function POST(request) {
           id: {
             in: [
               ...new Set(
-                itemRates.map((row) => row.BrandManufacturerid),
+                itemRates.map((row) => row.BrandManufacturerid).filter(Boolean),
               ),
             ],
           },
@@ -506,10 +586,22 @@ export async function POST(request) {
         },
       }),
 
+      prisma.ptoductType.findMany({
+        where: {
+          id: {
+            in: [...new Set(itemRates.map((row) => row.ItemConditionid).filter(Boolean))],
+          },
+        },
+        select: {
+          id: true,
+          ProductType: true,
+        },
+      }),
+
       prisma.unit.findMany({
         where: {
           id: {
-            in: [...new Set(itemRates.map((row) => row.Unitid))],
+            in: [...new Set(itemRates.map((row) => row.Unitid).filter(Boolean))],
           },
         },
         select: {
@@ -537,6 +629,10 @@ export async function POST(request) {
         },
       }),
     ]);
+
+    const conditionMap = new Map(
+      conditions.map((c) => [c.id, c.ProductType ?? ""]),
+    );
 
     const groupMap = new Map(
       groups.map((group) => [
@@ -579,56 +675,120 @@ export async function POST(request) {
       ItemName: itemMap.get(row.ItemMasterid) || "",
       BrandManufacturerName:
         brandMap.get(row.BrandManufacturerid) || "",
-      ItemConditionName: row.ItemConditionid || "",
+      ItemConditionName:
+        conditionMap.get(row.ItemConditionid) || row.ItemConditionid || "",
       UnitName: unitMap.get(row.Unitid) || "",
       CreatedByName: userMap.get(row.createby) || "",
       UpdatedByName: userMap.get(row.updateby) || "",
     }));
+
+    const columnDefs = {
+      id: { label: "ID", width: 22, value: (row) => row.id ?? "" },
+      ItemGroupid: { label: "Item Group", width: 25, value: (row) => row.GroupName || "-" },
+      ItemMasterid: { label: "Item Name", width: 28, value: (row) => row.ItemName || "-" },
+      BrandManufacturerid: {
+        label: "Brand / Manufacturer",
+        width: 28,
+        value: (row) => row.BrandManufacturerName || "-",
+      },
+      ItemConditionid: {
+        label: "Item Condition",
+        width: 22,
+        value: (row) => row.ItemConditionName || "-",
+      },
+      ApplicableFromDate: {
+        label: "Applicable From",
+        width: 18,
+        value: (row) => formatDateOnly(row.ApplicableFromDate),
+      },
+      ApplicableToDate: {
+        label: "Applicable To",
+        width: 18,
+        value: (row) => formatDateOnly(row.ApplicableToDate),
+      },
+      Rate: { label: "Rate", width: 14, value: (row) => row.Rate ?? "" },
+      Unitid: { label: "Unit", width: 22, value: (row) => row.UnitName || "-" },
+      Comments: { label: "Comments", width: 35, value: (row) => row.Comments ?? "" },
+      createdAt: { label: "Created Date", width: 22, value: (row) => formatDate(row.createdAt) },
+      createby: { label: "Created By", width: 22, value: (row) => row.CreatedByName || "-" },
+      createdByName: { label: "Created By", width: 22, value: (row) => row.CreatedByName || "-" },
+      updatedAt: { label: "Updated Date", width: 22, value: (row) => formatDate(row.updatedAt) },
+      updateby: { label: "Updated By", width: 22, value: (row) => row.UpdatedByName || "-" },
+      updatedByName: { label: "Updated By", width: 22, value: (row) => row.UpdatedByName || "-" },
+    };
+
+    const defaultColumnIds = [
+      "id",
+      "ItemGroupid",
+      "ItemMasterid",
+      "BrandManufacturerid",
+      "ItemConditionid",
+      "ApplicableFromDate",
+      "ApplicableToDate",
+      "Rate",
+      "Unitid",
+      "Comments",
+      "createdAt",
+      "createby",
+      "updatedAt",
+      "updateby",
+    ];
+
+    const requestedColumnIds = Array.isArray(visibleColumns)
+      ? [...new Set(visibleColumns)]
+      : defaultColumnIds;
+
+    const exportColumns = requestedColumnIds
+      .filter(
+        (colId) =>
+          typeof colId === "string" && colId !== "select" && colId !== "actions",
+      )
+      .map((colId) => {
+        if (colId.startsWith("customFields.")) {
+          const cfKey = colId.slice("customFields.".length);
+          return {
+            id: colId,
+            label: columnLabels?.[colId] || cfKey,
+            width: 22,
+            value: (row) =>
+              formatCustomFieldValue(parseCustomFields(row.customFields)[cfKey]),
+          };
+        }
+        const def = columnDefs[colId];
+        if (!def) return null;
+        return {
+          id: colId,
+          label: columnLabels?.[colId] || def.label,
+          width: def.width,
+          value: def.value,
+        };
+      })
+      .filter(Boolean);
+
+    if (attachExcel && exportColumns.length === 0) {
+      return badRequest("Please select at least one column to export.");
+    }
 
     // 7. Generate Excel attachment
     let attachments = [];
     let fileName = null;
 
     if (attachExcel) {
-      const rows = reportRows.map((row) => ({
-        ID: row.id,
-        "Item Group": row.GroupName,
-        "Item Name": row.ItemName,
-        "Brand / Manufacturer": row.BrandManufacturerName,
-        "Item Condition": row.ItemConditionName,
-        "Applicable From": formatDateOnly(
-          row.ApplicableFromDate,
-        ),
-        "Applicable To": formatDateOnly(
-          row.ApplicableToDate,
-        ),
-        Rate: row.Rate ?? "",
-        Unit: row.UnitName,
-        Comments: row.Comments ?? "",
-        "Created By": row.CreatedByName,
-        "Updated By": row.UpdatedByName,
-        "Created Date": formatDate(row.createdAt),
-        "Updated Date": formatDate(row.updatedAt),
+      const rows = reportRows.map((row) => {
+        const record = {};
+        exportColumns.forEach((col) => {
+          record[col.label] = col.value(row);
+        });
+        return record;
+      });
+
+      const worksheet = XLSX.utils.json_to_sheet(rows, {
+        header: exportColumns.map((col) => col.label),
+      });
+
+      worksheet["!cols"] = exportColumns.map((col) => ({
+        wch: col.width || 20,
       }));
-
-      const worksheet = XLSX.utils.json_to_sheet(rows);
-
-      worksheet["!cols"] = [
-        { wch: 38 },
-        { wch: 25 },
-        { wch: 30 },
-        { wch: 30 },
-        { wch: 22 },
-        { wch: 18 },
-        { wch: 18 },
-        { wch: 14 },
-        { wch: 22 },
-        { wch: 40 },
-        { wch: 22 },
-        { wch: 22 },
-        { wch: 24 },
-        { wch: 24 },
-      ];
 
       const workbook = XLSX.utils.book_new();
 

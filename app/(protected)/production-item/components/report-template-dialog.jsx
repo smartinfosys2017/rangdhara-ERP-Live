@@ -6,10 +6,7 @@ import {
   BookmarkPlus,
   Columns3,
   Filter,
-  Globe,
-  Lock,
   Save,
-  Star,
 } from "lucide-react";
 import { toast } from "sonner";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
@@ -29,7 +26,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
 const showSuccessToast = (message) => {
@@ -72,17 +68,51 @@ const formatDateRangeText = (from, to) => {
   return "";
 };
 
+// Accepts an array, a single value, "" or "all" (older saved templates)
+const toList = (value) => {
+  const ignoredValues = new Set([
+    "",
+    "all",
+    "undefined",
+    "null",
+    "none",
+  ]);
+
+  const values = Array.isArray(value)
+    ? value
+    : value !== undefined && value !== null
+      ? [value]
+      : [];
+
+  return [
+    ...new Set(
+      values
+        .map((item) => String(item).trim())
+        .filter((item) => !ignoredValues.has(item.toLowerCase())),
+    ),
+  ];
+};
+
+const joinLabels = (ids, labels = {}) =>
+  toList(ids)
+    .map((id) => labels[id] || id)
+    .join(", ");
+
+const hasValue = (value) =>
+  value !== undefined && value !== null && value !== "";
+
 export default function ReportTemplateDialog({
   open,
   onOpenChange,
   moduleName = "Production Item",
-  isProduction = false,
+  isProduction = true,
   filterOptions = {},
   columns = [],
   columnLabels = {},
   sortBy = [],
   activeTemplate = null,
   userLabels = {},
+  filterLabels = {},
   onSaved,
 }) {
   const canUpdateExisting = Boolean(activeTemplate?.id && activeTemplate?.isOwner);
@@ -125,47 +155,66 @@ export default function ReportTemplateDialog({
 
   const activeFilterBadges = useMemo(() => {
     const badges = [];
+
     const search = String(filterOptions?.search ?? filterOptions?.query ?? "").trim();
+    if (search) badges.push(`Search: "${search}"`);
+
     const status = String(filterOptions?.status ?? "all").toLowerCase();
-    const createdRange = formatDateRangeText(
-      filterOptions?.createdFrom,
-      filterOptions?.createdTo,
-    );
-    const updatedRange = formatDateRangeText(
-      filterOptions?.updatedFrom,
-      filterOptions?.updatedTo,
-    );
-
-    if (search) {
-      badges.push(`Search: "${search}"`);
-    }
-
     if (status && status !== "all") {
       badges.push(`Status: ${status === "active" ? "Active" : "Inactive"}`);
     }
 
-    if (createdRange) {
-      badges.push(`Created: ${createdRange}`);
-    }
-
-    if (filterOptions?.createdBy) {
+    if (toList(filterOptions?.groupIds).length) {
       badges.push(
-        `Created By: ${userLabels[filterOptions.createdBy] || filterOptions.createdBy}`,
+        `Item Group: ${joinLabels(filterOptions.groupIds, filterLabels.groupIds)}`,
       );
     }
 
-    if (updatedRange) {
-      badges.push(`Updated: ${updatedRange}`);
+    const restock = String(filterOptions?.restockFilter ?? "all");
+    if (restock === "true" || restock === "false") {
+      badges.push(
+        `Applicable for Restock: ${restock === "true" ? "Yes" : "No"}`,
+      );
     }
 
-    if (filterOptions?.updatedBy) {
+    const restockMin = filterOptions?.restockLevelMin;
+    const restockMax = filterOptions?.restockLevelMax;
+    if (hasValue(restockMin) || hasValue(restockMax)) {
       badges.push(
-        `Updated By: ${userLabels[filterOptions.updatedBy] || filterOptions.updatedBy}`,
+        `Restock Level: ${hasValue(restockMin) ? restockMin : "Any"} - ${hasValue(restockMax) ? restockMax : "Any"}`,
       );
+    }
+
+    const closingFrom = filterOptions?.closingBalanceFrom;
+    const closingTo = filterOptions?.closingBalanceTo;
+    if (hasValue(closingFrom) || hasValue(closingTo)) {
+      badges.push(
+        `Closing Balance: ${hasValue(closingFrom) ? closingFrom : "Any"} - ${hasValue(closingTo) ? closingTo : "Any"}`,
+      );
+    }
+
+    const createdRange = formatDateRangeText(
+      filterOptions?.createdFrom,
+      filterOptions?.createdTo,
+    );
+    if (createdRange) badges.push(`Created: ${createdRange}`);
+
+    if (toList(filterOptions?.createdBy).length) {
+      badges.push(`Created By: ${joinLabels(filterOptions.createdBy, userLabels)}`);
+    }
+
+    const updatedRange = formatDateRangeText(
+      filterOptions?.updatedFrom,
+      filterOptions?.updatedTo,
+    );
+    if (updatedRange) badges.push(`Updated: ${updatedRange}`);
+
+    if (toList(filterOptions?.updatedBy).length) {
+      badges.push(`Updated By: ${joinLabels(filterOptions.updatedBy, userLabels)}`);
     }
 
     return badges;
-  }, [filterOptions, userLabels]);
+  }, [filterOptions, userLabels, filterLabels]);
 
   const sortSummary = useMemo(() => {
     if (!Array.isArray(sortBy) || sortBy.length === 0) {
@@ -186,6 +235,7 @@ export default function ReportTemplateDialog({
     if (saving) return;
 
     const trimmedName = name.trim();
+
     if (!trimmedName) {
       setNameError("Report template name is required.");
       return;
@@ -197,23 +247,34 @@ export default function ReportTemplateDialog({
     }
 
     const isUpdating = saveMode === "update" && canUpdateExisting;
+    const search = String(filterOptions?.search ?? filterOptions?.query ?? "").trim();
 
     const payload = {
       ...(isUpdating ? { id: activeTemplate.id } : {}),
       name: trimmedName,
       description: description.trim() || null,
       moduleName,
-      isProduction,
+      isProduction: Boolean(isProduction),
       filterOptions: {
-        search: String(filterOptions?.search ?? filterOptions?.query ?? "").trim(),
-        query: String(filterOptions?.search ?? filterOptions?.query ?? "").trim(),
+        search,
+        query: search,
         status: filterOptions?.status || "all",
+
         createdFrom: filterOptions?.createdFrom || "",
         createdTo: filterOptions?.createdTo || "",
+        createdBy: toList(filterOptions?.createdBy),
+
         updatedFrom: filterOptions?.updatedFrom || "",
         updatedTo: filterOptions?.updatedTo || "",
-        createdBy: filterOptions?.createdBy || "",
-        updatedBy: filterOptions?.updatedBy || "",
+        updatedBy: toList(filterOptions?.updatedBy),
+
+        // Production Item specific filters
+        groupIds: toList(filterOptions?.groupIds),
+        restockFilter: filterOptions?.restockFilter || "all",
+        restockLevelMin: filterOptions?.restockLevelMin ?? "",
+        restockLevelMax: filterOptions?.restockLevelMax ?? "",
+        closingBalanceFrom: filterOptions?.closingBalanceFrom ?? "",
+        closingBalanceTo: filterOptions?.closingBalanceTo ?? "",
       },
       columns: Array.isArray(columns) ? columns : [],
       sortBy: Array.isArray(sortBy)
@@ -301,8 +362,8 @@ export default function ReportTemplateDialog({
                     type="button"
                     onClick={() => handleModeChange("new")}
                     className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${saveMode === "new"
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
                       }`}
                   >
                     Save as New Template
@@ -311,8 +372,8 @@ export default function ReportTemplateDialog({
                     type="button"
                     onClick={() => handleModeChange("update")}
                     className={`truncate rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${saveMode === "update"
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
                       }`}
                     title={`Update "${activeTemplate.name}"`}
                   >
@@ -333,7 +394,7 @@ export default function ReportTemplateDialog({
                     setName(event.target.value);
                     if (nameError) setNameError("");
                   }}
-                  placeholder="e.g., Active Item This Month"
+                  placeholder="e.g., Active Production Items"
                   maxLength={255}
                   disabled={saving}
                   autoFocus
@@ -355,57 +416,6 @@ export default function ReportTemplateDialog({
                   disabled={saving}
                 />
               </div>
-
-              {/* OPTIONS */}
-              {/* <div className="grid gap-3 sm:grid-cols-2">
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border p-3 transition-colors hover:bg-muted/30">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    {isPublic ? (
-                      <Globe className="mt-0.5 size-4 shrink-0 text-primary" />
-                    ) : (
-                      <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                    )}
-                    <div className="min-w-0">
-                      <span className="block text-xs font-medium">
-                        Public Template
-                      </span>
-                      <span className="block text-[11px] text-muted-foreground">
-                        {isPublic ? "Visible to all team members" : "Only visible to you"}
-                      </span>
-                    </div>
-                  </div>
-                  <Switch
-                    size="sm"
-                    checked={isPublic}
-                    onCheckedChange={setIsPublic}
-                    disabled={saving}
-                  />
-                </label>
-
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border p-3 transition-colors hover:bg-muted/30">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <Star
-                      className={`mt-0.5 size-4 shrink-0 ${
-                        isDefault ? "fill-amber-500 text-amber-500" : "text-muted-foreground"
-                      }`}
-                    />
-                    <div className="min-w-0">
-                      <span className="block text-xs font-medium">
-                        Default View
-                      </span>
-                      <span className="block text-[11px] text-muted-foreground">
-                        Auto-apply on page load
-                      </span>
-                    </div>
-                  </div>
-                  <Switch
-                    size="sm"
-                    checked={isDefault}
-                    onCheckedChange={setIsDefault}
-                    disabled={saving}
-                  />
-                </label>
-              </div> */}
 
               {/* CONFIGURATION PREVIEW */}
               <div className="space-y-3 rounded-lg border border-border bg-muted/25 p-3.5">

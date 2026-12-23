@@ -10,8 +10,9 @@ import {
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogTitle } from
-'@/components/ui/dialog';
+  DialogTitle
+} from
+  '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { About } from '@/app/(protected)/public-profile/profiles/default/components/about';
 import { CommunityBadges } from '@/app/(protected)/public-profile/profiles/default/components/community-badges';
@@ -27,6 +28,7 @@ export function ProfileDialog({
 
 
 }) {
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "/";
   return (
     <>
       <style>
@@ -90,7 +92,7 @@ export function ProfileDialog({
                         className="text-muted-foreground text-base" />
 
                       <Link
-                        href="https://keenthemes.com"
+                        href={appUrl || "/"}
                         className="text-secondary-foreground hover:text-primary"
                         rel="noopener noreferrer">
 
@@ -121,7 +123,7 @@ export function ProfileDialog({
                   </Button>
                   <DropdownMenu9
                     trigger={
-                    <Button variant="outline" mode="icon">
+                      <Button variant="outline" mode="icon">
                         <EllipsisVertical />
                       </Button>
                     } />

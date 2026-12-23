@@ -15,6 +15,7 @@ import {
   Cog,
   Barcode,
   ScanBarcode,
+  IndianRupee,
 } from "lucide-react";
 
 import {
@@ -39,11 +40,26 @@ import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 const formatDate = (value) => {
   if (!value) return "-";
 
-  return new Date(value).toLocaleString("en-US", {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+
+  return date.toLocaleString("en-US", {
     year: "numeric",
     month: "short",
     day: "numeric",
   });
+};
+
+const formatRate = (value) => {
+  if (value === null || value === undefined || value === "") return "-";
+
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "-";
+
+  return `₹${amount.toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 };
 
 // =======================================================
@@ -61,6 +77,9 @@ export default function ItemMasterViewDialog({
   const [locations, setLocations] = useState([]);
   const [machines, setMachines] = useState([]);
   const [itemConditions, setItemConditions] = useState([]);
+  const [itemRates, setItemRates] = useState([]);
+  const [ratesLoading, setRatesLoading] = useState(false);
+  const [ratesError, setRatesError] = useState("");
 
   // =======================================================
   // LOAD DROPDOWN DATA
@@ -71,6 +90,56 @@ export default function ItemMasterViewDialog({
       loadDropdownData();
     }
   }, [open]);
+
+  // =======================================================
+  // LOAD ITEM RATES
+  // =======================================================
+
+  useEffect(() => {
+    if (!open || !ItemMaster?.id) {
+      setItemRates([]);
+      setRatesError("");
+      setRatesLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadItemRates = async () => {
+      try {
+        setRatesLoading(true);
+        setRatesError("");
+
+        const response = await apiFetch(
+          `/api/inventory/item-master/${encodeURIComponent(ItemMaster.id)}/rates`
+        );
+        const result = await response.json().catch(() => ({}));
+
+        if (cancelled) return;
+
+        if (!response.ok || !result.success) {
+          throw new Error(result.message || "Failed to load item rates.");
+        }
+
+        setItemRates(Array.isArray(result.data) ? result.data : []);
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Item rates loading error", error);
+        setItemRates([]);
+        setRatesError(error.message || "Failed to load item rates.");
+      } finally {
+        if (!cancelled) {
+          setRatesLoading(false);
+        }
+      }
+    };
+
+    loadItemRates();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, ItemMaster?.id]);
 
   const loadDropdownData = async () => {
     try {
@@ -83,11 +152,11 @@ export default function ItemMasterViewDialog({
         itemConditionResponse,
       ] = await Promise.all([
         apiFetch("/api/inventory/item-groups?limit=100"),
-        apiFetch("/api/inventory/unit?limit=100"),
+        apiFetch("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active"),
         apiFetch("/api/finance/tax_rates?limit=100"),
         apiFetch("/api/inventory/location?limit=100"),
         apiFetch("/api/inventory/machine-master?limit=100"),
-        apiFetch("/api/inventory/product-type?limit=100"),
+        apiFetch("/api/inventory/product-type?limit=10000&sort=ProductType&dir=asc"),
       ]);
 
       const [
@@ -225,7 +294,7 @@ export default function ItemMasterViewDialog({
 
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value) { closeDialog?.(); } }}>
-      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[600px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
+      <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[886px] max-h-[90vh] flex-col gap-0 overflow-hidden  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
           <DialogTitle>Item Details</DialogTitle>
@@ -470,6 +539,116 @@ export default function ItemMasterViewDialog({
               <b>ID</b>
 
               <p className="break-all text-sm mt-2">{ItemMaster.id || "-"}</p>
+            </div>
+
+            {/* ITEM RATES */}
+
+            <div className="rounded-lg border p-4 space-y-3">
+              <div className="flex items-center justify-between border-b pb-2">
+                <div className="flex items-center gap-2 font-semibold">
+                  <IndianRupee className="h-4 w-4" />
+                  Item Rates
+                </div>
+
+                <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
+                  {itemRates.length}
+                </span>
+              </div>
+
+              {ratesLoading ? (
+                <div className="py-6 text-center text-sm text-muted-foreground">
+                  Loading item rates...
+                </div>
+              ) : ratesError ? (
+                <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-center text-sm text-destructive">
+                  {ratesError}
+                </div>
+              ) : itemRates.length === 0 ? (
+                <div className="rounded-md border p-6 text-center text-sm text-muted-foreground">
+                  No item rates available.
+                </div>
+              ) : (
+                <div className="w-full overflow-x-auto rounded-md border">
+                  <table className="w-full min-w-[680px] text-sm border-collapse">
+                    <thead className="bg-muted">
+                      <tr className="border-b">
+                        <th className="p-3 text-left font-semibold w-[50px]">
+                          #
+                        </th>
+                        <th className="p-3 text-left font-semibold">
+                          Brand
+                        </th>
+                        <th className="p-3 text-left font-semibold whitespace-nowrap">
+                          Applicable From
+                        </th>
+                        <th className="p-3 text-left font-semibold whitespace-nowrap">
+                          Applicable To
+                        </th>
+                        <th className="p-3 text-right font-semibold whitespace-nowrap">
+                          Rate
+                        </th>
+                        <th className="p-3 text-right font-semibold whitespace-nowrap">
+                          Used Qty
+                        </th>
+                        <th className="p-3 text-right font-semibold whitespace-nowrap">
+                          Available Qty
+                        </th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {itemRates.map((rate, index) => (
+                        <tr
+                          key={rate.id || index}
+                          className="border-b last:border-0 hover:bg-muted/40"
+                        >
+                          <td className="p-3 text-muted-foreground">
+                            {index + 1}
+                          </td>
+                          <td className="p-3 font-medium">
+                            {rate.BrandManufacturerName || "-"}
+                          </td>
+                          <td className="p-3 whitespace-nowrap">
+                            {formatDate(rate.ApplicableFromDate)}
+                          </td>
+                          <td className="p-3 whitespace-nowrap">
+                            {formatDate(rate.ApplicableToDate)}
+                          </td>
+                          <td className="p-3 text-right font-medium whitespace-nowrap">
+                            {formatRate(rate.Rate)}
+                          </td>
+                          <td className="p-3 text-right whitespace-nowrap">
+                            {Number(rate.usedQty || 0)}
+                          </td>
+                          <td className="p-3 text-right font-medium whitespace-nowrap">
+                            {Number(rate.availableQty || 0)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+
+                    <tfoot className="bg-muted/50 border-t font-semibold">
+                      <tr>
+                        <td colSpan={5} className="p-3 text-right">
+                          Total
+                        </td>
+                        <td className="p-3 text-right whitespace-nowrap">
+                          {itemRates.reduce(
+                            (sum, rate) => sum + Number(rate.usedQty || 0),
+                            0
+                          )}
+                        </td>
+                        <td className="p-3 text-right whitespace-nowrap">
+                          {itemRates.reduce(
+                            (sum, rate) => sum + Number(rate.availableQty || 0),
+                            0
+                          )}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
             </div>
           </DialogBody>
         </ScrollArea>

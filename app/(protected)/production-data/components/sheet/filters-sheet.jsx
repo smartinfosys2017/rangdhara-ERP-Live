@@ -265,7 +265,7 @@ const DateRangeFilter = ({ label, date, setDate }) => {
         value={preset || 'any'}
         onValueChange={handlePresetChange}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="w-full hover:cursor-pointer">
           <SelectValue placeholder="Select date range" />
         </SelectTrigger>
 

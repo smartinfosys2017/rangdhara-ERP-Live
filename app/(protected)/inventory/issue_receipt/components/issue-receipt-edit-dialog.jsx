@@ -1409,8 +1409,8 @@ export default function IssueReceiptEditDialog({ open, closeDialog, IssueReceipt
       const [groupResult, transactionResult, productTypeResult, unitResult] = await Promise.all([
         fetchJson("/api/inventory/item-groups?limit=100&status=active", "Failed to load item groups."),
         fetchJson("/api/inventory/transaction-type?limit=100&status=active", "Failed to load transaction types."),
-        fetchJson("/api/inventory/product-type?limit=100&status=active", "Failed to load product types."),
-        fetchJson("/api/inventory/unit?limit=100&status=active", "Failed to load units."),
+        fetchJson("/api/inventory/product-type?limit=10000&sort=ProductType&dir=asc&status=active", "Failed to load product types."),
+        fetchJson("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active", "Failed to load units."),
       ]);
 
       const groupList = getArray(groupResult.data);
@@ -1421,7 +1421,7 @@ export default function IssueReceiptEditDialog({ open, closeDialog, IssueReceipt
       if (savedItem && !(savedItem.ItemName || savedItem.itemName || savedItem.name)) {
         try {
           const itemResult = await fetchJson(
-            "/api/inventory/item-master?limit=100&status=all",
+            "/api/inventory/item-master?limit=10000&status=all&sort=ItemName&dir=asc",
             "Failed to load item.",
           );
           const found = getArray(itemResult.data).find(

@@ -7,9 +7,8 @@ export function Footer() {
   const currentYear = new Date().getFullYear();
    const { getOption, settingsLoading } = useSettings();
 
-  const companyName =
-    getOption('company.company_name') || 'Rangdhara Fabrics';
-
+  const companyName =  getOption('company.company_name') || 'Rangdhara Fabrics';
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "/";
   return (
     <footer className="footer">
       <Container>
@@ -17,7 +16,7 @@ export function Footer() {
           <div className="flex order-2 md:order-1 gap-2 font-normal text-sm">
             <span className="text-muted-foreground">{currentYear} &copy;</span>
             <a
-              href="https://keenthemes.com"
+              href={appUrl || "/"}
               target="_blank"
               className="text-secondary-foreground hover:text-primary">
 
@@ -47,7 +46,7 @@ export function Footer() {
               FAQ
             </a>
             <a
-              href="https://devs.keenthemes.com"
+              href="/"
               target="_blank"
               className="hover:text-primary">
 

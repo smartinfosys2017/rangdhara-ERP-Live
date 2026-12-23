@@ -44,6 +44,9 @@ import {
     UrlField,
     getUrlError,
 } from "./document-add-dialog";
+import { useAttachmentPaths } from "@/lib/use-attachment-paths";
+import DocumentReminderSection from "./document-reminder-section";
+import { DEFAULT_REMINDER, fromReminderRecord, validateReminder } from "@/lib/document/document-reminder";
 
 const MAX_FILES = 10;
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -126,21 +129,6 @@ const parseDateValue = (value) =>
         ? new Date(`${String(value).slice(0, 10)}T00:00:00`)
         : undefined;
 
-const formatValidUntil = (item) => {
-    if (item?.isLifetime) return "Lifetime";
-    if (!item?.validUntil) return "-";
-
-    const date = new Date(item.validUntil);
-
-    if (Number.isNaN(date.getTime())) return "-";
-
-    return date.toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-    });
-};
-
 const DocumentVersionDialog = ({
     open,
     documentItem,
@@ -148,14 +136,18 @@ const DocumentVersionDialog = ({
     onSuccess,
 }) => {
     const [form, setForm] = useState(emptyVersionForm);
-
+    const paths = useAttachmentPaths({
+        categoryName: documentItem?.categoryName,
+        documentNumber: form.documentNumber,
+        documentTitle: documentItem?.documentTitle,
+    });
     const [files, setFiles] = useState([]);
     const [loading, setLoading] = useState(false);
     const [urlError, setUrlError] = useState("");
 
-    const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
     const [customFields, setCustomFields] = useState({});
-
+    const [reminder, setReminder] = useState({ ...DEFAULT_REMINDER });
+    const [reminderErrors, setReminderErrors] = useState({});
     const currentLifetime = Boolean(documentItem?.isLifetime);
 
     const currentValidUntil = currentLifetime
@@ -166,7 +158,7 @@ const DocumentVersionDialog = ({
         ? documentItem.tags
         : [];
 
-    const currentCustomFields = parseObject(documentItem?.customFields);
+    // const currentCustomFields = parseObject(documentItem?.customFields);
 
     const minValidUntil =
         [currentValidUntil, form.issueDate]
@@ -176,17 +168,17 @@ const DocumentVersionDialog = ({
 
     useEffect(() => {
         if (!open || !documentItem) return;
-
+        paths.reset();
         setForm({
             ...emptyVersionForm,
             // A lifetime document must remain lifetime when renewed.
             isLifetime: Boolean(documentItem.isLifetime),
         });
-
-        setFiles([]);
         setUrlError("");
+        setReminderErrors({});
+        setReminder({ ...DEFAULT_REMINDER });
+        setFiles([]);
         setCustomFields(parseObject(documentItem.customFields));
-        setCustomFieldDefinitions([]);
     }, [open, documentItem]);
 
     const updateField = (field, value) => {
@@ -215,7 +207,6 @@ const DocumentVersionDialog = ({
         setFiles([]);
         setUrlError("");
         setCustomFields({});
-        setCustomFieldDefinitions([]);
 
         closeDialog?.();
     };
@@ -241,20 +232,20 @@ const DocumentVersionDialog = ({
             return;
         }
 
-        if (!form.isLifetime && form.validUntil) {
-            // Check against the previous version's Valid Until
+        if (!form.isLifetime) {
             if (
+                form.validUntil &&
                 currentValidUntil &&
-                form.validUntil < currentValidUntil
+                form.validUntil <= currentValidUntil
             ) {
                 showErrorToast(
-                    "Valid Until cannot be earlier than the previous version's Valid Until."
+                    "Valid Until must be later than the previous version's Valid Until."
                 );
                 return;
             }
 
-            // Check against Issue Date only when Issue Date is selected
             if (
+                form.validUntil &&
                 form.issueDate &&
                 form.validUntil < form.issueDate
             ) {
@@ -263,6 +254,13 @@ const DocumentVersionDialog = ({
                 );
                 return;
             }
+        }
+
+        const nextReminderErrors = validateReminder(reminder, form);
+        setReminderErrors(nextReminderErrors);
+        if (Object.keys(nextReminderErrors).length) {
+            toast.error("Please check the reminder fields.");
+            return;
         }
 
         try {
@@ -285,6 +283,8 @@ const DocumentVersionDialog = ({
                         ? null
                         : form.validUntil,
                     isLifetime: form.isLifetime,
+                    attachmentStamps: paths.getStamps(files),
+                    reminder,
                 })
             );
 
@@ -406,7 +406,7 @@ const DocumentVersionDialog = ({
                                 label="Document URL"
                                 value={documentItem?.documentUrl || ""}
                                 onChange={() => { }}
-                                readOnly
+                                disabled
                             />
 
                             {/* DESCRIPTION */}
@@ -486,14 +486,23 @@ const DocumentVersionDialog = ({
                                     label="Valid Until"
                                     required={false}
                                     value={form.validUntil}
-                                    onChange={(value) =>
-                                        updateField("validUntil", value)
-                                    }
+                                    onChange={(value) => updateField("validUntil", value)}
                                     disabled={loading || form.isLifetime}
+                                    defaultMonth={
+                                        form.issueDate
+                                            ? parseDateValue(form.issueDate)
+                                            : currentValidUntil
+                                                ? parseDateValue(currentValidUntil)
+                                                : undefined
+                                    }
                                     disabledDates={
                                         minValidUntil
                                             ? {
-                                                before: parseDateValue(minValidUntil),
+                                                before: (() => {
+                                                    const date = parseDateValue(minValidUntil);
+                                                    date.setDate(date.getDate() + 1);
+                                                    return date;
+                                                })(),
                                             }
                                             : undefined
                                     }
@@ -548,6 +557,7 @@ const DocumentVersionDialog = ({
                                 <FileUpload
                                     value={files}
                                     onFilesChange={setFiles}
+                                    getFinalFilePath={paths.getPath}
                                     existingFiles={[]}
                                     onExistingFilesChange={() => { }}
                                     maxFiles={MAX_FILES}
@@ -559,6 +569,18 @@ const DocumentVersionDialog = ({
                                     disabled={loading}
                                 />
                             </div>
+                        </div>
+                        <div className="md:col-span-2 xl:col-span-4">
+                            <DocumentReminderSection
+                                value={reminder}
+                                onChange={(next) => {
+                                    setReminder(next);
+                                    setReminderErrors({});
+                                }}
+                                errors={reminderErrors}
+                                validUntil={form.validUntil}
+                                isLifetime={form.isLifetime}
+                            />
                         </div>
                     </div>
 
@@ -642,9 +664,6 @@ const DocumentVersionDialog = ({
                             moduleKey="documents"
                             values={customFields}
                             onChange={() => { }}
-                            onFieldsLoaded={(loadedFields) => {
-                                setCustomFieldDefinitions(loadedFields);
-                            }}
                             disabled
                         />
                     </div>

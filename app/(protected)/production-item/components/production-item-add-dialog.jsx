@@ -90,6 +90,15 @@ const createInitialForm = () => ({
 
 const isTrue = (value) =>
   value === true || value === 1 || value === "1" || value === "true";
+
+const sortOptionsAsc = (options, getLabel) =>
+  [...options].sort((a, b) =>
+    String(getLabel(a) || "").localeCompare(
+      String(getLabel(b) || ""),
+      undefined,
+      { sensitivity: "base", numeric: true },
+    ),
+  );
 // ======================================================
 // MAIN COMPONENT
 // ======================================================
@@ -237,6 +246,8 @@ export default function ProductionItemAddDialog({
         limit: "100",
         query: "",
         status: "all",
+        sort: "brandName",
+        dir: "asc",
       });
 
       const firstResponse = await apiFetch(
@@ -262,6 +273,8 @@ export default function ProductionItemAddDialog({
           limit: "100",
           query: "",
           status: "all",
+          sort: "brandName",
+          dir: "asc",
         });
 
         const response = await apiFetch(
@@ -284,12 +297,26 @@ export default function ProductionItemAddDialog({
         new Map(records.map((brand) => [String(brand.id), brand])).values()
       );
 
-      setBrandOptions(
-        uniqueRecords.map((brand) => ({
-          value: String(brand.id),
-          label: getBrandLabel(brand),
-        }))
+      const options = sortOptionsAsc(uniqueRecords, getBrandLabel).map((brand) => ({
+        value: String(brand.id),
+        label: getBrandLabel(brand),
+      }));
+
+      setBrandOptions(options);
+
+      const genericBrand = options.find(
+        (option) => option.label.toLowerCase().includes("generic")
       );
+
+      if (genericBrand) {
+        setForm((prev) => ({
+          ...prev,
+          BrandManufacturerids:
+            prev.BrandManufacturerids.length > 0
+              ? prev.BrandManufacturerids
+              : [genericBrand.value],
+        }));
+      }
     } catch (error) {
       console.error("LOAD BRAND / MANUFACTURER ERROR:", error);
       showErrorToast(
@@ -335,7 +362,7 @@ export default function ProductionItemAddDialog({
   const loadItemGroups = async () => {
     try {
       const res = await apiFetch(
-        "/api/inventory/item-groups?limit=100&status=active"
+        "/api/inventory/item-groups?limit=100&sort=groupName&dir=asc&status=active"
       );
 
       const json = await res.json();
@@ -347,8 +374,11 @@ export default function ProductionItemAddDialog({
       const groups = Array.isArray(json.data) ? json.data : [];
 
       // Production parent categories.
-      const productionParents = groups.filter(
-        (group) => isTrue(group.isProduction) && !group.parentId
+      const productionParents = sortOptionsAsc(
+        groups.filter(
+          (group) => isTrue(group.isProduction) && !group.parentId
+        ),
+        (group) => group.groupName,
       );
 
       const productionParentIds = new Set(
@@ -358,8 +388,11 @@ export default function ProductionItemAddDialog({
       // Include production parents and only their direct children.
       // Display each production parent followed by its child categories.
       const filteredGroups = productionParents.flatMap((parent) => {
-        const childGroups = groups.filter(
-          (group) => String(group.parentId) === String(parent.id)
+        const childGroups = sortOptionsAsc(
+          groups.filter(
+            (group) => String(group.parentId) === String(parent.id)
+          ),
+          (group) => group.groupName,
         );
 
         return [parent, ...childGroups];
@@ -401,7 +434,7 @@ export default function ProductionItemAddDialog({
     try {
       setUnitsLoading(true);
 
-      const res = await apiFetch("/api/inventory/unit?limit=100");
+      const res = await apiFetch("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active");
       const json = await res.json();
 
       if (!res.ok || !json.success) {
@@ -425,7 +458,7 @@ export default function ProductionItemAddDialog({
   const loadTaxes = async () => {
     try {
       const res = await apiFetch(
-        "/api/finance/tax_rates",
+        "/api/finance/tax_rates?sort=name&dir=asc",
       );
 
       const json = await res.json();
@@ -443,7 +476,7 @@ export default function ProductionItemAddDialog({
   const loadLocations = async () => {
     try {
       const res = await apiFetch(
-        "/api/inventory/location?limit=100&status=active",
+        "/api/inventory/location?limit=100&sort=locationName&dir=asc&status=active",
       );
 
       const json = await res.json();
@@ -467,7 +500,7 @@ export default function ProductionItemAddDialog({
   const loadMachines = async () => {
     try {
       const res = await apiFetch(
-        "/api/inventory/machine-master?limit=100&status=active",
+        "/api/inventory/machine-master?limit=100&sort=machineName&dir=asc&status=active",
       );
 
       const json = await res.json();
@@ -491,7 +524,7 @@ export default function ProductionItemAddDialog({
   const loadItemCondition = async () => {
     try {
       const res = await apiFetch(
-        "/api/inventory/product-type?limit=100&status=active",
+        "/api/inventory/product-type?limit=10000&sort=ProductType&dir=asc&status=active",
       );
 
       const json = await res.json();
@@ -632,6 +665,11 @@ export default function ProductionItemAddDialog({
     if (!form.ItemConditionid) {
       newErrors.ItemConditionid =
         "Item Condition is required.";
+    }
+
+    if (!form.BrandManufacturerids.length) {
+      newErrors.BrandManufacturerids =
+        "Brand / Manufacturer is required.";
     }
 
     if (!ItemName) {
@@ -1082,6 +1120,30 @@ export default function ProductionItemAddDialog({
                 emptyMessage="No display units found."
                 maxDisplay={2}
               />
+
+              {form.DisplayUnitids.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {units
+                    .filter((unit) =>
+                      form.DisplayUnitids.includes(String(unit.id))
+                    )
+                    .map((unit) => (
+                      <span
+                        key={unit.id}
+                        className="rounded-md border bg-muted px-2 py-1 text-xs"
+                      >
+                        {unit.unitName} ({unit.abbreviation})
+                      </span>
+                    ))}
+                </div>
+              )}
+
+              {errors.DisplayUnitids && (
+                <p className="text-sm text-destructive">
+                  {errors.DisplayUnitids}
+                </p>
+              )}
+
             </div>
 
             {/* OPENING BALANCE */}
@@ -1228,9 +1290,6 @@ export default function ProductionItemAddDialog({
                 placeholder="Select item condition"
                 searchPlaceholder="Search item condition..."
                 emptyMessage="No item condition found."
-                triggerClassName={
-                  errors.ItemConditionid ? "border-destructive" : ""
-                }
               />
 
               {errors.ItemConditionid && (
@@ -1243,7 +1302,10 @@ export default function ProductionItemAddDialog({
             {/* BRAND / MANUFACTURER */}
 
             <div className="">
-              <Label>Brand / Manufacturer</Label>
+              <Label>
+                Brand / Manufacturer{" "}
+                <span className="text-destructive">*</span>
+              </Label>
               {/* <RefreshButton
                 dropdownKey="brands"
                 loadFunction={loadBrandOptions}
@@ -1272,7 +1334,7 @@ export default function ProductionItemAddDialog({
               )}
 
               {form.BrandManufacturerids.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="mt-2 flex flex-wrap gap-1.5">
                   {brandOptions
                     .filter((option) =>
                       form.BrandManufacturerids.includes(option.value)

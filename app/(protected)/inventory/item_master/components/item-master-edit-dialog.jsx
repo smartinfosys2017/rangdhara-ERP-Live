@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   RiCheckboxCircleFill,
   RiErrorWarningFill,
+  RiRefreshLine,
 } from "@remixicon/react";
 
 import {
@@ -214,6 +215,23 @@ const getBrandRestockData = (itemMaster) => {
   };
 };
 
+function RefreshButton({ disabled, refreshing, onClick }) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-8 shrink-0"
+      disabled={disabled}
+      onClick={onClick}
+      title="Refresh all dropdowns"
+      aria-label="Refresh all dropdowns"
+    >
+      <RiRefreshLine className={`size-4 ${refreshing ? "animate-spin" : ""}`} />
+    </Button>
+  );
+}
+
 // ======================================================
 // MAIN COMPONENT
 // ======================================================
@@ -233,11 +251,13 @@ export default function ItemMasterEditDialog({
   const [machines, setMachines] = useState([]);
   const [itemCondition, setItemCondition] = useState([]);
   const [brandOptions, setBrandOptions] = useState([]);
+  const [brandOptionsLoading, setBrandOptionsLoading] = useState(false);
   const [customFieldDefinitions, setCustomFieldDefinitions] = useState([]);
   const [customFieldsReady, setCustomFieldsReady] = useState(false);
   const [customFields, setCustomFields] = useState({});
   const [errors, setErrors] = useState({});
   const [form, setForm] = useState(createInitialForm);
+  const [refreshing, setRefreshing] = useState(false);
 
   // ====================================================
   // DROPDOWN OPTIONS
@@ -316,6 +336,7 @@ export default function ItemMasterEditDialog({
     setForm(createInitialForm());
     setErrors({});
     setBrandOptions([]);
+    setBrandOptionsLoading(false);
   }, []);
 
   // ====================================================
@@ -406,175 +427,272 @@ export default function ItemMasterEditDialog({
   // LOAD STANDARD DROPDOWNS
   // ====================================================
 
-  useEffect(() => {
-    if (!open) return;
+  const loadStandardDropdowns = useCallback(async () => {
+    const [
+      groupRes,
+      unitRes,
+      taxRes,
+      locationRes,
+      machineRes,
+      itemConditionRes,
+    ] = await Promise.all([
+      apiFetch("/api/inventory/item-groups?limit=100&sort=groupName&dir=asc&status=active"),
+      apiFetch("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active"),
+      apiFetch("/api/finance/tax_rates?sort=name&dir=asc"),
+      apiFetch("/api/inventory/location?limit=100&sort=locationName&dir=asc&status=active"),
+      apiFetch("/api/inventory/machine-master?limit=100&sort=machineName&dir=asc&status=active"),
+      apiFetch("/api/inventory/product-type?limit=10000&sort=ProductType&dir=asc&status=active"),
+    ]);
 
-    let cancelled = false;
+    const [
+      groupsData,
+      unitsData,
+      taxData,
+      locationsData,
+      machinesData,
+      itemConditionData,
+    ] = await Promise.all([
+      groupRes.json(),
+      unitRes.json(),
+      taxRes.json(),
+      locationRes.json(),
+      machineRes.json(),
+      itemConditionRes.json(),
+    ]);
 
-    const loadDropdowns = async () => {
-      try {
-        const [
-          groupRes,
-          unitRes,
-          taxRes,
-          locationRes,
-          machineRes,
-          itemConditionRes,
-        ] = await Promise.all([
-          apiFetch(
-            "/api/inventory/item-groups?limit=100&status=active",
-          ),
+    setItemGroups(groupsData.data || []);
+    setUnits(unitsData.data || []);
+    setTaxes(taxData.data || []);
 
-          apiFetch(
-            "/api/inventory/unit?limit=100",
-          ),
+    setLocations(
+      (locationsData.data || []).filter(
+        (location) => isTrue(location.status) && !location.deletedAt
+      )
+    );
 
-          apiFetch(
-            "/api/finance/tax_rates",
-          ),
+    setMachines(
+      (machinesData.data || []).filter(
+        (machine) => isTrue(machine.status) && !machine.deletedAt
+      )
+    );
 
-          apiFetch(
-            "/api/inventory/location?limit=100&status=active",
-          ),
+    setItemCondition(
+      (itemConditionData.data || []).filter(
+        (item) => isTrue(item.status) && !item.deletedAt
+      )
+    );
+  }, []);
 
-          apiFetch(
-            "/api/inventory/machine-master?limit=100&status=active",
-          ),
+  // ====================================================
+  // LOAD BRAND OPTIONS
+  // ====================================================
 
-          apiFetch(
-            "/api/inventory/product-type?limit=100&status=active",
-          ),
-        ]);
+  const loadBrandOptions = useCallback(async () => {
+    try {
+      setBrandOptionsLoading(true);
 
-        const [
-          groupsData,
-          unitsData,
-          taxData,
-          locationsData,
-          machinesData,
-          itemConditionData,
-        ] = await Promise.all([
-          groupRes.json(),
-          unitRes.json(),
-          taxRes.json(),
-          locationRes.json(),
-          machineRes.json(),
-          itemConditionRes.json(),
-        ]);
+      const firstParams = new URLSearchParams({
+        page: "1",
+        limit: "100",
+        query: "",
+        status: "all",
+        sort: "brandName",
+        dir: "asc",
+      });
 
-        if (cancelled) return;
+      const firstResponse = await apiFetch(
+        `/api/inventory/brand_manufacturer?${firstParams.toString()}`
+      );
 
-        setItemGroups(groupsData.data || []);
-        setUnits(unitsData.data || []);
-        setTaxes(taxData.data || []);
+      const firstResult = await firstResponse.json();
 
-        setLocations(
-          (locationsData.data || []).filter(
-            (location) =>
-              isTrue(location.status) &&
-              !location.deletedAt,
-          ),
+      if (!firstResponse.ok || !firstResult.success) {
+        throw new Error(
+          firstResult.message || "Failed to load brands / manufacturers."
         );
-
-        setMachines(
-          (machinesData.data || []).filter(
-            (machine) =>
-              isTrue(machine.status) &&
-              !machine.deletedAt,
-          ),
-        );
-
-        setItemCondition(
-          (itemConditionData.data || []).filter(
-            (item) =>
-              isTrue(item.status) &&
-              !item.deletedAt,
-          ),
-        );
-      } catch (error) {
-        if (!cancelled) {
-          console.error(
-            "LOAD ITEM DROPDOWNS ERROR:",
-            error,
-          );
-
-          showErrorToast(
-            "Failed to load dropdown data.",
-          );
-        }
       }
-    };
 
-    loadDropdowns();
+      let records = Array.isArray(firstResult.data)
+        ? [...firstResult.data]
+        : [];
 
-    return () => {
-      cancelled = true;
-    };
-  }, [open, showErrorToast]);
+      const totalPages = Number(firstResult.pagination?.totalPages) || 1;
 
-  // ====================================================
-  // LOAD ALL BRAND OPTIONS
-  // ====================================================
+      for (let page = 2; page <= totalPages; page += 1) {
+        const params = new URLSearchParams({
+          page: String(page),
+          limit: "100",
+          query: "",
+          status: "all",
+          sort: "brandName",
+          dir: "asc",
+        });
 
-  useEffect(() => {
-    if (!open) return;
-
-    let cancelled = false;
-
-    const loadBrands = async () => {
-      try {
         const response = await apiFetch(
-          "/api/inventory/brand_manufacturer?limit=10000&status=all"
+          `/api/inventory/brand_manufacturer?${params.toString()}`
         );
 
         const result = await response.json();
 
         if (!response.ok || !result.success) {
           throw new Error(
-            result.message || "Failed to load brands."
+            result.message || `Failed to load brand page ${page}.`
           );
         }
 
-        if (cancelled) return;
+        if (Array.isArray(result.data)) {
+          records = records.concat(result.data);
+        }
+      }
 
-        const apiBrands = Array.isArray(result.data)
-          ? result.data
-          : [];
+      const uniqueRecords = Array.from(
+        new Map(
+          records
+            .filter((brand) => brand?.id != null)
+            .map((brand) => [String(brand.id), brand])
+        ).values()
+      );
 
-        setBrandOptions((previous) => {
-          const optionsMap = new Map();
+      uniqueRecords.sort((a, b) =>
+        getBrandLabel(a).localeCompare(getBrandLabel(b))
+      );
 
-          // Keep already-loaded selected brands.
-          previous.forEach((brand) => {
-            optionsMap.set(String(brand.id), brand);
-          });
+      setBrandOptions((previous) => {
+        const optionsMap = new Map();
 
-          // Add or update brands returned by the API.
-          apiBrands.forEach((brand) => {
-            if (brand?.id !== undefined && brand?.id !== null) {
-              optionsMap.set(String(brand.id), brand);
-            }
-          });
-
-          return Array.from(optionsMap.values());
+        previous.forEach((brand) => {
+          optionsMap.set(String(brand.id), brand);
         });
-      } catch (error) {
-        if (!cancelled) {
-          console.error("LOAD BRANDS ERROR:", error);
 
-          showErrorToast(
-            error.message || "Failed to load brands."
-          );
+        uniqueRecords.forEach((brand) => {
+          optionsMap.set(String(brand.id), brand);
+        });
+
+        return Array.from(optionsMap.values()).sort((a, b) =>
+          getBrandLabel(a).localeCompare(getBrandLabel(b))
+        );
+      });
+    } catch (error) {
+      console.error("LOAD BRAND / MANUFACTURER ERROR:", error);
+
+      showErrorToast(
+        error?.message || "Failed to load brands / manufacturers."
+      );
+    } finally {
+      setBrandOptionsLoading(false);
+    }
+  }, [showErrorToast]);
+
+  // ====================================================
+  // INITIAL DROPDOWN LOAD
+  // ====================================================
+
+  useEffect(() => {
+    if (!open) return;
+
+    let cancelled = false;
+
+    const load = async () => {
+      const results = await Promise.allSettled([
+        loadStandardDropdowns(),
+        loadBrandOptions(),
+      ]);
+
+      if (cancelled) return;
+
+      results.forEach((result) => {
+        if (result.status === "rejected") {
+          console.error("ITEM MASTER DROPDOWN ERROR:", result.reason);
         }
+      });
+
+      if (results.some((result) => result.status === "rejected")) {
+        showErrorToast("Failed to load some dropdown data.");
       }
     };
 
-    loadBrands();
+    void load();
 
     return () => {
       cancelled = true;
     };
-  }, [open, showErrorToast]);
+  }, [open, loadStandardDropdowns, loadBrandOptions, showErrorToast]);
+
+  // ====================================================
+  // DEFAULT GENERIC BRAND WHEN NO BRAND IS ASSIGNED
+  // ====================================================
+
+  useEffect(() => {
+    if (!open || brandOptionsLoading || brandOptions.length === 0) return;
+
+    const { brandIds } = getBrandRestockData(ItemMaster);
+
+    // Preserve existing assigned brands.
+    if (brandIds.length > 0) return;
+
+    const genericBrand = brandOptions.find((brand) =>
+      [
+        brand?.brandName,
+        brand?.BrandName,
+        brand?.manufacturerName,
+        brand?.ManufacturerName,
+        brand?.name,
+      ].some(
+        (value) =>
+          String(value || "").trim().toLowerCase() === "generic"
+      )
+    );
+
+    if (!genericBrand) return;
+
+    setForm((previous) => {
+      if (previous.BrandManufacturerids.length > 0) return previous;
+
+      return {
+        ...previous,
+        BrandManufacturerids: [String(genericBrand.id)],
+      };
+    });
+  }, [open, ItemMaster, brandOptions, brandOptionsLoading]);
+
+  // ====================================================
+  // REFRESH ALL DROPDOWNS
+  // ====================================================
+
+  const refreshAllDropdowns = useCallback(async () => {
+    if (refreshing || loading) return;
+
+    setRefreshing(true);
+
+    try {
+      const results = await Promise.allSettled([
+        loadStandardDropdowns(),
+        loadBrandOptions(),
+      ]);
+
+      const failed = results.filter(
+        (result) => result.status === "rejected"
+      );
+
+      if (failed.length) {
+        console.error("REFRESH ITEM DROPDOWNS ERROR:", failed);
+
+        showErrorToast("Failed to refresh some dropdowns.");
+        return;
+      }
+
+      showSuccessToast("All dropdowns refreshed successfully.");
+    } finally {
+      setRefreshing(false);
+    }
+  }, [
+    refreshing,
+    loading,
+    loadStandardDropdowns,
+    loadBrandOptions,
+    showSuccessToast,
+    showErrorToast,
+  ]);
 
   // ====================================================
   // UPDATE FIELD
@@ -679,6 +797,12 @@ export default function ItemMasterEditDialog({
     if (!form.ItemConditionid) {
       newErrors.ItemConditionid =
         "Item Condition is required.";
+    }
+
+    // Brand / Manufacturer validation
+    if (!form.BrandManufacturerids.length) {
+      newErrors.BrandManufacturerids =
+        "Brand / Manufacturer is required.";
     }
 
     // ITEM NAME
@@ -946,7 +1070,7 @@ export default function ItemMasterEditDialog({
   // ====================================================
   const renderBrandField = () => (
     <div className="space-y-2">
-      <Label>Brand / Manufacturer</Label>
+      <Label>Brand / Manufacturer <span className="text-destructive">*</span></Label>
 
       <MultiSelect
         options={brandSelectOptions}
@@ -955,8 +1079,14 @@ export default function ItemMasterEditDialog({
         placeholder="Select brand/manufacturer"
         searchPlaceholder="Search brand or manufacturer..."
         className="w-full"
-        disabled={loading}
+        disabled={loading || brandOptionsLoading || brandOptions.length === 0}
       />
+
+      {brandOptionsLoading && (
+        <p className="text-xs text-muted-foreground">
+          Loading brands...
+        </p>
+      )}
 
       {form.BrandManufacturerids.length > 0 && (
         <div className="rounded-md border bg-muted/30 p-2">
@@ -1002,7 +1132,24 @@ export default function ItemMasterEditDialog({
       <DialogContent className="mx-auto flex w-[calc(100%-2rem)] max-w-[700px] max-h-[90vh] flex-col gap-0  overflow-y-auto  px-4 sm:px-6 md:px-10 " variant="fullscreen">
 
         <DialogHeader>
-          <DialogTitle>Edit Item</DialogTitle>
+          <DialogTitle className="flex items-center gap-2">
+            Edit Item
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8 shrink-0"
+              disabled={loading || refreshing}
+              onClick={refreshAllDropdowns}
+              title="Refresh all dropdowns"
+              aria-label="Refresh all dropdowns"
+            >
+              <RiRefreshLine
+                className={`size-4 ${refreshing ? "animate-spin" : ""}`}
+              />
+            </Button>
+          </DialogTitle>
 
           <DialogDescription>
             Update inventory item details.
@@ -1170,6 +1317,23 @@ export default function ItemMasterEditDialog({
                 className="w-full"
                 disabled={loading}
               />
+
+              {normalizeIds(form.DisplayUnitids).length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {units
+                    .filter((unit) =>
+                      normalizeIds(form.DisplayUnitids).includes(String(unit.id))
+                    )
+                    .map((unit) => (
+                      <span
+                        key={unit.id}
+                        className="rounded-md border bg-muted px-2 py-1 text-xs"
+                      >
+                        {unit.unitName} ({unit.abbreviation})
+                      </span>
+                    ))}
+                </div>
+              )}
             </div>
             {/* OPENING BALANCE */}
 
@@ -1617,7 +1781,7 @@ export default function ItemMasterEditDialog({
                                       <td className="p-3">{index + 1}</td>
 
                                       <td className="p-3 font-medium">
-                                        {brand?.label || `Brand #${brandId}`}
+                                        {brand ? getBrandLabel(brand) : `Brand #${brandId}`}
                                       </td>
 
                                       <td className="p-3">

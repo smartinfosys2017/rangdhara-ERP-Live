@@ -1,622 +1,121 @@
 'use client';
 
-import {
-  useEffect,
-  useState,
-} from 'react';
+import { useEffect, useState } from 'react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
+import { apiFetch } from '@/lib/api';
+import CustomFieldInput from '@/app/(protected)/user-management/custom-fields/custom-field-input';
+import { useCustomerForm } from '../use-customer-form';
+import { getEntityConfig } from '../entity-config';
 
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-
-import {
-  Skeleton,
-} from '@/components/ui/skeleton';
-
-import {
-  apiFetch,
-} from '@/lib/api';
-
-import CustomFieldInput from './custom-field-input';
-
-/*
-|--------------------------------------------------------------------------
-| Normalize Field Type
-|--------------------------------------------------------------------------
-*/
-
-const normalizeFieldType = (
-  type
-) => {
-  return String(type || '')
-    .toLowerCase()
-    .trim()
-    .replace(/-/g, '_');
+const getGridColClass = (bsColumn) => {
+  const num = Number(String(bsColumn || 12).replace(/[^\d]/g, '')) || 12;
+  if (num <= 4) return 'md:col-span-4';
+  if (num <= 6) return 'md:col-span-6';
+  return 'md:col-span-12';
 };
 
-/*
-|--------------------------------------------------------------------------
-| Default Value
-|--------------------------------------------------------------------------
-*/
-
-const getDefaultValue = (
-  field
-) => {
-  if (!field) {
-    return '';
-  }
-
-  const type =
-    normalizeFieldType(
-      field.type
-    );
-
-  /*
-  |--------------------------------------------------------------------------
-  | Multi File / Multi Image
-  |--------------------------------------------------------------------------
-  */
-
-  if (
-    type === 'multi_file' ||
-    type === 'multi_image'
-  ) {
-    return [];
-  }
-
-  /*
-  |--------------------------------------------------------------------------
-  | File / Image
-  |--------------------------------------------------------------------------
-  */
-
-  if (
-    type === 'file' ||
-    type === 'image'
-  ) {
-    return '';
-  }
-
-  /*
-  |--------------------------------------------------------------------------
-  | Checkbox
-  |--------------------------------------------------------------------------
-  */
-
-  if (type === 'checkbox') {
-    return (
-      field.defaultValue ===
-        true ||
-      field.defaultValue ===
-        'true' ||
-      field.defaultValue ===
-        '1'
-    );
-  }
-
-  /*
-  |--------------------------------------------------------------------------
-  | Multiselect
-  |--------------------------------------------------------------------------
-  */
-
-  if (
-    type === 'multiselect'
-  ) {
-    if (
-      field.defaultValue
-    ) {
-      if (
-        typeof field.defaultValue ===
-          'string' &&
-        field.defaultValue
-          .trim()
-          .startsWith('[')
-      ) {
-        try {
-          const parsed =
-            JSON.parse(
-              field.defaultValue
-            );
-
-          if (
-            Array.isArray(
-              parsed
-            )
-          ) {
-            return parsed;
-          }
-        } catch {
-          // Continue
-        }
-      }
-
-      return String(
-        field.defaultValue
-      )
+const getDefaultValue = (field) => {
+  const type = String(field?.type || '').toLowerCase().trim().replace(/-/g, '_');
+  const def = field?.defaultValue;
+  if (['checkbox', 'multiselect', 'multi_file', 'multi_image', 'multi_attachment'].includes(type)) {
+    if (!def) return [];
+    if (Array.isArray(def)) return def;
+    try {
+      const parsed = JSON.parse(def);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      return String(def)
         .split(',')
-        .map(
-          (item) =>
-            item.trim()
-        )
+        .map((s) => s.trim())
         .filter(Boolean);
     }
-
     return [];
   }
-
-  /*
-  |--------------------------------------------------------------------------
-  | Normal Field
-  |--------------------------------------------------------------------------
-  */
-
-  return (
-    field.defaultValue ??
-    ''
-  );
+  if (type === 'colorpicker') return def || '#000000';
+  return def ?? '';
 };
 
-export default function CustomerCustomFields({
-  customerId,
-  values,
-  onChange,
-  disabled = false,
-}) {
-  const [
-    fields,
-    setFields,
-  ] = useState([]);
-
-  const [
-    loading,
-    setLoading,
-  ] = useState(true);
+const CustomerCustomFields = ({ entityType = 'customer' }) => {
+  const entityConfig = getEntityConfig(entityType);
+  const { values, errors, setField, setCustomerFieldDefs } = useCustomerForm();
+  const [fields, setFields] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    let mounted = true;
+    let cancelled = false;
 
-    const loadCustomFields =
-      async () => {
-        try {
-          setLoading(true);
-
-          /*
-          |--------------------------------------------------------------------------
-          | Load Field Definitions
-          |--------------------------------------------------------------------------
-          */
-
-          const fieldsResponse =
-            await apiFetch(
-              '/api/custom_fields?fieldto=customers',
-              {
-                method: 'GET',
-              }
-            );
-
-          const fieldsResult =
-            await fieldsResponse.json();
-
-          if (
-            !fieldsResponse.ok ||
-            !fieldsResult?.success
-          ) {
-            throw new Error(
-              fieldsResult?.message ||
-                'Failed to load custom fields.'
-            );
-          }
-
-          if (!mounted) {
-            return;
-          }
-
-          const customFieldList =
-            Array.isArray(
-              fieldsResult.data
-            )
-              ? fieldsResult.data
-              : [];
-
-          setFields(
-            customFieldList
-          );
-
-          /*
-          |--------------------------------------------------------------------------
-          | Existing Customer
-          |--------------------------------------------------------------------------
-          */
-
-          if (customerId) {
-            const customerResponse =
-              await apiFetch(
-                `/api/customers?id=${customerId}`,
-                {
-                  method: 'GET',
-                }
-              );
-
-            const customerResult =
-              await customerResponse.json();
-
-            if (
-              !customerResponse.ok ||
-              !customerResult?.success
-            ) {
-              throw new Error(
-                customerResult?.message ||
-                  'Failed to load customer.'
-              );
-            }
-
-            if (!mounted) {
-              return;
-            }
-
-            /*
-            |--------------------------------------------------------------------------
-            | API returns data as an array
-            |--------------------------------------------------------------------------
-            |
-            | Example:
-            |
-            | data: [
-            |   {
-            |     id: 5,
-            |     custom_field_values: {...}
-            |   }
-            | ]
-            |
-            */
-
-            const customer =
-              Array.isArray(
-                customerResult.data
-              )
-                ? customerResult.data.find(
-                    (item) =>
-                      String(
-                        item?.id
-                      ) ===
-                      String(
-                        customerId
-                      )
-                  ) ||
-                  customerResult
-                    .data[0]
-                : customerResult.data;
-
-            const savedValues =
-              customer
-                ?.custom_field_values;
-
-            /*
-            |--------------------------------------------------------------------------
-            | Build complete values object
-            |--------------------------------------------------------------------------
-            |
-            | This is important because the API may only save fields
-            | that have values.
-            |
-            */
-
-            const completeValues =
-              {};
-
-            customFieldList.forEach(
-              (field) => {
-                if (!field?.slug) {
-                  return;
-                }
-
-                if (
-                  savedValues &&
-                  Object.prototype.hasOwnProperty.call(
-                    savedValues,
-                    field.slug
-                  )
-                ) {
-                  let saved =
-                    savedValues[
-                      field.slug
-                    ];
-
-                  const type =
-                    normalizeFieldType(
-                      field.type
-                    );
-
-                  /*
-                  |--------------------------------------------------------------------------
-                  | Multi fields
-                  |--------------------------------------------------------------------------
-                  |
-                  | If backend has stored JSON as string,
-                  | convert it back to array.
-                  |
-                  */
-
-                  if (
-                    type ===
-                      'multi_file' ||
-                    type ===
-                      'multi_image'
-                  ) {
-                    if (
-                      typeof saved ===
-                        'string'
-                    ) {
-                      try {
-                        const parsed =
-                          JSON.parse(
-                            saved
-                          );
-
-                        if (
-                          Array.isArray(
-                            parsed
-                          )
-                        ) {
-                          saved =
-                            parsed;
-                        }
-                      } catch {
-                        /*
-                         * Empty string means no files.
-                         */
-                        if (
-                          !saved.trim()
-                        ) {
-                          saved = [];
-                        }
-                      }
-                    }
-
-                    if (
-                      !Array.isArray(
-                        saved
-                      )
-                    ) {
-                      saved = [];
-                    }
-                  }
-
-                  completeValues[
-                    field.slug
-                  ] = saved;
-                } else {
-                  completeValues[
-                    field.slug
-                  ] =
-                    getDefaultValue(
-                      field
-                    );
-                }
-              }
-            );
-
-            /*
-            |--------------------------------------------------------------------------
-            | Only update parent when mounted
-            |--------------------------------------------------------------------------
-            */
-
-            onChange(
-              completeValues
-            );
-
-            return;
-          }
-
-          /*
-          |--------------------------------------------------------------------------
-          | New Customer
-          |--------------------------------------------------------------------------
-          */
-
-          const defaultValues =
-            {};
-
-          customFieldList.forEach(
-            (field) => {
-              if (!field?.slug) {
-                return;
-              }
-
-              defaultValues[
-                field.slug
-              ] =
-                getDefaultValue(
-                  field
-                );
-            }
-          );
-
-          /*
-          |--------------------------------------------------------------------------
-          | Don't overwrite values already entered by user
-          |--------------------------------------------------------------------------
-          */
-
-          if (
-            !values ||
-            Object.keys(values)
-              .length === 0
-          ) {
-            onChange(
-              defaultValues
-            );
-          }
-        } catch (error) {
-          console.error(
-            'CUSTOM FIELD LOAD ERROR:',
-            error
-          );
-        } finally {
-          if (mounted) {
-            setLoading(false);
-          }
+    async function loadFields() {
+      try {
+        setLoading(true);
+        const res = await apiFetch('/api/custom_fields?fieldto=customers&disabled=false&limit=100');
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && json?.success && Array.isArray(json.data)) {
+          setFields(json.data);
+          setCustomerFieldDefs(json.data);
         }
-      };
+      } catch {
+        if (!cancelled) {
+          setFields([]);
+          setCustomerFieldDefs([]);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
 
-    loadCustomFields();
-
+    loadFields();
     return () => {
-      mounted = false;
+      cancelled = true;
     };
+  }, [setCustomerFieldDefs]);
 
-    /*
-    |--------------------------------------------------------------------------
-    | IMPORTANT
-    |--------------------------------------------------------------------------
-    |
-    | Do not add values/onChange here.
-    |
-    */
-
-  }, [customerId]);
-
-  /*
-  |--------------------------------------------------------------------------
-  | Loading
-  |--------------------------------------------------------------------------
-  */
-
-  if (loading) {
-    return (
-      <Card>
-        <CardHeader>
-          <Skeleton className="h-6 w-48" />
-        </CardHeader>
-
-        <CardContent className="grid gap-5 md:grid-cols-2">
-          <Skeleton className="h-20" />
-          <Skeleton className="h-20" />
-          <Skeleton className="h-20" />
-          <Skeleton className="h-20" />
-        </CardContent>
-      </Card>
-    );
-  }
-
-  /*
-  |--------------------------------------------------------------------------
-  | No Fields
-  |--------------------------------------------------------------------------
-  */
-
-  if (!fields.length) {
-    return null;
-  }
-
-  /*
-  |--------------------------------------------------------------------------
-  | Render
-  |--------------------------------------------------------------------------
-  */
+  const handleFieldChange = (slug, val) => {
+    setField('customFields', (prev) => ({
+      ...(prev && typeof prev === 'object' ? prev : {}),
+      [slug]: val,
+    }));
+  };
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>
-          Custom Fields
-        </CardTitle>
+      <CardHeader id="custom_fields">
+        <CardTitle>Custom Fields</CardTitle>
       </CardHeader>
-
       <CardContent>
-        <div className="grid gap-5 md:grid-cols-2">
-          {fields.map(
-            (field) => {
-              const type =
-                normalizeFieldType(
-                  field.type
-                );
-
-              /*
-              |--------------------------------------------------------------------------
-              | Full Width
-              |--------------------------------------------------------------------------
-              */
-
-              const fullWidth =
-                type ===
-                  'textarea' ||
-                type === 'file' ||
-                type === 'image' ||
-                type ===
-                  'multi_file' ||
-                type ===
-                  'multi_image';
-
-              /*
-              |--------------------------------------------------------------------------
-              | Current Value
-              |--------------------------------------------------------------------------
-              */
-
-              let currentValue =
-                values?.[
-                  field.slug
-                ];
-
-              /*
-              |--------------------------------------------------------------------------
-              | Default Value
-              |--------------------------------------------------------------------------
-              */
-
-              if (
-                currentValue ===
-                  undefined ||
-                currentValue === null
-              ) {
-                currentValue =
-                  getDefaultValue(
-                    field
-                  );
-              }
-
+        {loading ? (
+          <div className="grid gap-4 md:grid-cols-2">
+            <Skeleton className="h-10" />
+            <Skeleton className="h-10" />
+          </div>
+        ) : fields.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-input p-6 text-center text-sm text-muted-foreground">
+            No custom fields configured for {entityConfig.pluralLower}.
+          </div>
+        ) : (
+          <div className="grid gap-5 md:grid-cols-12">
+            {fields.map((field) => {
+              const currentValues = values.customFields || {};
+              const hasValue = Object.prototype.hasOwnProperty.call(currentValues, field.slug);
+              const val = hasValue ? currentValues[field.slug] : getDefaultValue(field);
+              const fieldError = errors[`customField:${field.slug}`];
               return (
-                <div
-                  key={field.id}
-                  className={
-                    fullWidth
-                      ? 'md:col-span-2'
-                      : ''
-                  }
-                >
+                <div key={field.id || field.slug} className={getGridColClass(field.bsColumn)}>
                   <CustomFieldInput
                     field={field}
-                    value={
-                      currentValue
-                    }
-                    onChange={(
-                      newValue
-                    ) => {
-                      onChange({
-                        ...(values ||
-                          {}),
-                        [field.slug]:
-                          newValue,
-                      });
-                    }}
-                    disabled={
-                      disabled ||
-                      field.disabled
-                    }
+                    value={val}
+                    onChange={(nextVal) => handleFieldChange(field.slug, nextVal)}
+                    disabled={Boolean(field.disabled)}
                   />
+                  {fieldError && <p className="mt-1.5 text-xs text-destructive">{fieldError}</p>}
                 </div>
               );
-            }
-          )}
-        </div>
+            })}
+          </div>
+        )}
       </CardContent>
     </Card>
   );
-}
+};
+
+export { CustomerCustomFields };

@@ -179,14 +179,28 @@ const getItemMasterWhere = (searchParams, options = {}) => {
   }
 
   // Created by filter
-  if (options.createdBy) {
+  if (Array.isArray(options.createdBy) && options.createdBy.length > 0) {
+    andConditions.push({
+      createby:
+        options.createdBy.length === 1
+          ? String(options.createdBy[0])
+          : { in: options.createdBy.map(String) },
+    });
+  } else if (options.createdBy && typeof options.createdBy === "string") {
     andConditions.push({
       createby: String(options.createdBy),
     });
   }
 
   // Updated by filter
-  if (options.updatedBy) {
+  if (Array.isArray(options.updatedBy) && options.updatedBy.length > 0) {
+    andConditions.push({
+      updateby:
+        options.updatedBy.length === 1
+          ? String(options.updatedBy[0])
+          : { in: options.updatedBy.map(String) },
+    });
+  } else if (options.updatedBy && typeof options.updatedBy === "string") {
     andConditions.push({
       updateby: String(options.updatedBy),
     });
@@ -417,8 +431,24 @@ export async function GET(request) {
           .filter(Boolean),
       ),
     ];
-    const createdBy = searchParams.get("createdBy")?.trim() || "";
-    const updatedBy = searchParams.get("updatedBy")?.trim() || "";
+    const createdByIds = [
+      ...new Set(
+        searchParams
+          .getAll("createdBy")
+          .flatMap((value) => String(value ?? "").split(","))
+          .map((value) => value.trim())
+          .filter((value) => value && value.toLowerCase() !== "all"),
+      ),
+    ];
+    const updatedByIds = [
+      ...new Set(
+        searchParams
+          .getAll("updatedBy")
+          .flatMap((value) => String(value ?? "").split(","))
+          .map((value) => value.trim())
+          .filter((value) => value && value.toLowerCase() !== "all"),
+      ),
+    ];
 
     const restockLevelMin = searchParams.get("restockLevelMin");
     const restockLevelMax = searchParams.get("restockLevelMax");
@@ -573,8 +603,8 @@ export async function GET(request) {
         condition.ProductType || "-",
       ]),
     );
-    const createdById = createdBy || undefined;
-    const updatedById = updatedBy || undefined;
+    const createdById = createdByIds.length > 0 ? createdByIds : undefined;
+    const updatedById = updatedByIds.length > 0 ? updatedByIds : undefined;
 
     // Return empty when lookup filter has no matching record
     if (

@@ -5,7 +5,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { checkMenuAccess } from "@/lib/module-access";
-import { string } from "zod";
+import { getAuthenticatedUser } from "@/lib/auth-user";
 /*
 |--------------------------------------------------------------------------
 | Configuration
@@ -374,6 +374,26 @@ async function getCustomerFieldDefinitions() {
     where: {
       fieldto: CUSTOMER_FIELD_TO,
       disabled: false,
+      deletedAt: null,
+    },
+
+    orderBy: [
+      {
+        fieldOrder: "asc",
+      },
+      {
+        id: "asc",
+      },
+    ],
+  });
+}
+
+async function getRoleFieldDefinitions() {
+  return prisma.customField.findMany({
+    where: {
+      fieldto: "roles",
+      disabled: false,
+      deletedAt: null,
     },
 
     orderBy: [
@@ -563,6 +583,10 @@ async function parseRequestData(request) {
       body.customFields = parseJSON(body.customFields, {});
     }
 
+    if (typeof body.roleCustomFields === "string") {
+      body.roleCustomFields = parseJSON(body.roleCustomFields, {});
+    }
+
     return {
       body,
       files,
@@ -638,6 +662,10 @@ async function processCustomFieldUploads({
 
     if (bracketMatch) {
       slug = bracketMatch[1];
+    }
+
+    if (key.startsWith("roleCustomField_")) {
+      slug = key.substring("roleCustomField_".length);
     }
 
     if (!slug) {
@@ -719,12 +747,213 @@ async function processCustomFieldUploads({
 function normalizeCustomerPayload(body) {
   if (body && typeof body.customer === "object" && body.customer !== null) {
     const c = body.customer;
-    const contact = body.contact && typeof body.contact === "object" ? body.contact : null;
-    const account = body.account && typeof body.account === "object" ? body.account : { create: false };
-    const addresses = Array.isArray(body.addresses) ? body.addresses : [];
+    const rawContact = body.contact && typeof body.contact === "object" ? body.contact : null;
+    const contact = rawContact
+      ? {
+          ...rawContact,
+          country: rawContact.country ? String(rawContact.country).trim() : null,
+          whatsappSameAsMobile: Boolean(rawContact.whatsappSameAsMobile),
+        }
+      : null;
+    const rawAdditionalContacts = Array.isArray(body.additionalContacts)
+      ? body.additionalContacts
+      : [];
+    const additionalContacts = rawAdditionalContacts
+      .filter((item) => item && typeof item === "object")
+      .map((item) => {
+        const mobile = item.mobile ? String(item.mobile).trim() : null;
+        const whatsappSameAsMobile = Boolean(item.whatsappSameAsMobile);
+        const whatsapp = whatsappSameAsMobile
+          ? mobile
+          : item.whatsapp
+            ? String(item.whatsapp).trim()
+            : null;
+        const mobileCountryCode = item.mobileCountryCode
+          ? String(item.mobileCountryCode).trim()
+          : "+91";
+        const whatsappCountryCode = whatsappSameAsMobile
+          ? mobileCountryCode
+          : item.whatsappCountryCode
+            ? String(item.whatsappCountryCode).trim()
+            : "+91";
+        const rawItemAcc =
+          item.account && typeof item.account === "object" ? item.account : {};
+        const itemLoginMethod =
+          rawItemAcc.loginMethod === "mobile_otp" ? "mobile_otp" : "email";
+        const itemOtpGateway =
+          rawItemAcc.otpGateway === "whatsapp" ? "whatsapp" : "sms";
+        const itemRequireCaptcha =
+          typeof rawItemAcc.requireCaptcha === "boolean"
+            ? rawItemAcc.requireCaptcha
+            : true;
+        const itemLoginEmail = rawItemAcc.loginEmail
+          ? String(rawItemAcc.loginEmail).trim().toLowerCase()
+          : item.email
+            ? String(item.email).trim().toLowerCase()
+            : null;
+        const itemLoginMobileCode = rawItemAcc.loginMobileCountryCode
+          ? String(rawItemAcc.loginMobileCountryCode).trim()
+          : mobileCountryCode;
+        const itemLoginMobile = rawItemAcc.loginMobile
+          ? String(rawItemAcc.loginMobile).trim()
+          : mobile;
+        return {
+          firstName: item.firstName ? String(item.firstName).trim() : null,
+          lastName: item.lastName ? String(item.lastName).trim() : null,
+          country: item.country ? String(item.country).trim() : null,
+          department: item.department ? String(item.department).trim() : null,
+          designation: item.designation ? String(item.designation).trim() : null,
+          email: item.email ? String(item.email).trim() : null,
+          landline: item.landline ? String(item.landline).trim() : null,
+          mobileCountryCode,
+          mobile,
+          mobileFull: item.mobileFull || (mobile ? `${mobileCountryCode}${mobile}` : null),
+          whatsappSameAsMobile,
+          whatsappCountryCode,
+          whatsapp,
+          whatsappFull:
+            item.whatsappFull || (whatsapp ? `${whatsappCountryCode}${whatsapp}` : null),
+          isChatAccount: Boolean(item.isChatAccount),
+          roleIds: Array.isArray(item.roleIds)
+            ? [...new Set(item.roleIds.map(String).filter(Boolean))]
+            : [],
+          userId: item.userId ? String(item.userId).trim() : null,
+          loginAccount: {
+            enabled: Boolean(rawItemAcc.create),
+            loginMethod: itemLoginMethod,
+            otpGateway: itemOtpGateway,
+            requireCaptcha: itemRequireCaptcha,
+            loginEmail: itemLoginEmail,
+            loginMobileCountryCode: itemLoginMobileCode,
+            loginMobile: itemLoginMobile,
+            loginMobileFull: itemLoginMobile ? `${itemLoginMobileCode}${itemLoginMobile}` : null,
+          },
+          _account: {
+            create: Boolean(rawItemAcc.create),
+            loginMethod: itemLoginMethod,
+            otpGateway: itemOtpGateway,
+            requireCaptcha: itemRequireCaptcha,
+            loginEmail: itemLoginEmail,
+            loginMobile: itemLoginMobile,
+            password: rawItemAcc.password ? String(rawItemAcc.password) : null,
+          },
+        };
+      })
+      .filter(
+        (item) =>
+          item.firstName ||
+          item.lastName ||
+          item.department ||
+          item.designation ||
+          item.email ||
+          item.landline ||
+          item.mobile ||
+          item.whatsapp ||
+          item.userId ||
+          item._account.create,
+      );
+    const rawAccount =
+      body.account && typeof body.account === "object" ? body.account : { create: false };
+    const loginMethod =
+      rawAccount.loginMethod === "mobile_otp" ? "mobile_otp" : "email";
+    const otpGateway =
+      rawAccount.otpGateway === "whatsapp" ? "whatsapp" : "sms";
+    const requireCaptcha =
+      typeof rawAccount.requireCaptcha === "boolean"
+        ? rawAccount.requireCaptcha
+        : true;
+    const rawLoginEmail = rawAccount.loginEmail
+      ? String(rawAccount.loginEmail).trim().toLowerCase()
+      : null;
+    const rawLoginMobileCode = rawAccount.loginMobileCountryCode
+      ? String(rawAccount.loginMobileCountryCode).trim()
+      : contact?.mobileCountryCode || "+91";
+    const rawLoginMobile = rawAccount.loginMobile
+      ? String(rawAccount.loginMobile).trim()
+      : contact?.mobile
+        ? String(contact.mobile).trim()
+        : null;
+    const account = {
+      ...rawAccount,
+      create: Boolean(rawAccount.create),
+      loginMethod,
+      otpGateway,
+      requireCaptcha,
+      loginEmail: rawLoginEmail,
+      loginMobileCountryCode: rawLoginMobileCode,
+      loginMobile: rawLoginMobile,
+    };
+    const normalizeAddressType = (value) => {
+      const normalized = String(value || "").trim().toUpperCase();
+      if (normalized === "SHIP" || normalized === "SHIPPING" || normalized === "SUPPLY") {
+        return "Shipping";
+      }
+      if (normalized === "BOTH") return "Both";
+      return "Billing";
+    };
 
-    const firstBuy = addresses.find((a) => String(a?.type || "").toUpperCase() === "BUY");
-    const firstSupply = addresses.find((a) => String(a?.type || "").toUpperCase() === "SUPPLY");
+    const addresses = Array.isArray(body.addresses)
+      ? body.addresses.map((a) => {
+          const fallbackType = normalizeAddressType(a?.type);
+          const hasExplicitFlags =
+            typeof a?.isBilling === "boolean" || typeof a?.isShipping === "boolean";
+          const isBilling = hasExplicitFlags
+            ? Boolean(a.isBilling)
+            : fallbackType === "Billing" || fallbackType === "Both";
+          const isShipping = hasExplicitFlags
+            ? Boolean(a.isShipping)
+            : fallbackType === "Shipping" || fallbackType === "Both";
+          const type =
+            isBilling && isShipping
+              ? "Both"
+              : isShipping
+                ? "Shipping"
+                : "Billing";
+          const mobileCode = a?.mobileCountryCode
+            ? String(a.mobileCountryCode).trim()
+            : "+91";
+          const mobile = a?.mobile ? String(a.mobile).trim() : null;
+          const whatsappSameAsMobile = Boolean(a?.whatsappSameAsMobile);
+          return {
+            ...a,
+            isBilling,
+            isShipping,
+            type,
+            mobileCountryCode: mobileCode,
+            mobile,
+            whatsappSameAsMobile,
+            whatsappCountryCode: whatsappSameAsMobile
+              ? mobileCode
+              : a?.whatsappCountryCode
+                ? String(a.whatsappCountryCode).trim()
+                : "+91",
+            whatsapp: whatsappSameAsMobile
+              ? mobile
+              : a?.whatsapp
+                ? String(a.whatsapp).trim()
+                : null,
+          };
+        })
+      : [];
+
+    const firstBuy = addresses.find((a) => a.isBilling);
+    const firstSupply = addresses.find((a) => a.isShipping);
+
+    const roleIds = Array.isArray(c.roleIds)
+      ? [...new Set(c.roleIds.map((r) => String(r).trim()).filter(Boolean))]
+      : c.roleId
+        ? [String(c.roleId).trim()]
+        : [];
+    const primaryRoleId = roleIds[0] || (c.roleId ? String(c.roleId).trim() : null);
+
+    const currencies = Array.isArray(c.currencies)
+      ? [...new Set(c.currencies.map((cur) => String(cur).trim()).filter(Boolean))]
+      : c.defaultCurrency || c.currency
+        ? [String(c.defaultCurrency ?? c.currency).trim()]
+        : [];
+    const primaryCurrency = currencies[0] || c.defaultCurrency || c.currency || null;
+
+    const roleCustomFields = normalizeCustomFields(body.roleCustomFields);
 
     const mobileNumbers = Array.isArray(c.mobileNumbers) ? c.mobileNumbers : [];
     const defaultMobile = mobileNumbers.find((m) => m?.isDefault) || mobileNumbers[0];
@@ -743,7 +972,8 @@ function normalizeCustomerPayload(body) {
       contactEmail: contact?.email || null,
       phone: computedPhone,
       website: c.website || null,
-      currency: c.defaultCurrency ?? c.currency ?? null,
+      currency: primaryCurrency,
+      currencies,
       defaultLanguage: c.defaultLanguage || null,
       address: c.address || null,
       city: c.city || null,
@@ -763,19 +993,35 @@ function normalizeCustomerPayload(body) {
       groups: c.groups ?? body.groups ?? [],
       active: c.active ?? body.active,
       customFields: body.customFields,
-      roleId: c.roleId || null,
+      roleCustomFields,
+      roleId: primaryRoleId,
+      roleIds,
       account,
       removeLogo: Boolean(body.removeLogo),
       profileData: {
         ...(c.logoUrl ? { logoUrl: c.logoUrl } : {}),
-        roleId: c.roleId || null,
+        roleId: primaryRoleId,
+        roleIds,
+        currencies,
         source: c.source || null,
         landline: c.landline || null,
         mobileNumbers,
         whatsappNumbers: Array.isArray(c.whatsappNumbers) ? c.whatsappNumbers : [],
         whatsappSameAsMobile: Boolean(c.whatsappSameAsMobile),
         contact,
+        additionalContacts,
         addresses,
+        roleCustomFields,
+        loginAccount: {
+          enabled: Boolean(rawAccount.create),
+          loginMethod,
+          otpGateway,
+          requireCaptcha,
+          loginEmail: rawLoginEmail,
+          loginMobileCountryCode: rawLoginMobileCode,
+          loginMobile: rawLoginMobile,
+          loginMobileFull: rawLoginMobile ? `${rawLoginMobileCode}${rawLoginMobile}` : null,
+        },
       },
     };
   }
@@ -814,6 +1060,139 @@ function normalizeCustomerPayload(body) {
     removeLogo: false,
     profileData: null,
   };
+}
+
+/*
+|--------------------------------------------------------------------------
+| Sync Additional Contact User Accounts
+|--------------------------------------------------------------------------
+*/
+
+async function syncAdditionalContactUsers(
+  tx,
+  { additionalContacts = [], resolvedRoleId, customerCompany, isActive, fallbackCountry, entityType = "customer" }
+) {
+  const existingUserIds = [
+    ...new Set(additionalContacts.map((c) => c?.userId).filter(Boolean)),
+  ];
+  const existingUsers = existingUserIds.length
+    ? await tx.user.findMany({ where: { id: { in: existingUserIds } } })
+    : [];
+  const existingUserMap = new Map(existingUsers.map((u) => [u.id, u]));
+
+  const cleaned = [];
+
+  for (const contact of additionalContacts) {
+    const { _account, ...rest } = contact;
+    const contactEmail = _account?.loginEmail || (rest.email ? String(rest.email).trim().toLowerCase() : "");
+    const userCountry = rest.country || fallbackCountry || null;
+    const contactRoleIds = Array.isArray(rest.roleIds)
+      ? [...new Set(rest.roleIds.map(String).filter(Boolean))]
+      : [];
+    const effectiveRoleId = contactRoleIds[0] || resolvedRoleId;
+    let linkedUserId = rest.userId || null;
+
+    if (linkedUserId) {
+      const existingUser = existingUserMap.get(linkedUserId);
+      if (existingUser) {
+        const nextEmail = contactEmail || existingUser.email;
+        const emailChanged = existingUser.email.toLowerCase() !== nextEmail.toLowerCase();
+        const prevUserMeta =
+          existingUser.customFields &&
+          typeof existingUser.customFields === "object" &&
+          !Array.isArray(existingUser.customFields)
+            ? existingUser.customFields
+            : {};
+        await tx.user.update({
+          where: { id: existingUser.id },
+          data: {
+            name: customerCompany,
+            firstName: rest.firstName || existingUser.firstName,
+            lastName: rest.lastName || existingUser.lastName,
+            email: nextEmail,
+            country: userCountry,
+            ...(effectiveRoleId ? { roleId: effectiveRoleId } : {}),
+            customFields: {
+              ...prevUserMeta,
+              companyName: customerCompany,
+              entityType,
+              contactRoleIds,
+            },
+            ...(_account?.create && _account?.password
+              ? { password: await bcrypt.hash(String(_account.password), 12) }
+              : {}),
+            status: isActive ? "ACTIVE" : "INACTIVE",
+            ...(emailChanged ? { emailVerifiedAt: null } : {}),
+          },
+        });
+      } else {
+        linkedUserId = null;
+      }
+    }
+
+    if (!linkedUserId && _account?.create && contactEmail && effectiveRoleId) {
+      const rawPassword = _account.password ? String(_account.password) : "demo123";
+      const createdUser = await tx.user.create({
+        data: {
+          email: contactEmail,
+          password: await bcrypt.hash(rawPassword, 12),
+          name: customerCompany,
+          firstName: rest.firstName || null,
+          lastName: rest.lastName || null,
+          country: userCountry,
+          roleId: effectiveRoleId,
+          customFields: {
+            companyName: customerCompany,
+            entityType,
+            contactRoleIds,
+          },
+          status: isActive ? "ACTIVE" : "INACTIVE",
+          emailVerifiedAt: new Date(),
+        },
+        select: { id: true },
+      });
+      linkedUserId = createdUser.id;
+    }
+
+    cleaned.push({
+      ...rest,
+      roleIds: contactRoleIds,
+      userId: linkedUserId,
+    });
+  }
+
+  return cleaned;
+}
+
+async function resolveAuditUserNames(records = []) {
+  const userIds = [
+    ...new Set(
+      records
+        .flatMap((r) => [r?.createby, r?.updateby])
+        .filter(Boolean)
+        .map(String),
+    ),
+  ];
+
+  if (userIds.length === 0) return new Map();
+
+  const users = await prisma.user.findMany({
+    where: { id: { in: userIds } },
+    select: {
+      id: true,
+      name: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+    },
+  });
+
+  return new Map(
+    users.map((u) => {
+      const fullName = [u.firstName, u.lastName].filter(Boolean).join(" ").trim();
+      return [String(u.id), fullName || u.name || u.email || "-"];
+    }),
+  );
 }
 
 /*
@@ -881,16 +1260,64 @@ export async function POST(request) {
       );
     }
 
+    if (
+      isStructured &&
+      (!String(profileData?.contact?.firstName || "").trim() ||
+        !String(profileData?.contact?.lastName || "").trim())
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Primary contact first name and last name are required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (
+      isStructured &&
+      !String(profileData?.contact?.country || country || "").trim()
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Primary contact country is required.",
+        },
+        { status: 400 },
+      );
+    }
+
     const normalizedCompanyEmail = email ? String(email).trim().toLowerCase() : "";
     const normalizedContactEmail = contactEmail
       ? String(contactEmail).trim().toLowerCase()
       : "";
+    const normalizedAccountLoginEmail = account?.loginEmail
+      ? String(account.loginEmail).trim().toLowerCase()
+      : "";
     const loginEmail =
-      (account?.create ? normalizedContactEmail || normalizedCompanyEmail : "") ||
+      (account?.create
+        ? normalizedAccountLoginEmail || normalizedContactEmail || normalizedCompanyEmail
+        : "") ||
       normalizedCompanyEmail ||
       normalizedContactEmail;
 
-    if (account?.create && !loginEmail) {
+    const isMobileOtpAccount =
+      Boolean(account?.create) && account?.loginMethod === "mobile_otp";
+
+    if (
+      isMobileOtpAccount &&
+      !String(account?.loginMobile || profileData?.contact?.mobile || "").trim()
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Primary contact mobile number is required for Mobile OTP login.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (account?.create && !isMobileOtpAccount && !loginEmail) {
       return NextResponse.json(
         {
           success: false,
@@ -900,7 +1327,11 @@ export async function POST(request) {
       );
     }
 
-    if (account?.create && (!account?.password || String(account.password).length < 8)) {
+    if (
+      account?.create &&
+      !isMobileOtpAccount &&
+      (!account?.password || String(account.password).length < 8)
+    ) {
       return NextResponse.json(
         {
           success: false,
@@ -919,6 +1350,48 @@ export async function POST(request) {
         },
         { status: 400 },
       );
+    }
+
+    if (isStructured && Array.isArray(profileData?.additionalContacts)) {
+      for (let i = 0; i < profileData.additionalContacts.length; i += 1) {
+        const ac = profileData.additionalContacts[i];
+        const label = `Additional contact #${i + 1}`;
+        if (!String(ac.firstName || "").trim() || !String(ac.lastName || "").trim()) {
+          return NextResponse.json(
+            { success: false, message: `${label}: first name and last name are required.` },
+            { status: 400 },
+          );
+        }
+        if (!String(ac.country || "").trim()) {
+          return NextResponse.json(
+            { success: false, message: `${label}: country is required.` },
+            { status: 400 },
+          );
+        }
+        if (ac._account?.create) {
+          if (ac._account.loginMethod === "mobile_otp") {
+            if (!String(ac._account.loginMobile || ac.mobile || "").trim()) {
+              return NextResponse.json(
+                { success: false, message: `${label}: mobile number is required for Mobile OTP login.` },
+                { status: 400 },
+              );
+            }
+          } else {
+            if (!String(ac._account.loginEmail || ac.email || "").trim()) {
+              return NextResponse.json(
+                { success: false, message: `${label}: email is required to create a login account.` },
+                { status: 400 },
+              );
+            }
+            if (!ac._account.password || ac._account.password.length < 8) {
+              return NextResponse.json(
+                { success: false, message: `${label}: password must be at least 8 characters.` },
+                { status: 400 },
+              );
+            }
+          }
+        }
+      }
     }
 
     const customerEmail = normalizedCompanyEmail || normalizedContactEmail || null;
@@ -973,8 +1446,23 @@ export async function POST(request) {
       normalizeCustomFields(customFields),
     );
 
+    const requestedEntityType =
+      String(body?.entityType || body?.customer?.entityType || "customer").toLowerCase() === "vendor"
+        ? "vendor"
+        : "customer";
+
     if (profileData) {
-      finalCustomFields._customerProfile = profileData;
+      finalCustomFields._customerProfile = {
+        ...profileData,
+        entityType: requestedEntityType,
+        additionalContacts: (profileData.additionalContacts || []).map(
+          ({ _account, ...clean }) => clean
+        ),
+      };
+    } else {
+      finalCustomFields._customerProfile = {
+        entityType: requestedEntityType,
+      };
     }
 
     /*
@@ -984,7 +1472,14 @@ export async function POST(request) {
     */
 
     const result = await prisma.$transaction(async (tx) => {
+      const currentUser = await getAuthenticatedUser();
+      const currentUserId = currentUser?.id ? String(currentUser.id) : null;
       let user = null;
+
+      const primaryContactRoleIds = Array.isArray(profileData?.contact?.roleIds)
+        ? [...new Set(profileData.contact.roleIds.map(String).filter(Boolean))]
+        : [];
+      const primaryUserRoleId = primaryContactRoleIds[0] || resolvedRoleId;
 
       if (loginEmail) {
         const rawPassword =
@@ -992,14 +1487,21 @@ export async function POST(request) {
             ? String(account.password)
             : "demo123";
 
+        const userCountry = profileData?.contact?.country || country || null;
+
         user = await tx.user.create({
           data: {
             email: loginEmail,
             name: customerCompany,
             firstName: profileData?.contact?.firstName || null,
             lastName: profileData?.contact?.lastName || null,
-            country: country || null,
-            roleId: resolvedRoleId,
+            country: userCountry,
+            roleId: primaryUserRoleId,
+            customFields: {
+              companyName: customerCompany,
+              entityType: requestedEntityType,
+              contactRoleIds: primaryContactRoleIds,
+            },
             password: await bcrypt.hash(rawPassword, 12),
             status: isActive ? "ACTIVE" : "INACTIVE",
             emailVerifiedAt: new Date(),
@@ -1008,10 +1510,28 @@ export async function POST(request) {
             id: true,
             email: true,
             name: true,
+            firstName: true,
+            lastName: true,
+            country: true,
             roleId: true,
             status: true,
           },
         });
+      }
+
+      if (Array.isArray(profileData?.additionalContacts) && profileData.additionalContacts.length > 0) {
+        const syncedContacts = await syncAdditionalContactUsers(tx, {
+          additionalContacts: profileData.additionalContacts,
+          resolvedRoleId,
+          customerCompany,
+          isActive,
+          fallbackCountry: country || null,
+          entityType: requestedEntityType,
+        });
+        finalCustomFields._customerProfile = {
+          ...(finalCustomFields._customerProfile || {}),
+          additionalContacts: syncedContacts,
+        };
       }
 
       const customer = await tx.customer.create({
@@ -1045,9 +1565,21 @@ export async function POST(request) {
         },
       });
 
+      // Set createby and keep updateby/updatedAt NULL on create
+      await tx.$executeRawUnsafe(
+        `UPDATE "Customer" SET "createby" = $1, "updateby" = NULL, "updatedAt" = NULL WHERE "id" = $2`,
+        currentUserId,
+        customer.id,
+      );
+
       return {
         user,
-        customer,
+        customer: {
+          ...customer,
+          createby: currentUserId,
+          updateby: null,
+          updatedAt: null,
+        },
       };
     });
 
@@ -1061,7 +1593,12 @@ export async function POST(request) {
 
     if (files.length > 0) {
       const logoUpload = files.find((item) => item.key === "logo");
-      const customFieldFiles = files.filter((item) => item.key !== "logo");
+      const roleCustomFieldFiles = files.filter((item) =>
+        item.key.startsWith("roleCustomField_")
+      );
+      const customFieldFiles = files.filter(
+        (item) => item.key !== "logo" && !item.key.startsWith("roleCustomField_")
+      );
 
       if (customFieldFiles.length > 0) {
         finalCustomFields = await processCustomFieldUploads({
@@ -1071,6 +1608,21 @@ export async function POST(request) {
           files: customFieldFiles,
           existingCustomFields: {},
         });
+      }
+
+      if (roleCustomFieldFiles.length > 0) {
+        const roleFields = await getRoleFieldDefinitions();
+        const nextRoleCustomFields = await processCustomFieldUploads({
+          customerId: customer.id,
+          fields: roleFields,
+          customFields: finalCustomFields._customerProfile?.roleCustomFields || {},
+          files: roleCustomFieldFiles,
+          existingCustomFields: {},
+        });
+        finalCustomFields._customerProfile = {
+          ...(finalCustomFields._customerProfile || {}),
+          roleCustomFields: nextRoleCustomFields,
+        };
       }
 
       if (logoUpload) {
@@ -1091,6 +1643,13 @@ export async function POST(request) {
           customFields: finalCustomFields,
         },
       });
+
+      // Keep updatedAt/updateby NULL after post-create file upload
+      await prisma.$executeRawUnsafe(
+        `UPDATE "Customer" SET "updateby" = NULL, "updatedAt" = NULL WHERE "id" = $1`,
+        customer.id,
+      );
+      customer = { ...customer, updateby: null, updatedAt: null };
     }
 
     /*
@@ -1171,6 +1730,13 @@ export async function GET(request) {
 
     const query = searchParams.get("query")?.trim() || "";
     const status = (searchParams.get("status") || "all").trim().toLowerCase();
+    const createdFrom = searchParams.get("createdFrom")?.trim() || "";
+    const createdTo = searchParams.get("createdTo")?.trim() || "";
+    const updatedFrom = searchParams.get("updatedFrom")?.trim() || "";
+    const updatedTo = searchParams.get("updatedTo")?.trim() || "";
+    const createdBy = searchParams.get("createdBy")?.trim() || "";
+    const updatedBy = searchParams.get("updatedBy")?.trim() || "";
+    const entityTypeParam = searchParams.get("entityType")?.trim().toLowerCase() || "";
 
     /*
     |--------------------------------------------------------------------------
@@ -1203,6 +1769,9 @@ export async function GET(request) {
             select: {
               id: true,
               email: true,
+              firstName: true,
+              lastName: true,
+              country: true,
               roleId: true,
               status: true,
             },
@@ -1220,23 +1789,62 @@ export async function GET(request) {
         );
       }
 
-      /*
-      |--------------------------------------------------------------------------
-      | GET COUNTRY NAME
-      |--------------------------------------------------------------------------
-      */
+      const rawCustomFields = normalizeCustomFields(customer.customFields);
+      let profile = rawCustomFields._customerProfile || null;
+      const acUserIds =
+        profile && Array.isArray(profile.additionalContacts)
+          ? [...new Set(profile.additionalContacts.map((c) => c?.userId).filter(Boolean))]
+          : [];
+      const selectedRoleIds =
+        profile && Array.isArray(profile.roleIds) && profile.roleIds.length > 0
+          ? [...new Set(profile.roleIds.map(String).filter(Boolean))]
+          : profile?.roleId || customer.user?.roleId
+            ? [String(profile?.roleId || customer.user?.roleId)]
+            : [];
+      const savedRoleCustomFields = normalizeCustomFields(profile?.roleCustomFields);
 
-      const country = customer.country
-        ? await prisma.country.findUnique({
-          where: {
-            id: customer.country,
-          },
-          select: {
-            id: true,
-            name: true,
-          },
-        })
-        : null;
+      const [country, fields, allRoleFields, roleSelections, acUsers, auditRows] = await Promise.all([
+        customer.country
+          ? prisma.country.findUnique({
+              where: { id: customer.country },
+              select: { id: true, name: true },
+            })
+          : Promise.resolve(null),
+        getCustomerFieldDefinitions(),
+        getRoleFieldDefinitions(),
+        selectedRoleIds.length > 0
+          ? prisma.customFieldModuleSelection.findMany({
+              where: {
+                moduleKey: "roles",
+                recordKey: "",
+                roleId: { in: selectedRoleIds },
+              },
+              select: {
+                roleId: true,
+                selectedFields: true,
+                requiredFields: true,
+              },
+            })
+          : Promise.resolve([]),
+        acUserIds.length > 0
+          ? prisma.user.findMany({
+              where: { id: { in: acUserIds } },
+              select: {
+                id: true,
+                email: true,
+                firstName: true,
+                lastName: true,
+                country: true,
+                roleId: true,
+                status: true,
+              },
+            })
+          : Promise.resolve([]),
+        prisma.$queryRawUnsafe(
+          `SELECT "id", "createby", "updateby", "updatedAt" FROM "Customer" WHERE "id" = $1 LIMIT 1`,
+          customer.id,
+        ),
+      ]);
 
       const countryName =
         country?.name ||
@@ -1244,27 +1852,72 @@ export async function GET(request) {
           ? customer.country
           : "-");
 
-      /*
-      |--------------------------------------------------------------------------
-      | CUSTOM FIELD DEFINITIONS
-      |--------------------------------------------------------------------------
-      */
+      const customFieldValues = buildCustomFieldValues(fields, rawCustomFields);
 
-      const fields = await getCustomerFieldDefinitions();
-      const rawCustomFields = normalizeCustomFields(customer.customFields);
+      // Build ordered role-based custom fields (selected by role(s) + any saved values)
+      const roleFieldBySlug = new Map(allRoleFields.map((f) => [f.slug, f]));
+      const orderedRoleSlugs = [];
+      const seenRoleSlugs = new Set();
 
-      const customFieldValues = buildCustomFieldValues(
-        fields,
-        rawCustomFields,
+      roleSelections.forEach((sel) => {
+        (Array.isArray(sel.selectedFields) ? sel.selectedFields : []).forEach((slug) => {
+          const s = String(slug || "").trim();
+          if (s && !seenRoleSlugs.has(s) && roleFieldBySlug.has(s)) {
+            seenRoleSlugs.add(s);
+            orderedRoleSlugs.push(s);
+          }
+        });
+      });
+
+      Object.keys(savedRoleCustomFields).forEach((slug) => {
+        const s = String(slug || "").trim();
+        if (s && !seenRoleSlugs.has(s) && roleFieldBySlug.has(s)) {
+          seenRoleSlugs.add(s);
+          orderedRoleSlugs.push(s);
+        }
+      });
+
+      const roleCustomFields = orderedRoleSlugs.map((slug) => roleFieldBySlug.get(slug));
+      const roleCustomFieldValues = buildCustomFieldValues(
+        roleCustomFields,
+        savedRoleCustomFields,
       );
+
+      if (profile && acUsers.length > 0) {
+        const acUserMap = new Map(acUsers.map((u) => [u.id, u]));
+        profile = {
+          ...profile,
+          additionalContacts: profile.additionalContacts.map((c) => ({
+            ...c,
+            user: c?.userId ? acUserMap.get(c.userId) || null : null,
+          })),
+        };
+      }
+
+      const auditRow = auditRows?.[0] || {};
+      const customerWithAudit = {
+        ...customer,
+        createby: auditRow.createby ?? null,
+        updateby: auditRow.updateby ?? null,
+        updatedAt: auditRow.updatedAt ?? null,
+      };
+      const auditUserMap = await resolveAuditUserNames([customerWithAudit]);
 
       return NextResponse.json({
         success: true,
 
         data: {
-          ...customer,
+          ...customerWithAudit,
+          createdByName: customerWithAudit.createby
+            ? auditUserMap.get(String(customerWithAudit.createby)) || "-"
+            : "-",
+          updatedByName: customerWithAudit.updateby
+            ? auditUserMap.get(String(customerWithAudit.updateby)) || "-"
+            : "-",
           countryName,
-          profile: rawCustomFields._customerProfile || null,
+          profile,
+          role_custom_fields: roleCustomFields,
+          role_custom_field_values: roleCustomFieldValues,
           custom_fields: fields,
           custom_field_values: customFieldValues,
         },
@@ -1422,14 +2075,81 @@ export async function GET(request) {
       }
     }
 
-    const where = {
-      ...(query ? { OR: searchConditions } : {}),
-      ...(status === "active"
-        ? { active: true }
-        : status === "inactive"
-          ? { active: false }
-          : {}),
-    };
+    const conditions = [];
+
+    if (query) {
+      conditions.push({ OR: searchConditions });
+    }
+
+    if (status === "active") {
+      conditions.push({ active: true });
+    } else if (status === "inactive") {
+      conditions.push({ active: false });
+    }
+
+    if (createdFrom || createdTo) {
+      const createdAt = {};
+      if (createdFrom) {
+        const d = new Date(createdFrom);
+        if (!Number.isNaN(d.getTime())) createdAt.gte = d;
+      }
+      if (createdTo) {
+        const d = new Date(createdTo);
+        if (!Number.isNaN(d.getTime())) {
+          d.setDate(d.getDate() + 1);
+          createdAt.lt = d;
+        }
+      }
+      if (Object.keys(createdAt).length > 0) {
+        conditions.push({ createdAt });
+      }
+    }
+
+    if (updatedFrom || updatedTo) {
+      const updatedAt = {};
+      if (updatedFrom) {
+        const d = new Date(updatedFrom);
+        if (!Number.isNaN(d.getTime())) updatedAt.gte = d;
+      }
+      if (updatedTo) {
+        const d = new Date(updatedTo);
+        if (!Number.isNaN(d.getTime())) {
+          d.setDate(d.getDate() + 1);
+          updatedAt.lt = d;
+        }
+      }
+      if (Object.keys(updatedAt).length > 0) {
+        conditions.push({ updatedAt });
+      }
+    }
+
+    if (createdBy && createdBy !== "all") {
+      conditions.push({ createby: createdBy });
+    }
+
+    if (updatedBy && updatedBy !== "all") {
+      conditions.push({ updateby: updatedBy });
+    }
+
+    if (entityTypeParam === "vendor") {
+      conditions.push({
+        customFields: {
+          path: ["_customerProfile", "entityType"],
+          equals: "vendor",
+        },
+      });
+    } else if (entityTypeParam === "customer") {
+      conditions.push({
+        NOT: {
+          customFields: {
+            path: ["_customerProfile", "entityType"],
+            equals: "vendor",
+          },
+        },
+      });
+    }
+
+    const where = conditions.length > 0 ? { AND: conditions } : {};
 
     /*
     |--------------------------------------------------------------------------
@@ -1543,8 +2263,35 @@ export async function GET(request) {
     |--------------------------------------------------------------------------
     */
 
-    const formattedCustomers = customers.map((customer) => ({
+    const customerRowIds = customers.map((c) => c.id);
+    const auditRows = customerRowIds.length
+      ? await prisma.$queryRawUnsafe(
+          `SELECT "id", "createby", "updateby", "updatedAt" FROM "Customer" WHERE "id" = ANY($1::text[])`,
+          customerRowIds,
+        )
+      : [];
+    const auditMap = new Map(auditRows.map((row) => [row.id, row]));
+
+    const customersWithAudit = customers.map((customer) => {
+      const audit = auditMap.get(customer.id);
+      return {
+        ...customer,
+        createby: audit?.createby ?? null,
+        updateby: audit?.updateby ?? null,
+        updatedAt: audit?.updatedAt ?? null,
+      };
+    });
+
+    const auditUserMap = await resolveAuditUserNames(customersWithAudit);
+
+    const formattedCustomers = customersWithAudit.map((customer) => ({
       ...customer,
+      createdByName: customer.createby
+        ? auditUserMap.get(String(customer.createby)) || "-"
+        : "-",
+      updatedByName: customer.updateby
+        ? auditUserMap.get(String(customer.updateby)) || "-"
+        : "-",
       countryName:
         countryMap.get(customer.country) ||
         (customer.country && !/^[0-9a-f-]{36}$/i.test(customer.country)
@@ -1673,16 +2420,64 @@ export async function PUT(request) {
       );
     }
 
+    if (
+      isStructured &&
+      (!String(profileData?.contact?.firstName || "").trim() ||
+        !String(profileData?.contact?.lastName || "").trim())
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Primary contact first name and last name are required.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (
+      isStructured &&
+      !String(profileData?.contact?.country || country || "").trim()
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Primary contact country is required.",
+        },
+        { status: 400 },
+      );
+    }
+
     const normalizedCompanyEmail = email ? String(email).trim().toLowerCase() : "";
     const normalizedContactEmail = contactEmail
       ? String(contactEmail).trim().toLowerCase()
       : "";
+    const normalizedAccountLoginEmail = account?.loginEmail
+      ? String(account.loginEmail).trim().toLowerCase()
+      : "";
     const loginEmail =
-      (account?.create ? normalizedContactEmail || normalizedCompanyEmail : "") ||
+      (account?.create
+        ? normalizedAccountLoginEmail || normalizedContactEmail || normalizedCompanyEmail
+        : "") ||
       normalizedCompanyEmail ||
       normalizedContactEmail;
 
-    if (account?.create && !loginEmail) {
+    const isMobileOtpAccount =
+      Boolean(account?.create) && account?.loginMethod === "mobile_otp";
+
+    if (
+      isMobileOtpAccount &&
+      !String(account?.loginMobile || profileData?.contact?.mobile || "").trim()
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Primary contact mobile number is required for Mobile OTP login.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (account?.create && !isMobileOtpAccount && !loginEmail) {
       return NextResponse.json(
         {
           success: false,
@@ -1692,7 +2487,12 @@ export async function PUT(request) {
       );
     }
 
-    if (account?.create && account?.password && String(account.password).length < 8) {
+    if (
+      account?.create &&
+      !isMobileOtpAccount &&
+      account?.password &&
+      String(account.password).length < 8
+    ) {
       return NextResponse.json(
         {
           success: false,
@@ -1757,7 +2557,12 @@ export async function PUT(request) {
       );
     }
 
-    if (account?.create && !existing.userId && (!account?.password || String(account.password).length < 8)) {
+    if (
+      account?.create &&
+      !isMobileOtpAccount &&
+      !existing.userId &&
+      (!account?.password || String(account.password).length < 8)
+    ) {
       return NextResponse.json(
         {
           success: false,
@@ -1831,6 +2636,17 @@ export async function PUT(request) {
       finalCustomFields._customerProfile = {
         ...existingProfile,
         ...profileData,
+        additionalContacts: (profileData.additionalContacts || []).map(
+          ({ _account, ...clean }) => clean
+        ),
+        roleCustomFields: {
+          ...(existingProfile.roleCustomFields && typeof existingProfile.roleCustomFields === "object"
+            ? existingProfile.roleCustomFields
+            : {}),
+          ...(profileData.roleCustomFields && typeof profileData.roleCustomFields === "object"
+            ? profileData.roleCustomFields
+            : {}),
+        },
         logoUrl: removeLogo
           ? null
           : profileData.logoUrl ?? existingProfile.logoUrl ?? null,
@@ -1851,7 +2667,12 @@ export async function PUT(request) {
 
     if (files.length > 0) {
       const logoUpload = files.find((item) => item.key === "logo");
-      const customFieldFiles = files.filter((item) => item.key !== "logo");
+      const roleCustomFieldFiles = files.filter((item) =>
+        item.key.startsWith("roleCustomField_")
+      );
+      const customFieldFiles = files.filter(
+        (item) => item.key !== "logo" && !item.key.startsWith("roleCustomField_")
+      );
 
       if (customFieldFiles.length > 0) {
         finalCustomFields = await processCustomFieldUploads({
@@ -1861,6 +2682,21 @@ export async function PUT(request) {
           files: customFieldFiles,
           existingCustomFields,
         });
+      }
+
+      if (roleCustomFieldFiles.length > 0) {
+        const roleFields = await getRoleFieldDefinitions();
+        const nextRoleCustomFields = await processCustomFieldUploads({
+          customerId,
+          fields: roleFields,
+          customFields: finalCustomFields._customerProfile?.roleCustomFields || {},
+          files: roleCustomFieldFiles,
+          existingCustomFields: existingProfile.roleCustomFields || {},
+        });
+        finalCustomFields._customerProfile = {
+          ...(finalCustomFields._customerProfile || {}),
+          roleCustomFields: nextRoleCustomFields,
+        };
       }
 
       if (logoUpload) {
@@ -1907,7 +2743,58 @@ export async function PUT(request) {
     |--------------------------------------------------------------------------
     */
 
+    if (isStructured && Array.isArray(profileData?.additionalContacts)) {
+      for (let i = 0; i < profileData.additionalContacts.length; i += 1) {
+        const ac = profileData.additionalContacts[i];
+        const label = `Additional contact #${i + 1}`;
+        if (!String(ac.firstName || "").trim() || !String(ac.lastName || "").trim()) {
+          return NextResponse.json(
+            { success: false, message: `${label}: first name and last name are required.` },
+            { status: 400 },
+          );
+        }
+        if (!String(ac.country || "").trim()) {
+          return NextResponse.json(
+            { success: false, message: `${label}: country is required.` },
+            { status: 400 },
+          );
+        }
+        if (ac._account?.create) {
+          if (ac._account.loginMethod === "mobile_otp") {
+            if (!String(ac._account.loginMobile || ac.mobile || "").trim()) {
+              return NextResponse.json(
+                { success: false, message: `${label}: mobile number is required for Mobile OTP login.` },
+                { status: 400 },
+              );
+            }
+          } else {
+            if (!String(ac._account.loginEmail || ac.email || "").trim()) {
+              return NextResponse.json(
+                { success: false, message: `${label}: email is required for login account.` },
+                { status: 400 },
+              );
+            }
+            if (!ac.userId && (!ac._account.password || ac._account.password.length < 8)) {
+              return NextResponse.json(
+                { success: false, message: `${label}: password must be at least 8 characters.` },
+                { status: 400 },
+              );
+            }
+            if (ac._account.password && ac._account.password.length < 8) {
+              return NextResponse.json(
+                { success: false, message: `${label}: password must be at least 8 characters.` },
+                { status: 400 },
+              );
+            }
+          }
+        }
+      }
+    }
+
     const result = await prisma.$transaction(async (tx) => {
+      const currentUser = await getAuthenticatedUser();
+      const currentUserId = currentUser?.id ? String(currentUser.id) : null;
+      const now = new Date();
       let user = null;
 
       if (existing.userId) {
@@ -1918,10 +2805,42 @@ export async function PUT(request) {
         });
       }
 
+      const existingProfile =
+        existing.customFields &&
+        typeof existing.customFields === "object" &&
+        !Array.isArray(existing.customFields)
+          ? existing.customFields._customerProfile
+          : null;
+      const resolvedEntityType =
+        String(
+          body?.entityType ||
+            body?.customer?.entityType ||
+            existingProfile?.entityType ||
+            "customer",
+        ).toLowerCase() === "vendor"
+          ? "vendor"
+          : "customer";
+      const primaryContactRoleIds = Array.isArray(profileData?.contact?.roleIds)
+        ? [...new Set(profileData.contact.roleIds.map(String).filter(Boolean))]
+        : [];
+      const primaryUserRoleId = primaryContactRoleIds[0] || resolvedRoleId;
+
+      finalCustomFields._customerProfile = {
+        ...(finalCustomFields._customerProfile || {}),
+        entityType: resolvedEntityType,
+      };
+
       if (user) {
         const nextEmail = loginEmail || user.email;
         const emailChanged =
           user.email.toLowerCase() !== nextEmail.toLowerCase();
+        const userCountry = profileData?.contact?.country || country || null;
+        const prevUserMeta =
+          user.customFields &&
+          typeof user.customFields === "object" &&
+          !Array.isArray(user.customFields)
+            ? user.customFields
+            : {};
 
         user = await tx.user.update({
           where: {
@@ -1933,8 +2852,16 @@ export async function PUT(request) {
             firstName: profileData?.contact?.firstName ?? user.firstName,
             lastName: profileData?.contact?.lastName ?? user.lastName,
             email: nextEmail,
-            country: country || null,
-            ...(resolvedRoleId && roleId ? { roleId: resolvedRoleId } : {}),
+            country: userCountry,
+            ...(primaryUserRoleId && (primaryContactRoleIds.length > 0 || roleId)
+              ? { roleId: primaryUserRoleId }
+              : {}),
+            customFields: {
+              ...prevUserMeta,
+              companyName: customerCompany,
+              entityType: resolvedEntityType,
+              contactRoleIds: primaryContactRoleIds,
+            },
             ...(account?.create && account?.password
               ? { password: await bcrypt.hash(String(account.password), 12) }
               : {}),
@@ -1946,16 +2873,20 @@ export async function PUT(request) {
             id: true,
             email: true,
             name: true,
+            firstName: true,
+            lastName: true,
+            country: true,
             roleId: true,
             status: true,
             emailVerifiedAt: true,
           },
         });
-      } else if (loginEmail && resolvedRoleId) {
+      } else if (loginEmail && primaryUserRoleId) {
         const rawPassword =
           account?.create && account?.password
             ? String(account.password)
             : "demo123";
+        const userCountry = profileData?.contact?.country || country || null;
 
         user = await tx.user.create({
           data: {
@@ -1964,8 +2895,13 @@ export async function PUT(request) {
             name: customerCompany,
             firstName: profileData?.contact?.firstName || null,
             lastName: profileData?.contact?.lastName || null,
-            country: country || null,
-            roleId: resolvedRoleId,
+            country: userCountry,
+            roleId: primaryUserRoleId,
+            customFields: {
+              companyName: customerCompany,
+              entityType: resolvedEntityType,
+              contactRoleIds: primaryContactRoleIds,
+            },
             status: isActive ? "ACTIVE" : "INACTIVE",
             emailVerifiedAt: new Date(),
           },
@@ -1974,11 +2910,29 @@ export async function PUT(request) {
             id: true,
             email: true,
             name: true,
+            firstName: true,
+            lastName: true,
+            country: true,
             roleId: true,
             status: true,
             emailVerifiedAt: true,
           },
         });
+      }
+
+      if (Array.isArray(profileData?.additionalContacts) && profileData.additionalContacts.length > 0) {
+        const syncedContacts = await syncAdditionalContactUsers(tx, {
+          additionalContacts: profileData.additionalContacts,
+          resolvedRoleId,
+          customerCompany,
+          isActive,
+          fallbackCountry: country || null,
+          entityType: resolvedEntityType,
+        });
+        finalCustomFields._customerProfile = {
+          ...(finalCustomFields._customerProfile || {}),
+          additionalContacts: syncedContacts,
+        };
       }
 
       const customer = await tx.customer.update({
@@ -2016,8 +2970,19 @@ export async function PUT(request) {
         },
       });
 
+      await tx.$executeRawUnsafe(
+        `UPDATE "Customer" SET "updateby" = $1, "updatedAt" = $2 WHERE "id" = $3`,
+        currentUserId,
+        now,
+        customerId,
+      );
+
       return {
-        customer,
+        customer: {
+          ...customer,
+          updateby: currentUserId,
+          updatedAt: now,
+        },
         user,
       };
     });
@@ -2148,6 +3113,8 @@ export async function PATCH(request) {
       .filter(Boolean);
 
     const updated = await prisma.$transaction(async (tx) => {
+      const currentUser = await getAuthenticatedUser();
+      const currentUserId = currentUser?.id ? String(currentUser.id) : null;
       const res = await tx.customer.updateMany({
         where: {
           id: {
@@ -2158,6 +3125,12 @@ export async function PATCH(request) {
           active: rawActive,
         },
       });
+
+      await tx.$executeRawUnsafe(
+        `UPDATE "Customer" SET "updateby" = $1, "updatedAt" = NOW() WHERE "id" = ANY($2::text[])`,
+        currentUserId,
+        targetCustomerIds,
+      );
 
       if (linkedUserIds.length > 0) {
         await tx.user.updateMany({

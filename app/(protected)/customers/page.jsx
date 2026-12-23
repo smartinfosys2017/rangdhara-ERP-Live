@@ -18,10 +18,8 @@ export default async function CustomersPage() {
   }
 
   return (
-    <>
-      <Container>
-        <CustomerList />
-      </Container>
-    </>
+    <Container>
+      <CustomerList entityType="customer" />
+    </Container>
   );
 }

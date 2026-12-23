@@ -205,80 +205,132 @@ const parseFilters = (filters) => {
   };
 };
 
-const NO_FILTERS = parseFilters({});
-
 // ======================================================
 // EXCEL
-// Column = [header, getter, width]. Custom fields are inserted before Status.
+// Uses the visible column IDs and labels sent by the list.
 // ======================================================
 
-const BASE_COLUMNS = [
-  ["ID", (i) => i.id ?? "", 38],
-  ["Item Name", (i) => i.ItemName ?? "-", 30],
-  ["SKU", (i) => i.SKU ?? "-", 18],
-  ["Barcode", (i) => i.Barcode ?? "-", 18],
-  ["Unit", (i) => i.UnitName, 22],
-  ["Display Units", (i) => i.DisplayUnitName ?? "-", 30],
-  ["Item Group", (i) => i.GroupName, 24],
-  ["Opening Balance", (i) => i.openingBalance ?? 0, 16],
-  ["Warehouse", (i) => i.WarehouseName, 25],
-  ["Machine", (i) => i.MachineName, 25],
-  ["Item Condition", (i) => i.ItemConditionName, 22],
-  ["Brand / Manufacturer", getBrandNames, 30],
-  ["Brand Wise Restock Level", getBrandRestockLevels, 35],
-  ["Restock Level Type", (i) => i.RestockLevelType, 18],
-  ["Applicable for Restock", (i) => yesNo(i.ApplicableForRelocateLevel), 20],
-  ["Item Restock Level", (i) => (i.ApplicableForRelocateLevel ? (i.RelocateLevel ?? "-") : "-"), 18],
-  ["Rate (₹)", (i) => i.rather ?? "-", 14],
-  ["Tax 1", (i) => i.Tax1 ?? "-", 12],
-  ["Tax 2", (i) => i.Tax2 ?? "-", 12],
-  ["Description", (i) => i.Description ?? "-", 45],
-  ["Default", (i) => yesNo(i.isDefault), 12],
-];
-
-const TAIL_COLUMNS = [
-  ["Status", (i) => (i.status ? "Active" : "Inactive"), 12],
-  ["Created By", (i) => i.createdByName, 25],
-  ["Created Date", (i) => formatDate(i.createdAt), 24],
-  ["Updated By", (i) => i.updatedByName, 25],
-  ["Updated Date", (i) => formatDate(i.updatedAt), 24],
-];
-
-const RESERVED_HEADERS = new Set([...BASE_COLUMNS, ...TAIL_COLUMNS].map(([header]) => header));
-
-// Header names are resolved once per report, not once per row
-const buildColumns = (customKeys) => {
-  const used = new Set(RESERVED_HEADERS);
-
-  const custom = customKeys.map((key) => {
-    let name = formatCustomFieldLabel(key) || key;
-
-    if (used.has(name)) name = `Custom - ${name}`;
-    if (used.has(name)) name = `${name} (${key})`;
-    used.add(name);
-
-    return [name, (item) => formatCustomFieldValue(item.customFieldValues[key]), 20];
-  });
-
-  return [...BASE_COLUMNS, ...custom, ...TAIL_COLUMNS];
+const REPORT_COLUMN_DEFINITIONS = {
+  id: (i) => i.id ?? "",
+  ItemName: (i) => i.ItemName ?? "-",
+  SKU: (i) => i.SKU ?? "-",
+  Barcode: (i) => i.Barcode ?? "-",
+  UnitName: (i) => i.UnitName ?? "-",
+  DisplayUnitids: (i) => i.DisplayUnitName ?? "-",
+  GroupName: (i) => i.GroupName ?? "-",
+  openingBalance: (i) => i.openingBalance ?? 0,
+  WarehouseName: (i) => i.WarehouseName ?? "-",
+  MachineName: (i) => i.MachineName ?? "-",
+  ItemConditionName: (i) => i.ItemConditionName ?? "-",
+  brands: getBrandNames,
+  brandRestockLevels: getBrandRestockLevels,
+  RestockLevelType: (i) => i.RestockLevelType ?? "-",
+  ApplicableForRelocateLevel: (i) =>
+    yesNo(i.ApplicableForRelocateLevel),
+  RelocateLevel: (i) =>
+    i.ApplicableForRelocateLevel ? (i.RelocateLevel ?? "-") : "-",
+  rather: (i) => i.rather ?? "-",
+  Tax1: (i) => i.Tax1 ?? "-",
+  Tax2: (i) => i.Tax2 ?? "-",
+  Description: (i) => i.Description ?? "-",
+  isDefault: (i) => yesNo(i.isDefault),
+  status: (i) => (i.status ? "Active" : "Inactive"),
+  createby: (i) => i.createdByName ?? "-",
+  createdAt: (i) => formatDate(i.createdAt),
+  updateby: (i) => i.updatedByName ?? "-",
+  updatedAt: (i) => formatDate(i.updatedAt),
 };
 
-const buildExcel = (items) => {
-  const customKeys = [...new Set(items.flatMap((item) => Object.keys(item.customFieldValues)))];
-  const columns = buildColumns(customKeys);
+const getReportColumns = (columnIds, columnLabels, items) => {
 
-  const sheet = XLSX.utils.aoa_to_sheet([
-    columns.map(([header]) => header),
-    ...items.map((item) => columns.map(([, get]) => get(item))),
-  ]);
+  return columnIds
+    .filter((id) => id !== "select" && id !== "actions")
+    .filter((id) => {
+      if (id.startsWith("customFields.")) {
+        return true;
+      }
 
-  sheet["!cols"] = columns.map(([, , wch]) => ({ wch }));
-  sheet["!autofilter"] = { ref: sheet["!ref"] };
+      return Object.prototype.hasOwnProperty.call(
+        REPORT_COLUMN_DEFINITIONS,
+        id,
+      );
+    })
+    .map((id) => {
+      const customFieldKey = id.startsWith("customFields.")
+        ? id.slice("customFields.".length)
+        : null;
+
+      // Keep requested custom-field columns even when a row has no value.
+      if (customFieldKey) {
+        return {
+          id,
+          header: text(columnLabels[id]) || formatCustomFieldLabel(customFieldKey),
+          getter: (item) =>
+            formatCustomFieldValue(
+              item.customFieldValues?.[customFieldKey],
+            ),
+          width: 22,
+        };
+      }
+
+      return {
+        id,
+        header: text(columnLabels[id]) || id,
+        getter: REPORT_COLUMN_DEFINITIONS[id],
+        width: id === "Description" ? 45 : 22,
+      };
+    });
+};
+
+const buildExcel = (items, columnIds, columnLabels = {}) => {
+  const columns = getReportColumns(
+    columnIds,
+    columnLabels,
+    items,
+  );
+
+  if (!columns.length) {
+    throw new HttpError(
+      "Please select at least one visible column for the Excel attachment.",
+    );
+  }
+
+  const excelData = [
+    columns.map((column) => column.header),
+
+    ...items.map((item) =>
+      columns.map((column) => {
+        const value = column.getter(item);
+        return value ?? "";
+      }),
+    ),
+  ];
+
+  const sheet = XLSX.utils.aoa_to_sheet(excelData);
+
+  sheet["!cols"] = columns.map((column) => ({
+    wch: column.width,
+  }));
+
+  if (sheet["!ref"]) {
+    sheet["!autofilter"] = {
+      ref: sheet["!ref"],
+    };
+  }
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, sheet, "Production Items");
 
-  return XLSX.write(workbook, { type: "buffer", bookType: "xlsx", compression: true });
+  XLSX.utils.book_append_sheet(
+    workbook,
+    sheet,
+    "Production Items",
+  );
+
+  return XLSX.write(workbook, {
+    type: "buffer",
+    bookType: "xlsx",
+    compression: true,
+  });
 };
 
 // ======================================================
@@ -335,7 +387,17 @@ export async function POST(request) {
       throw new HttpError("Invalid request body.");
     });
 
-    const { recipients, to, subject, message = "", attachExcel = true, selectedIds = [] } = body;
+    const {
+      recipients,
+      to,
+      subject,
+      message = "",
+      attachExcel = true,
+      selectedIds = [],
+      columns,
+      visibleColumns,
+      columnLabels = {},
+    } = body;
 
     const recipientEmails = normalizeList(recipients ?? to);
 
@@ -362,10 +424,29 @@ export async function POST(request) {
       throw new HttpError("attachExcel must be true or false.");
     }
 
+    const submittedColumns = visibleColumns ?? columns;
+
+    if (
+      submittedColumns !== undefined &&
+      (
+        !Array.isArray(submittedColumns) ||
+        submittedColumns.some((id) => typeof id !== "string")
+      )
+    ) {
+      throw new HttpError("visibleColumns must be an array of column IDs.");
+    }
+
+    const requestedColumnIds =
+      submittedColumns !== undefined
+        ? normalizeList(submittedColumns)
+        : null;
+
+    const requestedColumnLabels = columnLabels;
+
     const ids = normalizeList(selectedIds);
 
     // Selected rows were picked from the filtered list, so filters add nothing
-    const f = ids.length ? NO_FILTERS : parseFilters(body.filters);
+    const f = parseFilters(body.filters);
 
     // What the report really needs decides how much is loaded
     const searchInMemory = !ids.length && (f.query !== "" || f.min !== null || f.max !== null);
@@ -378,7 +459,12 @@ export async function POST(request) {
 
       prisma.itemGroup.findMany({
         where: { deletedAt: null },
-        select: { id: true, parentId: true, groupName: true },
+        select: {
+          id: true,
+          parentId: true,
+          groupName: true,
+          isProduction: true,
+        },
       }),
 
       attachExcel
@@ -403,17 +489,18 @@ export async function POST(request) {
         : [],
     ]);
 
-    // 4. Production groups: a root group named "production" and its children.
-    // Same rule as /api/production-item. Selected groups can only narrow it.
-    const productionRoots = new Set(
+    // 4. Production groups: production parents and direct children only.
+
+    const productionRootIds = new Set(
       groups
-        .filter((group) => !group.parentId && text(group.groupName).toLowerCase().includes("production"))
+        .filter((group) => group.isProduction && !group.parentId)
         .map((group) => String(group.id)),
     );
 
     const productionGroups = groups.filter(
       (group) =>
-        productionRoots.has(String(group.id)) || productionRoots.has(String(group.parentId)),
+        productionRootIds.has(String(group.id)) ||
+        productionRootIds.has(String(group.parentId)),
     );
 
     if (productionGroups.length === 0) {
@@ -421,27 +508,51 @@ export async function POST(request) {
     }
 
     const allowedGroupIds = productionGroups
-      .filter((group) => !f.groupIds.size || f.groupIds.has(String(group.id)))
+      .filter(
+        (group) =>
+          !f.groupIds.size || f.groupIds.has(String(group.id)),
+      )
       .map((group) => group.id);
 
     if (allowedGroupIds.length === 0) {
-      throw new HttpError("No Production Items found in the selected item groups.", 404);
+      throw new HttpError(
+        "No Production Items found in the selected item groups.",
+        404,
+      );
     }
 
     // 5. Database filters (everything that does not need an OR across JSON)
     const where = {
       deletedAt: null,
       ItemGroupid: { in: allowedGroupIds },
-      ...(ids.length
-        ? { id: { in: ids } }
-        : {
-          ...(f.status !== "all" && { status: f.status === "active" }),
-          ...(f.restock !== "all" && { ApplicableForRelocateLevel: f.restock === "true" }),
-          ...(f.createdBy && { createby: f.createdBy }),
-          ...(f.updatedBy && { updateby: f.updatedBy }),
-          ...(f.created && { createdAt: f.created }),
-          ...(f.updated && { updatedAt: f.updated }),
-        }),
+
+      ...(ids.length > 0 && {
+        id: { in: ids },
+      }),
+
+      ...(f.status !== "all" && {
+        status: f.status === "active",
+      }),
+
+      ...(f.restock !== "all" && {
+        ApplicableForRelocateLevel: f.restock === "true",
+      }),
+
+      ...(f.createdBy && {
+        createby: f.createdBy,
+      }),
+
+      ...(f.updatedBy && {
+        updateby: f.updatedBy,
+      }),
+
+      ...(f.created && {
+        createdAt: f.created,
+      }),
+
+      ...(f.updated && {
+        updatedAt: f.updated,
+      }),
     };
 
     // 6. Load items (count only when the email needs no item data)
@@ -565,11 +676,36 @@ export async function POST(request) {
 
       fileName = `production-item-${new Date().toISOString().slice(0, 10)}.xlsx`;
 
+      const reportColumnIds = requestedColumnIds ?? [];
+
+      if (!reportColumnIds.length) {
+        throw new HttpError(
+          "No visible columns were provided for the Excel attachment.",
+        );
+      }
+
+      const reportColumns = getReportColumns(
+        reportColumnIds,
+        requestedColumnLabels,
+        rows,
+      );
+
+      if (!reportColumns.length) {
+        throw new HttpError(
+          "Please select at least one visible column for the Excel attachment.",
+        );
+      }
+
       attachments = [
         {
           filename: fileName,
-          content: buildExcel(rows),
-          contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          content: buildExcel(
+            rows,
+            reportColumnIds,
+            requestedColumnLabels,
+          ),
+          contentType:
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         },
       ];
     }

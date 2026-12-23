@@ -54,6 +54,22 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { MultiSelect } from "@/components/ui/multi-select";
+
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter((item) => item && item !== "all");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "all") return [];
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "all");
+  }
+  return [];
+};
 
 // ======================================================
 // DATE HELPERS
@@ -309,7 +325,7 @@ function NumberRangeFilter({
             min="0"
             step="any"
             placeholder={fromLabel}
-            value={fromValue}
+            value={fromValue ?? ""}
             onChange={(e) => setFromValue(e.target.value)}
           />
         </div>
@@ -324,7 +340,7 @@ function NumberRangeFilter({
             min="0"
             step="any"
             placeholder={toLabel}
-            value={toValue}
+            value={toValue ?? ""}
             onChange={(e) => setToValue(e.target.value)}
           />
         </div>
@@ -332,27 +348,30 @@ function NumberRangeFilter({
     </div>
   );
 }
-const UserFilter = ({ label, value, onChange, users }) => (
-  <div className="flex flex-col gap-2.5 px-5">
-    <span className="text-sm font-medium text-mono">{label}</span>
+const UserFilter = ({ label, value = [], onChange, users = [] }) => {
+  const options = users.map((user) => ({
+    value: String(user.id),
+    label: user.name || user.email || String(user.id),
+  }));
 
-    <Select value={value || "all"} onValueChange={onChange}>
-      <SelectTrigger className="w-full">
-        <SelectValue placeholder={`Select ${label}`} />
-      </SelectTrigger>
+  return (
+    <div className="flex flex-col gap-2.5 px-5">
+      <span className="text-sm font-medium text-mono">{label}</span>
 
-      <SelectContent>
-        <SelectItem value="all">All</SelectItem>
-
-        {users.map((user) => (
-          <SelectItem key={user.id} value={user.id}>
-            {user.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  </div>
-);
+      <MultiSelect
+        options={options}
+        value={normalizeMultiValues(value)}
+        onValueChange={(values) =>
+          onChange?.(Array.isArray(values) ? values.map(String) : [])
+        }
+        placeholder={`Select ${label}`}
+        searchPlaceholder={`Search ${label.toLowerCase()}...`}
+        emptyMessage="No users found."
+        className="w-full"
+      />
+    </div>
+  );
+};
 
 // ======================================================
 // MAIN FILTER SHEET
@@ -399,7 +418,7 @@ export function StoreClientFiltersSheet({
   setClosingBalanceTo,
 
   setPagination,
-  searchInput,
+  searchInput = "",
   setSearchInput,
   handleSearch,
   setSearchQuery,
@@ -463,23 +482,27 @@ const [draftRestockFilter, setDraftRestockFilter] = useState(
   restockFilter || "all"
 );
 
-const [draftCreatedBy, setDraftCreatedBy] = useState(createdBy);
-const [draftUpdatedBy, setDraftUpdatedBy] = useState(updatedBy);
+const [draftCreatedBy, setDraftCreatedBy] = useState(() =>
+  normalizeMultiValues(createdBy),
+);
+const [draftUpdatedBy, setDraftUpdatedBy] = useState(() =>
+  normalizeMultiValues(updatedBy),
+);
 
 const [draftRestockLevelMin, setDraftRestockLevelMin] = useState(
-  restockLevelMin
+  restockLevelMin ?? ""
 );
 
 const [draftRestockLevelMax, setDraftRestockLevelMax] = useState(
-  restockLevelMax
+  restockLevelMax ?? ""
 );
 
 const [draftClosingBalanceFrom, setDraftClosingBalanceFrom] = useState(
-  closingBalanceFrom
+  closingBalanceFrom ?? ""
 );
 
 const [draftClosingBalanceTo, setDraftClosingBalanceTo] = useState(
-  closingBalanceTo
+  closingBalanceTo ?? ""
 );
 
 const [groupDropdownOpen, setGroupDropdownOpen] = useState(false);
@@ -496,7 +519,7 @@ useEffect(() => {
 
     try {
       const response = await fetch(
-        "/api/inventory/item-groups?limit=10000",
+        "/api/inventory/item-groups?limit=10000&sort=GroupName&dir=asc&status=active",
         {
           method: "GET",
           credentials: "same-origin",
@@ -599,8 +622,8 @@ useEffect(() => {
 
   setDraftRestockFilter(restockFilter || "all");
 
-  setDraftCreatedBy(createdBy || "");
-  setDraftUpdatedBy(updatedBy || "");
+  setDraftCreatedBy(normalizeMultiValues(createdBy));
+  setDraftUpdatedBy(normalizeMultiValues(updatedBy));
 
   setDraftRestockLevelMin(restockLevelMin ?? "");
   setDraftRestockLevelMax(restockLevelMax ?? "");
@@ -652,11 +675,11 @@ const handleReset = () => {
   setDraftRestockFilter("all");
   setRestockFilter?.("all");
 
-  setDraftCreatedBy("");
-  setCreatedBy?.("");
+  setDraftCreatedBy([]);
+  setCreatedBy?.([]);
 
-  setDraftUpdatedBy("");
-  setUpdatedBy?.("");
+  setDraftUpdatedBy([]);
+  setUpdatedBy?.([]);
 
   setDraftRestockLevelMin("");
   setDraftRestockLevelMax("");
@@ -718,8 +741,8 @@ const handleApply = () => {
 
   setRestockFilter?.(draftRestockFilter || "all");
 
-  setCreatedBy?.(draftCreatedBy);
-  setUpdatedBy?.(draftUpdatedBy);
+  setCreatedBy?.(normalizeMultiValues(draftCreatedBy));
+  setUpdatedBy?.(normalizeMultiValues(draftUpdatedBy));
 
   setRestockLevelMin?.(draftRestockLevelMin);
   setRestockLevelMax?.(draftRestockLevelMax);
@@ -739,8 +762,8 @@ const handleReportTemplate = () => {
     createdTo: toDateString(draftCreatedDate?.to),
     updatedFrom: toDateString(draftUpdatedDate?.from),
     updatedTo: toDateString(draftUpdatedDate?.to),
-    createdBy: draftCreatedBy === "all" ? "" : draftCreatedBy,
-    updatedBy: draftUpdatedBy === "all" ? "" : draftUpdatedBy,
+    createdBy: normalizeMultiValues(draftCreatedBy),
+    updatedBy: normalizeMultiValues(draftUpdatedBy),
     groupIds: draftGroupIds,
     restockFilter: draftRestockFilter || "all",
     restockLevelMin: draftRestockLevelMin,
@@ -794,7 +817,7 @@ return (
 
               <input
                 type="text"
-                value={searchInput}
+                value={searchInput ?? ""}
                 onChange={(event) => setSearchInput(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
@@ -807,7 +830,7 @@ return (
                 autoComplete="off"
               />
 
-              {searchInput.length > 0 && (
+              {(searchInput ?? "").length > 0 && (
                 <button
                   type="button"
                   aria-label="Clear search"

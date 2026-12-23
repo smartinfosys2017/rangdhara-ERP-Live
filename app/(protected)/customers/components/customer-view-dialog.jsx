@@ -785,6 +785,15 @@ const CustomerViewDialog = ({
     customerData.customFields?._customerProfile ||
     null;
 
+  const roleCustomFields = Array.isArray(customerData.role_custom_fields)
+    ? customerData.role_custom_fields
+    : [];
+
+  const roleCustomValues =
+    customerData.role_custom_field_values ||
+    profile?.roleCustomFields ||
+    {};
+
   const formatPhoneList = (list) =>
     Array.isArray(list) && list.length > 0
       ? list
@@ -806,17 +815,17 @@ const CustomerViewDialog = ({
 
         <DialogHeader>
           <DialogTitle>
-            Customer Details
+            Vendor Details
           </DialogTitle>
 
           <DialogDescription>
-            View customer information.
+            View vendor information.
           </DialogDescription>
         </DialogHeader>
 
         {loading ? (
           <div className="py-10 text-center text-sm text-muted-foreground">
-            Loading customer details...
+            Loading vendor details...
           </div>
         ) : (
           <div className="space-y-8 py-4">
@@ -997,17 +1006,90 @@ const CustomerViewDialog = ({
                   </Section>
                 )}
 
+                {Array.isArray(profile.additionalContacts) &&
+                  profile.additionalContacts.length > 0 && (
+                    <div className="space-y-4">
+                      <div>
+                        <h3 className="text-base font-semibold">Additional Contacts</h3>
+                        <p className="text-sm text-muted-foreground">
+                          Additional contact persons for this vendor.
+                        </p>
+                      </div>
+                      <div className="grid gap-4 md:grid-cols-2">
+                        {profile.additionalContacts.map((contact, idx) => (
+                          <div key={idx} className="rounded-lg border p-4 space-y-2 text-sm">
+                            <div className="font-semibold">
+                              Contact #{idx + 1}
+                              {[contact.firstName, contact.lastName].filter(Boolean).length > 0
+                                ? ` - ${[contact.firstName, contact.lastName]
+                                    .filter(Boolean)
+                                    .join(' ')}`
+                                : ''}
+                            </div>
+                            {contact.email && (
+                              <div className="text-muted-foreground">Email: {contact.email}</div>
+                            )}
+                            {contact.landline && (
+                              <div className="text-muted-foreground">
+                                Landline: {contact.landline}
+                              </div>
+                            )}
+                            {contact.mobile && (
+                              <div className="text-muted-foreground">
+                                Mobile:{' '}
+                                {`${contact.mobileCountryCode || ''} ${contact.mobile}`.trim()}
+                              </div>
+                            )}
+                            {contact.whatsapp && (
+                              <div className="text-muted-foreground">
+                                WhatsApp:{' '}
+                                {`${contact.whatsappCountryCode || ''} ${contact.whatsapp}`.trim()}
+                              </div>
+                            )}
+                            {(contact.isMainAdmin || contact.isChatAccount) && (
+                              <div className="text-xs text-muted-foreground">
+                                {[
+                                  contact.isMainAdmin ? 'Main Admin' : null,
+                                  contact.isChatAccount ? 'Chat Account' : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' • ')}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                 {Array.isArray(profile.addresses) && profile.addresses.length > 0 && (
                   <div className="space-y-4">
                     <div>
-                      <h3 className="text-base font-semibold">Buy / Supply Addresses</h3>
-                      <p className="text-sm text-muted-foreground">Additional buy and supply addresses.</p>
+                      <h3 className="text-base font-semibold">Billing / Shipping Addresses</h3>
+                      <p className="text-sm text-muted-foreground">Additional billing and shipping addresses.</p>
                     </div>
                     <div className="grid gap-4 md:grid-cols-2">
-                      {profile.addresses.map((addr, idx) => (
+                      {profile.addresses.map((addr, idx) => {
+                        const normalizedType = String(addr.type || '').trim().toUpperCase();
+                        const hasFlags =
+                          typeof addr.isBilling === 'boolean' || typeof addr.isShipping === 'boolean';
+                        const isBilling = hasFlags
+                          ? Boolean(addr.isBilling)
+                          : normalizedType === 'BOTH' ||
+                            (!['SHIP', 'SHIPPING', 'SUPPLY'].includes(normalizedType));
+                        const isShipping = hasFlags
+                          ? Boolean(addr.isShipping)
+                          : ['SHIP', 'SHIPPING', 'SUPPLY', 'BOTH'].includes(normalizedType);
+                        const label =
+                          isBilling && isShipping
+                            ? 'Billing / Shipping'
+                            : isShipping
+                              ? 'Shipping'
+                              : 'Billing';
+                        return (
                         <div key={idx} className="rounded-lg border p-4 space-y-2 text-sm">
                           <div className="font-semibold">
-                            Address #{idx + 1} ({addr.type || 'BUY'})
+                            Address #{idx + 1} ({label})
                           </div>
                           <div>{[addr.address, addr.city, addr.state, addr.zip].filter(Boolean).join(', ') || '-'}</div>
                           {addr.email && <div className="text-muted-foreground">Email: {addr.email}</div>}
@@ -1022,7 +1104,8 @@ const CustomerViewDialog = ({
                             </div>
                           )}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -1118,6 +1201,44 @@ const CustomerViewDialog = ({
             </Section>
 
             {/* ======================================================
+                ROLE BASED FIELDS
+            ====================================================== */}
+
+            {roleCustomFields.length > 0 && (
+              <Section
+                title="Role Based Fields"
+                description="Fields configured for the selected role(s)."
+              >
+                {roleCustomFields.map((field) => {
+                  const value = roleCustomValues?.[field.slug];
+                  const fieldType = normalizeFieldType(field?.type);
+                  const fullWidth =
+                    fieldType === 'textarea' ||
+                    isFileType(fieldType) ||
+                    isImageType(fieldType) ||
+                    isMultipleType(fieldType);
+
+                  return (
+                    <div
+                      key={field.id || field.slug}
+                      className={fullWidth ? 'md:col-span-2' : ''}
+                    >
+                      <div className="space-y-1">
+                        <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                          {field.name}
+                        </div>
+
+                        <div className="text-sm font-medium text-foreground">
+                          <CustomFieldValue field={field} value={value} />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </Section>
+            )}
+
+            {/* ======================================================
                 CUSTOM FIELDS
             ====================================================== */}
 
@@ -1207,6 +1328,11 @@ const CustomerViewDialog = ({
               />
 
               <InfoItem
+                label="Created By"
+                value={customerData.createdByName || '-'}
+              />
+
+              <InfoItem
                 label="Updated Date"
                 value={
                   customerData.updatedAt
@@ -1217,6 +1343,11 @@ const CustomerViewDialog = ({
                       )
                     : '-'
                 }
+              />
+
+              <InfoItem
+                label="Updated By"
+                value={customerData.updatedByName || '-'}
               />
             </Section>
 

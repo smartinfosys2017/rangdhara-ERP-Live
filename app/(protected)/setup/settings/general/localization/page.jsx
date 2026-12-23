@@ -147,25 +147,25 @@ export default function LocalizationSettingsPage() {
 
         setDisableLanguages(
           data.disable_languages === '1' ||
-            data.disable_languages === true
+          data.disable_languages === true
         );
 
         setOutputClientPdfInClientLanguage(
           data.output_client_pdf_in_client_language !==
-            '0' &&
-            data.output_client_pdf_in_client_language !==
-              false
+          '0' &&
+          data.output_client_pdf_in_client_language !==
+          false
         );
       } else {
         showErrorToast(result.message ||
-            'Failed to load localization settings.');        
+          'Failed to load localization settings.');
       }
     } catch (error) {
       console.error(
         'Failed to load localization settings:',
         error
       );
-      showErrorToast( 'Unable to load localization settings.');      
+      showErrorToast('Unable to load localization settings.');
     } finally {
       setLoading(false);
     }
@@ -257,7 +257,7 @@ export default function LocalizationSettingsPage() {
       if (!response.ok || !result.success) {
         throw new Error(
           result.message ||
-            'Failed to save localization settings.'
+          'Failed to save localization settings.'
         );
       }
 
@@ -268,7 +268,7 @@ export default function LocalizationSettingsPage() {
       */
       showSuccessToast(
         'Localization settings saved successfully.'
-      );      
+      );
       /*
       |--------------------------------------------------------------------------
       | Reload Saved Settings
@@ -281,16 +281,16 @@ export default function LocalizationSettingsPage() {
         'Localization save error:',
         error
       );
-      showErrorToast(`Something went wrong while saving settings`);      
+      showErrorToast(`Something went wrong while saving settings`);
     } finally {
       setSaving(false);
     }
   };
-   /*
-   * =========================================================
-   * SUCCESS TOAST
-   * =========================================================
-   */
+  /*
+  * =========================================================
+  * SUCCESS TOAST
+  * =========================================================
+  */
 
   const showSuccessToast = (message) => {
     toast.custom(
@@ -358,7 +358,7 @@ export default function LocalizationSettingsPage() {
         */
 
         if (previous.length === 1) {
-          showErrorToast('At least one language must remain enabled.');          
+          showErrorToast('At least one language must remain enabled.');
           return previous;
         }
 
@@ -422,300 +422,338 @@ export default function LocalizationSettingsPage() {
       </CardHeader>
 
       <CardContent className="py-12">
-      <div className="space-y-6 lg:max-w-[1024px] mx-auto">
-        {/*
+        <div className="space-y-6 lg:max-w-[1024px] mx-auto">
+          {/*
         |--------------------------------------------------------------------------
         | DATE FORMAT
         |--------------------------------------------------------------------------
         */}
 
-        <SettingsField
-          label="Date Format"
-          description="Choose how dates should be displayed throughout the application."
-        >
-          <Select
-            value={dateFormat}
-            onValueChange={setDateFormat}
-            disabled={saving}
+          <SettingsField
+            label="Date Format"
+            description="Choose how dates should be displayed throughout the application."
           >
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder="Select date format" />
-            </SelectTrigger>
+            <Select
+              value={dateFormat}
+              onValueChange={setDateFormat}
+              disabled={saving}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Select date format" />
+              </SelectTrigger>
 
-            <SelectContent>
-              <SelectItem value="YYYY-MM-DD">
-                YYYY-MM-DD (e.g. 2026-12-31)
-              </SelectItem>
+              <SelectContent>
+                <SelectItem value="YYYY-MM-DD">
+                  YYYY-MM-DD (e.g. 2026-12-21)
+                </SelectItem>
 
-              <SelectItem value="DD-MM-YYYY">
-                DD-MM-YYYY (e.g. 31-12-2026)
-              </SelectItem>
+                <SelectItem value="DD-MM-YYYY">
+                  DD-MM-YYYY (e.g. 21-12-2026)
+                </SelectItem>
 
-              <SelectItem value="MM/DD/YYYY">
-                MM/DD/YYYY (e.g. 12/31/2026)
-              </SelectItem>
+                <SelectItem value="MM-DD-YYYY">
+                  MM-DD-YYYY (e.g. 12-21-2026)
+                </SelectItem>
 
-              <SelectItem value="DD/MM/YYYY">
-                DD/MM/YYYY (e.g. 31/12/2026)
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </SettingsField>
+                <SelectItem value="DD/MM/YYYY">
+                  DD/MM/YYYY (e.g. 21/12/2026)
+                </SelectItem>
 
-        {/*
+                <SelectItem value="MM/DD/YYYY">
+                  MM/DD/YYYY (e.g. 12/21/2026)
+                </SelectItem>
+
+                <SelectItem value="YYYY/MM/DD">
+                  YYYY/MM/DD (e.g. 2026/12/21)
+                </SelectItem>
+
+                <SelectItem value="DD.MM.YYYY">
+                  DD.MM.YYYY (e.g. 21.12.2026)
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingsField>
+
+          {/*
         |--------------------------------------------------------------------------
         | TIME FORMAT
         |--------------------------------------------------------------------------
         */}
 
-        <SettingsField
-          label="Time Format"
-          description="Choose between 12-hour and 24-hour time formats."
-        >
-          <Select
-            value={timeFormat}
-            onValueChange={setTimeFormat}
-            disabled={saving}
+          <SettingsField
+            label="Time Format"
+            description="Choose between 12-hour and 24-hour time formats."
           >
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder="Select time format" />
-            </SelectTrigger>
+            <Select
+              value={timeFormat}
+              onValueChange={setTimeFormat}
+              disabled={saving}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Select time format" />
+              </SelectTrigger>
 
-            <SelectContent>
-              <SelectItem value="24">
-                24-Hour Format (e.g. 14:30)
-              </SelectItem>
+              <SelectContent>
+                <SelectItem value="24">
+                  24-Hour Format (e.g. 14:30)
+                </SelectItem>
 
-              <SelectItem value="12">
-                12-Hour Format (e.g. 02:30 PM)
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </SettingsField>
+                <SelectItem value="12">
+                  12-Hour Format (e.g. 02:30 PM)
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingsField>
 
-        {/*
+          {/*
         |--------------------------------------------------------------------------
         | DEFAULT TIMEZONE
         |--------------------------------------------------------------------------
         */}
 
-        <SettingsField
-          label="Default Timezone"
-          description="Set the timezone used by default across the application."
-        >
-          <Select
-            value={defaultTimezone}
-            onValueChange={setDefaultTimezone}
-            disabled={saving}
+          <SettingsField
+            label="Default Timezone"
+            description="Set the timezone used by default across the application."
           >
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder="Select timezone" />
-            </SelectTrigger>
+            <Select
+              value={defaultTimezone}
+              onValueChange={setDefaultTimezone}
+              disabled={saving}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Select timezone" />
+              </SelectTrigger>
 
-            <SelectContent>
-              <SelectItem value="UTC">
-                UTC (Coordinated Universal Time)
-              </SelectItem>
+              <SelectContent className="max-h-[300px]">
+                <SelectItem value="UTC">UTC (UTC+00:00)</SelectItem>
 
-              <SelectItem value="Asia/Kolkata">
-                Asia/Kolkata (IST)
-              </SelectItem>
+                <SelectItem value="Asia/Kolkata">Asia/Kolkata (UTC+05:30)</SelectItem>
+                <SelectItem value="Asia/Dubai">Asia/Dubai (UTC+04:00)</SelectItem>
+                <SelectItem value="Asia/Karachi">Asia/Karachi (UTC+05:00)</SelectItem>
+                <SelectItem value="Asia/Dhaka">Asia/Dhaka (UTC+06:00)</SelectItem>
+                <SelectItem value="Asia/Kathmandu">Asia/Kathmandu (UTC+05:45)</SelectItem>
+                <SelectItem value="Asia/Singapore">Asia/Singapore (UTC+08:00)</SelectItem>
+                <SelectItem value="Asia/Hong_Kong">Asia/Hong_Kong (UTC+08:00)</SelectItem>
+                <SelectItem value="Asia/Tokyo">Asia/Tokyo (UTC+09:00)</SelectItem>
+                <SelectItem value="Asia/Seoul">Asia/Seoul (UTC+09:00)</SelectItem>
+                <SelectItem value="Asia/Bangkok">Asia/Bangkok (UTC+07:00)</SelectItem>
+                <SelectItem value="Asia/Jakarta">Asia/Jakarta (UTC+07:00)</SelectItem>
+                <SelectItem value="Asia/Riyadh">Asia/Riyadh (UTC+03:00)</SelectItem>
+                <SelectItem value="Asia/Jerusalem">Asia/Jerusalem</SelectItem>
+                <SelectItem value="Asia/Shanghai">Asia/Shanghai (UTC+08:00)</SelectItem>
 
-              <SelectItem value="America/New_York">
-                America/New_York (EST/EDT)
-              </SelectItem>
+                <SelectItem value="Europe/London">Europe/London</SelectItem>
+                <SelectItem value="Europe/Paris">Europe/Paris</SelectItem>
+                <SelectItem value="Europe/Berlin">Europe/Berlin</SelectItem>
+                <SelectItem value="Europe/Rome">Europe/Rome</SelectItem>
+                <SelectItem value="Europe/Madrid">Europe/Madrid</SelectItem>
+                <SelectItem value="Europe/Amsterdam">Europe/Amsterdam</SelectItem>
+                <SelectItem value="Europe/Moscow">Europe/Moscow (UTC+03:00)</SelectItem>
 
-              <SelectItem value="Europe/London">
-                Europe/London (GMT/BST)
-              </SelectItem>
+                <SelectItem value="America/New_York">America/New_York</SelectItem>
+                <SelectItem value="America/Chicago">America/Chicago</SelectItem>
+                <SelectItem value="America/Denver">America/Denver</SelectItem>
+                <SelectItem value="America/Los_Angeles">America/Los_Angeles</SelectItem>
+                <SelectItem value="America/Phoenix">America/Phoenix</SelectItem>
+                <SelectItem value="America/Toronto">America/Toronto</SelectItem>
+                <SelectItem value="America/Vancouver">America/Vancouver</SelectItem>
+                <SelectItem value="America/Mexico_City">America/Mexico_City</SelectItem>
+                <SelectItem value="America/Sao_Paulo">America/Sao_Paulo</SelectItem>
+                <SelectItem value="America/Argentina/Buenos_Aires">America/Argentina/Buenos_Aires</SelectItem>
 
-              <SelectItem value="Asia/Dubai">
-                Asia/Dubai (GST)
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </SettingsField>
+                <SelectItem value="Australia/Sydney">Australia/Sydney</SelectItem>
+                <SelectItem value="Australia/Melbourne">Australia/Melbourne</SelectItem>
+                <SelectItem value="Australia/Perth">Australia/Perth</SelectItem>
+                <SelectItem value="Pacific/Auckland">Pacific/Auckland</SelectItem>
+                <SelectItem value="Pacific/Fiji">Pacific/Fiji</SelectItem>
 
-        {/*
+                <SelectItem value="Africa/Cairo">Africa/Cairo</SelectItem>
+                <SelectItem value="Africa/Johannesburg">Africa/Johannesburg</SelectItem>
+                <SelectItem value="Africa/Nairobi">Africa/Nairobi</SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingsField>
+
+          {/*
         |--------------------------------------------------------------------------
         | DEFAULT LANGUAGE
         |--------------------------------------------------------------------------
         */}
 
-        <SettingsField
-          label="Default Language"
-          description="Select the default language for the application."
-        >
-          <Select
-            value={defaultLanguage}
-            onValueChange={setDefaultLanguage}
-            disabled={saving}
+          <SettingsField
+            label="Default Language"
+            description="Select the default language for the application."
           >
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder="Select language" />
-            </SelectTrigger>
+            <Select
+              value={defaultLanguage}
+              onValueChange={setDefaultLanguage}
+              disabled={saving}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Select language" />
+              </SelectTrigger>
 
-            <SelectContent>
-              <SelectItem value="en">
-                English
-              </SelectItem>
+              <SelectContent>
+                <SelectItem value="en">
+                  English
+                </SelectItem>
 
-              <SelectItem value="es">
-                Spanish (Español)
-              </SelectItem>
+                <SelectItem value="es">
+                  Spanish (Español)
+                </SelectItem>
 
-              <SelectItem value="fr">
-                French (Français)
-              </SelectItem>
+                <SelectItem value="fr">
+                  French (Français)
+                </SelectItem>
 
-              <SelectItem value="de">
-                German (Deutsch)
-              </SelectItem>
+                <SelectItem value="de">
+                  German (Deutsch)
+                </SelectItem>
 
-              <SelectItem value="hi">
-                Hindi (हिन्दी)
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </SettingsField>
+                <SelectItem value="hi">
+                  Hindi (हिन्दी)
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingsField>
 
-        {/*
+          {/*
         |--------------------------------------------------------------------------
         | ENABLED LANGUAGES
         |--------------------------------------------------------------------------
         */}
 
-        <SettingsField
-          label="Enabled Languages"
-          description="Select the languages that should be available to users."
-        >
-          <div className="space-y-3">
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              <LanguageCheckbox
-                label="English"
-                value="en"
-                checked={enabledLanguages.includes('en')}
-                disabled={saving}
-                onChange={toggleLanguage}
-              />
+          <SettingsField
+            label="Enabled Languages"
+            description="Select the languages that should be available to users."
+          >
+            <div className="space-y-3">
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                <LanguageCheckbox
+                  label="English"
+                  value="en"
+                  checked={enabledLanguages.includes('en')}
+                  disabled={saving}
+                  onChange={toggleLanguage}
+                />
 
-              <LanguageCheckbox
-                label="Spanish (Español)"
-                value="es"
-                checked={enabledLanguages.includes('es')}
-                disabled={saving}
-                onChange={toggleLanguage}
-              />
+                <LanguageCheckbox
+                  label="Spanish (Español)"
+                  value="es"
+                  checked={enabledLanguages.includes('es')}
+                  disabled={saving}
+                  onChange={toggleLanguage}
+                />
 
-              <LanguageCheckbox
-                label="French (Français)"
-                value="fr"
-                checked={enabledLanguages.includes('fr')}
-                disabled={saving}
-                onChange={toggleLanguage}
-              />
+                <LanguageCheckbox
+                  label="French (Français)"
+                  value="fr"
+                  checked={enabledLanguages.includes('fr')}
+                  disabled={saving}
+                  onChange={toggleLanguage}
+                />
 
-              <LanguageCheckbox
-                label="German (Deutsch)"
-                value="de"
-                checked={enabledLanguages.includes('de')}
-                disabled={saving}
-                onChange={toggleLanguage}
-              />
+                <LanguageCheckbox
+                  label="German (Deutsch)"
+                  value="de"
+                  checked={enabledLanguages.includes('de')}
+                  disabled={saving}
+                  onChange={toggleLanguage}
+                />
 
-              <LanguageCheckbox
-                label="Hindi (हिन्दी)"
-                value="hi"
-                checked={enabledLanguages.includes('hi')}
-                disabled={saving}
-                onChange={toggleLanguage}
-              />
+                <LanguageCheckbox
+                  label="Hindi (हिन्दी)"
+                  value="hi"
+                  checked={enabledLanguages.includes('hi')}
+                  disabled={saving}
+                  onChange={toggleLanguage}
+                />
+              </div>
+
+              <p className="text-xs text-muted-foreground">
+                {enabledLanguages.length}{' '}
+                language
+                {enabledLanguages.length !== 1
+                  ? 's'
+                  : ''}{' '}
+                selected.
+              </p>
             </div>
+          </SettingsField>
 
-            <p className="text-xs text-muted-foreground">
-              {enabledLanguages.length}{' '}
-              language
-              {enabledLanguages.length !== 1
-                ? 's'
-                : ''}{' '}
-              selected.
-            </p>
-          </div>
-        </SettingsField>
-
-        {/*
+          {/*
         |--------------------------------------------------------------------------
         | SETTINGS DIVIDER
         |--------------------------------------------------------------------------
         */}
 
-        <div className="border-t pt-5">
-          <h3 className="text-base font-semibold">
-            Language Options
-          </h3>
+          <div className="border-t pt-5">
+            <h3 className="text-base font-semibold">
+              Language Options
+            </h3>
 
-          <p className="mt-1 text-sm text-muted-foreground">
-            Configure how language settings behave
-            across the application.
-          </p>
-        </div>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Configure how language settings behave
+              across the application.
+            </p>
+          </div>
 
-        {/*
+          {/*
         |--------------------------------------------------------------------------
         | DISABLE LANGUAGES
         |--------------------------------------------------------------------------
         */}
 
-        <SwitchField
-          label="Disable Languages"
-          description="Disable language selection and use the default application language."
-          checked={disableLanguages}
-          disabled={saving}
-          onCheckedChange={setDisableLanguages}
-        />
+          <SwitchField
+            label="Disable Languages"
+            description="Disable language selection and use the default application language."
+            checked={disableLanguages}
+            disabled={saving}
+            onCheckedChange={setDisableLanguages}
+          />
 
-        {/*
+          {/*
         |--------------------------------------------------------------------------
         | CLIENT PDF LANGUAGE
         |--------------------------------------------------------------------------
         */}
 
-        <SwitchField
-          label="Client PDF Documents Language"
-          description="Generate client PDF documents from the admin area using the client's selected language."
-          checked={
-            outputClientPdfInClientLanguage
-          }
-          disabled={saving}
-          onCheckedChange={
-            setOutputClientPdfInClientLanguage
-          }
-        />
+          <SwitchField
+            label="Client PDF Documents Language"
+            description="Generate client PDF documents from the admin area using the client's selected language."
+            checked={
+              outputClientPdfInClientLanguage
+            }
+            disabled={saving}
+            onCheckedChange={
+              setOutputClientPdfInClientLanguage
+            }
+          />
 
-        {/*
+          {/*
         |--------------------------------------------------------------------------
         | SAVE BUTTON
         |--------------------------------------------------------------------------
         */}
 
-        <div className="flex justify-end border-t pt-5">
-          <Button
-            type="button"
-            disabled={saving}
-            onClick={handleSave}
-            className="min-w-[140px]"
-          >
-            {saving ? (
-              <>
-                <LoaderCircleIcon className="size-4 animate-spin" />
-                Saving...
-              </>
-            ) : (
-              'Save Settings'
-            )}
-          </Button>
+          <div className="flex justify-end border-t pt-5">
+            <Button
+              type="button"
+              disabled={saving}
+              onClick={handleSave}
+              className="min-w-[140px]"
+            >
+              {saving ? (
+                <>
+                  <LoaderCircleIcon className="size-4 animate-spin" />
+                  Saving...
+                </>
+              ) : (
+                'Save Settings'
+              )}
+            </Button>
+          </div>
         </div>
-      </div>
       </CardContent>
     </Card>
   );
@@ -814,10 +852,9 @@ function LanguageCheckbox({
         hover:bg-muted/50
         disabled:cursor-not-allowed
         disabled:opacity-60
-        ${
-          checked
-            ? 'border-primary bg-primary/5'
-            : 'bg-background'
+        ${checked
+          ? 'border-primary bg-primary/5'
+          : 'bg-background'
         }
       `}
     >
@@ -829,10 +866,9 @@ function LanguageCheckbox({
         className={`
           flex size-5 items-center justify-center
           rounded-full border
-          ${
-            checked
-              ? 'border-primary bg-primary text-primary-foreground'
-              : 'border-input'
+          ${checked
+            ? 'border-primary bg-primary text-primary-foreground'
+            : 'border-input'
           }
         `}
       >

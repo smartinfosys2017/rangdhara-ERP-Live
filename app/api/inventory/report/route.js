@@ -449,7 +449,8 @@ export async function POST(request) {
           ...data,
           lastSyncAt: new Date(),
           createby: userId,
-          updateby: userId,
+          updateby: null,
+          updatedAt: null,
         },
       });
     });
@@ -595,6 +596,7 @@ export async function PUT(request) {
           ...data,
           lastSyncAt: new Date(),
           updateby: userId,
+          updatedAt: new Date(),
         },
       });
     });
@@ -666,6 +668,7 @@ export async function DELETE(request) {
         isDefault: false,
         lastSyncAt: new Date(),
         updateby: userId,
+        updatedAt: new Date(),
       },
     });
 

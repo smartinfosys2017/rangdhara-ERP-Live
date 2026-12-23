@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
+import { format } from "date-fns";
 import { getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import * as XLSX from "xlsx";
 import {
@@ -221,42 +222,62 @@ const getBrandRestockLevels = (item) => {
 
 // One definition drives BOTH Excel export and Print report
 const getReportColumns = (customFieldKeys = [], getDisplayUnitName = () => "-") => [
-    ["id", "ID", (i) => i.id || ""],
-    ["ItemName", "Item Name", (i) => i.ItemName || "-"],
-    ["SKU", "SKU", (i) => i.SKU || "-"],
-    ["Barcode", "Barcode", (i) => i.Barcode || "-"],
-    ["UnitName", "Unit", (i) => i.UnitName || i.unitName || "-"],
-    ["DisplayUnitids", "Display Units", (i) => getDisplayUnitName(i.DisplayUnitids)],
-    ["GroupName", "Item Group", (i) => i.GroupName || "-"],
-    ["openingBalance", "Opening Balance", (i) => i.openingBalance ?? 0],
-    ["WarehouseName", "Warehouse", (i) => i.WarehouseName || "-"],
-    ["MachineName", "Machine", (i) => i.MachineName || "-"],
-    ["ItemConditionName", "Item Condition", (i) => i.ItemConditionName || "-"],
-    ["brands", "Brand / Manufacturer", getBrandNames],
-    ["brandRestockLevels", "Brand Wise Restock Level", getBrandRestockLevels],
-    ["RestockLevelType", "Restock Level Type", (i) => i.RestockLevelType || "-"],
-    ["ApplicableForRelocateLevel", "Applicable for Restock", (i) => getYesNo(i.ApplicableForRelocateLevel)],
-    ["RelocateLevel", "Item Restock Level", (i) => (
-        i.ApplicableForRelocateLevel ? i.RelocateLevel || "-" : "-"
-    )],
-    ["rather", "Rate (₹)", (i) => i.rather ?? "-"],
-    ["Tax1", "Tax 1", (i) => i.Tax1 ?? "-"],
-    ["Tax2", "Tax 2", (i) => i.Tax2 ?? "-"],
-    ["Description", "Description", (i) => i.Description || "-"],
-    ["isDefault", "Default", (i) => getYesNo(i.isDefault)],
+    ["ID", (i) => i.id || ""],
+    ["Item Name", (i) => i.ItemName || "-"],
+    ["SKU", (i) => i.SKU || "-"],
+    ["Barcode", (i) => i.Barcode || "-"],
+    ["Unit (Abbreviation)", (i) => i.UnitName || i.unitName || "-"],
+    ["Display Units", (i) => getDisplayUnitName(i.DisplayUnitids)],
+    ["Item Group", (i) => i.GroupName || "-"],
+    ["Opening Balance", (i) => i.openingBalance ?? 0],
+    ["Warehouse", (i) => i.WarehouseName || "-"],
+    ["Machine", (i) => i.MachineName || "-"],
+    ["Item Condition", (i) => i.ItemConditionName || "-"],
+    ["Brand / Manufacturer", getBrandNames],
+    ["Brand Wise Restock Level", getBrandRestockLevels],
+    ["Restock Level Type", (i) => i.RestockLevelType || "-"],
+    ["Applicable for Restock", (i) => getYesNo(i.ApplicableForRelocateLevel)],
+    ["Item Restock Level", (i) => (i.ApplicableForRelocateLevel ? i.RelocateLevel || "-" : "-")],
+    ["Rate (₹)", (i) => i.rather ?? "-"],
+    ["Tax 1", (i) => i.Tax1 ?? "-"],
+    ["Tax 2", (i) => i.Tax2 ?? "-"],
+    ["Description", (i) => i.Description || "-"],
+    ["Default", (i) => getYesNo(i.isDefault)],
 
+    // Dynamic custom fields before Status
     ...customFieldKeys.map((key) => [
-        `customFields.${key}`,
         formatCustomFieldLabel(key),
         (i) => formatCustomFieldValue(parseCustomFields(i.customFields)[key]),
     ]),
 
-    ["status", "Status", (i) => (i.status ? "Active" : "Inactive")],
-    ["createby", "Created By", (i) => i.createdByName || i.createby || "-"],
-    ["createdAt", "Created Date", (i) => formatDate(i.createdAt)],
-    ["updateby", "Updated By", (i) => i.updatedByName || i.updateby || "-"],
-    ["updatedAt", "Updated Date", (i) => formatDate(i.updatedAt)],
+    ["Status", (i) => (i.status ? "Active" : "Inactive")],
+    ["Created By", (i) => i.createdByName || i.createby || "-"],
+    ["Created Date", (i) => formatDate(i.createdAt)],
+    ["Updated By", (i) => i.updatedByName || i.updateby || "-"],
+    ["Updated Date", (i) => formatDate(i.updatedAt)],
 ];
+
+const getVisibleReportColumns = (
+    reportColumns,
+    visibleColumnIds,
+    columnLabels,
+) => {
+    const reportColumnMap = new Map(
+        reportColumns.map(([header, getter]) => [header, getter]),
+    );
+
+    return visibleColumnIds
+        .map((id) => {
+            const header = columnLabels[id] || formatCustomFieldLabel(
+                id.startsWith("customFields.") ? id.slice("customFields.".length) : id
+            );
+
+            const getter = reportColumnMap.get(header);
+
+            return getter ? [header, getter] : null;
+        })
+        .filter(Boolean);
+};
 
 const escapeHtml = (value) =>
     String(value ?? "").replace(
@@ -404,7 +425,7 @@ export default function ProductionItemList() {
     useEffect(() => {
         const loadUnits = async () => {
             try {
-                const response = await apiFetch("/api/inventory/unit?limit=10000");
+                const response = await apiFetch("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active");
                 const result = await response.json();
 
                 if (!response.ok || !result.success) {
@@ -425,7 +446,7 @@ export default function ProductionItemList() {
     // Item groups are used for the "Item Group" filter badge label
     const loadGroupNames = useCallback(async () => {
         try {
-            const response = await apiFetch("/api/inventory/item-groups?limit=10000");
+            const response = await apiFetch("/api/inventory/item-groups?limit=10000&sort=GroupName&dir=asc&status=active");
             const result = await response.json().catch(() => ({}));
 
             if (!response.ok || result.success === false) {
@@ -551,8 +572,11 @@ export default function ProductionItemList() {
 
             // The API reads itemGroupIds
             if (selectedGroupIds.length > 0) params.set("itemGroupIds", selectedGroupIds.join(","));
-            if (createdBy.trim()) params.set("createdBy", createdBy.trim());
-            if (updatedBy.trim()) params.set("updatedBy", updatedBy.trim());
+            const createdByValue = String(createdBy ?? "").trim();
+            const updatedByValue = String(updatedBy ?? "").trim();
+
+            if (createdByValue) params.set("createdBy", createdByValue);
+            if (updatedByValue) params.set("updatedBy", updatedByValue);
             if (restockLevelMin !== "") params.set("restockLevelMin", restockLevelMin);
             if (restockLevelMax !== "") params.set("restockLevelMax", restockLevelMax);
             if (closingBalanceFrom !== "") params.set("closingBalanceFrom", closingBalanceFrom);
@@ -675,400 +699,19 @@ export default function ProductionItemList() {
         return labels;
     }, [filterUsersData]);
 
-    // -------------------------------------------------------------------------
-    // SELECTION
-    // -------------------------------------------------------------------------
-
-    const toggleRowSelection = useCallback((id) => {
-        const normalizedId = String(id);
-
-        setSelectedIds((prev) =>
-            prev.includes(normalizedId)
-                ? prev.filter((value) => value !== normalizedId)
-                : [...prev, normalizedId],
-        );
-    }, []);
-
-    const currentPageIds = useMemo(
-        () => items.map((item) => String(item.id)),
-        [items],
-    );
-
-    const allCurrentPageSelected =
-        currentPageIds.length > 0 &&
-        currentPageIds.every((id) => selectedIds.includes(id));
-
-    const toggleCurrentPageSelection = useCallback(() => {
-        setSelectedIds((prev) =>
-            allCurrentPageSelected
-                ? prev.filter((id) => !currentPageIds.includes(id))
-                : [...new Set([...prev, ...currentPageIds])],
-        );
-    }, [allCurrentPageSelected, currentPageIds]);
-
     // Custom field columns are built from the keys found on the current page
     const customFieldKeys = useMemo(() => {
         const keys = new Set();
-
         items.forEach((item) => {
-            Object.keys(parseCustomFields(item.customFields)).forEach((key) =>
-                keys.add(key),
-            );
+            Object.keys(parseCustomFields(item.customFields)).forEach((key) => keys.add(key));
         });
-
         return Array.from(keys);
     }, [items]);
 
-    const handleDelete = useCallback((item) => {
-        setSelectedItem(item);
-        setDeleteDialogOpen(true);
-    }, []);
-    const getExistingItemNames = useCallback(async () => {
-        const params = new URLSearchParams({ page: "1", limit: "10000", sort: "createdAt", dir: "desc" });
-        const response = await apiFetch(`${API_URL}?${params.toString()}`);
-        const result = await response.json().catch(() => ({}));
+    const currentPageIds = useMemo(() => items.map((item) => String(item.id)), [items]);
 
-        if (!response.ok || !result.success) {
-            throw new Error(result?.message || "Unable to check existing item names.");
-        }
-
-        return new Set((result.data || []).map((item) => String(item.ItemName || "").trim().toLowerCase()));
-    }, []);
-    const handleCopyItem = useCallback(
-        async (item) => {
-            try {
-                const originalName = String(item.ItemName || "").trim();
-
-                if (!originalName) {
-                    showErrorToast("The original item name is empty.");
-                    return;
-                }
-
-                const existingNames = await getExistingItemNames();
-
-                let copiedName = `${originalName} (Copy)`;
-                let counter = 2;
-
-                while (existingNames.has(copiedName.toLowerCase())) {
-                    copiedName = `${originalName} (Copy ${counter})`;
-                    counter += 1;
-                }
-
-                setCopySourceItem(item);
-                setCopyItemName(copiedName);
-                setCopyDialogOpen(true);
-            } catch (error) {
-                console.error("OPEN COPY DIALOG ERROR", error);
-                showErrorToast(error.message || "Unable to open copy dialog.");
-            }
-        },
-        [getExistingItemNames],
-    );
-
-    const handleToggleStatus = useCallback(
-        async (item) => {
-            const nextStatus = !Boolean(item.status);
-
-            try {
-                const response = await apiFetch(API_URL, {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ id: item.id, status: nextStatus }),
-                });
-
-                const result = await response.json().catch(() => ({}));
-
-                if (!response.ok || !result.success) throw new Error(result?.message || "Status update failed");
-
-                showSuccessToast(`${item.ItemName} marked ${nextStatus ? "active" : "inactive"}`);
-                await refreshItems();
-                await syncInventory();
-            } catch (error) {
-                console.error("PRODUCTION ITEM STATUS ERROR", error);
-                showErrorToast(error.message || "Status update failed");
-            }
-        },
-        [refreshItems, syncInventory],
-    );
-
-    // Shared menu items: used by both the "..." button menu and the right-click menu
-    const renderRowActionItems = useCallback(
-        (item) => (
-            <>
-                {canView && (
-                    <DropdownMenuItem
-                        onClick={() => {
-                            setSelectedItem(item);
-                            setViewDialogOpen(true);
-                        }}
-                    >
-                        <Eye className="mr-2 size-4" />
-                        View
-                    </DropdownMenuItem>
-                )}
-
-                {canEdit && (
-                    <DropdownMenuItem
-                        onClick={() => {
-                            setSelectedItem(item);
-                            setEditDialogOpen(true);
-                        }}
-                    >
-                        <Pencil className="mr-2 size-4" />
-                        Edit
-                    </DropdownMenuItem>
-                )}
-
-                {(canManage || canEdit) && (
-                    <DropdownMenuItem onClick={() => handleCopyItem(item)}>
-                        <Copy className="mr-2 size-4" />
-                        Copy
-                    </DropdownMenuItem>
-                )}
-
-                {(canManage || canEdit) && (
-                    <DropdownMenuItem onClick={() => handleToggleStatus(item)}>
-                        {item.status ? (
-                            <XCircle className="mr-2 size-4" />
-                        ) : (
-                            <CheckCircle className="mr-2 size-4" />
-                        )}
-                        Mark {item.status ? "Inactive" : "Active"}
-                    </DropdownMenuItem>
-                )}
-
-                {canDelete && (
-                    <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="destructive" onClick={() => handleDelete(item)}>
-                            <Trash2 className="mr-2 size-4" />
-                            Delete
-                        </DropdownMenuItem>
-                    </>
-                )}
-            </>
-        ),
-        [
-            canView,
-            canEdit,
-            canManage,
-            canDelete,
-            handleDelete,
-            handleCopyItem,
-            handleToggleStatus,
-        ],
-    );
-
-    // -------------------------------------------------------------------------
-    // TABLE COLUMNS
-    // -------------------------------------------------------------------------
-
-    const columns = useMemo(
-        () => [
-            {
-                id: "select",
-                header: () => (
-                    <Checkbox
-                        aria-label="Select all rows on this page"
-                        checked={allCurrentPageSelected}
-                        onClick={(event) => event.stopPropagation()}
-                        onCheckedChange={() => toggleCurrentPageSelection()}
-                        disabled={!items.length || bulkLoading}
-                    />
-                ),
-                cell: ({ row }) => {
-                    const id = String(row.original.id);
-
-                    return (
-                        <Checkbox
-                            aria-label={`Select ${row.original.ItemName}`}
-                            checked={selectedIds.includes(id)}
-                            onClick={(event) => event.stopPropagation()}
-                            onCheckedChange={() => toggleRowSelection(id)}
-                            disabled={bulkLoading}
-                        />
-                    );
-                },
-                size: 48,
-                enableSorting: false,
-                enableHiding: false,
-            },
-            textColumn("id", "ID", 110, (i) => {
-                const id = getDisplayValue(i.id);
-                return <span>#{id.length > 8 ? id.substring(0, 8) : id}</span>;
-            }),
-            textColumn("ItemName", "Item Name", 220, (i) => (
-                <span className="font-medium">{i.ItemName || "-"}</span>
-            )),
-            textColumn("SKU", "SKU", 140, (i) => <span>{getDisplayValue(i.SKU)}</span>),
-            textColumn("Barcode", "Barcode", 150, (i) => <span>{getDisplayValue(i.Barcode)}</span>),
-            textColumn("UnitName", "Unit", 160, (i) => (
-                <span>{i.UnitName || i.unitName || "-"}</span>
-            )),
-            textColumn(
-                "DisplayUnitids",
-                "Display Units",
-                220,
-                (i) => {
-                    const displayUnits = Array.isArray(i.DisplayUnitids)
-                        ? i.DisplayUnitids.map(getUnitName).filter((name) => name !== "-")
-                        : [];
-
-                    const visibleUnits = displayUnits.slice(0, 3);
-                    const remainingCount = displayUnits.length - 3;
-
-                    return (
-                        <span className="block max-w-[260px] whitespace-normal">
-                            {displayUnits.length ? (
-                                <>
-                                    {visibleUnits.join(", ")}
-                                    {remainingCount > 0 && (
-                                        <span
-                                            className="ml-1 cursor-pointer text-primary font-medium"
-                                            title={displayUnits.slice(3).join(", ")}
-                                        >
-                                            {remainingCount} more
-                                        </span>
-                                    )}
-                                </>
-                            ) : (
-                                "-"
-                            )}
-                        </span>
-                    );
-                },
-                { enableSorting: false },
-            ),
-            textColumn("GroupName", "Item Group", 160, (i) => <span>{i.GroupName || "-"}</span>),
-            textColumn("openingBalance", "Opening Balance", 140, (i) => (
-                <span>{i.openingBalance ?? 0}</span>
-            )),
-            textColumn("WarehouseName", "Warehouse", 160, (i) => <span>{i.WarehouseName || "-"}</span>),
-            textColumn("MachineName", "Machine", 160, (i) => <span>{i.MachineName || "-"}</span>),
-            textColumn("ItemConditionName", "Item Condition", 160, (i) => (
-                <span>{i.ItemConditionName || "-"}</span>
-            )),
-            textColumn(
-                "brands",
-                "Brand / Manufacturer",
-                260,
-                (i) => <span className="block max-w-[300px] whitespace-normal">{getBrandNames(i)}</span>,
-                { enableSorting: false },
-            ),
-            textColumn(
-                "brandRestockLevels",
-                "Brand Wise Restock Level",
-                320,
-                (i) => (
-                    <span className="block max-w-[360px] whitespace-normal">{getBrandRestockLevels(i)}</span>
-                ),
-                { enableSorting: false },
-            ),
-            textColumn("RestockLevelType", "Restock Level Type", 160, (i) => (
-                <span>{getDisplayValue(i.RestockLevelType)}</span>
-            )),
-            textColumn("ApplicableForRelocateLevel", "Applicable for Restock", 180, (i) => (
-                <span>{getYesNo(i.ApplicableForRelocateLevel)}</span>
-            )),
-            textColumn("RelocateLevel", "Item Restock Level", 150, (i) => (
-                <span>{i.ApplicableForRelocateLevel ? getDisplayValue(i.RelocateLevel) : "-"}</span>
-            )),
-            textColumn("rather", "Rate (₹)", 120, (i) => (
-                <span className="font-medium">{i.rather ?? "-"}</span>
-            )),
-            textColumn("Tax1", "Tax 1", 100, (i) => <span>{getDisplayValue(i.Tax1)}</span>),
-            textColumn("Tax2", "Tax 2", 100, (i) => <span>{getDisplayValue(i.Tax2)}</span>),
-            textColumn("Description", "Description", 280, (i) => (
-                <span className="block max-w-[350px] truncate" title={i.Description || ""}>
-                    {i.Description || "-"}
-                </span>
-            )),
-            textColumn("isDefault", "Default", 100, (i) => <span>{getYesNo(i.isDefault)}</span>),
-
-            // Dynamic custom field columns
-            ...customFieldKeys.map((key) => ({
-                id: `customFields.${key}`,
-                accessorFn: (row) => parseCustomFields(row.customFields)[key],
-                header: ({ column }) => (
-                    <DataGridColumnHeader title={formatCustomFieldLabel(key)} column={column} visibility />
-                ),
-                meta: { headerTitle: formatCustomFieldLabel(key) },
-                cell: ({ row }) => {
-                    const value = formatCustomFieldValue(parseCustomFields(row.original.customFields)[key]);
-
-                    return (
-                        <span className="block max-w-[220px] truncate" title={value}>
-                            {value}
-                        </span>
-                    );
-                },
-                size: 180,
-                enableSorting: false,
-            })),
-            textColumn("status", "Status", 110, (i) => (
-                <span className={i.status ? "font-medium text-green-600" : "font-medium text-red-600"}>
-                    {i.status ? "Active" : "Inactive"}
-                </span>
-            )),
-            textColumn("createdAt", "Created Date", 150, (i) => formatDate(i.createdAt)),
-            textColumn(
-                "createby",
-                "Created By",
-                170,
-                (i) => <span>{getDisplayValue(i.createdByName || i.createby)}</span>,
-            ),
-            textColumn("updatedAt", "Updated Date", 150, (i) => formatDate(i.updatedAt)),
-            textColumn(
-                "updateby",
-                "Updated By",
-                170,
-                (i) => <span>{getDisplayValue(i.updatedByName || i.updateby)}</span>,
-            ),
-            {
-                id: "actions",
-                header: "Actions",
-                cell: ({ row }) => {
-                    const item = row.original;
-
-                    return (
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button
-                                    type="button"
-                                    mode="icon"
-                                    variant="ghost"
-                                    className="h-7 w-7"
-                                    aria-label={`Actions for ${item.ItemName}`}
-                                >
-                                    <Ellipsis />
-                                </Button>
-                            </DropdownMenuTrigger>
-
-                            <DropdownMenuContent side="bottom" align="end">
-                                {renderRowActionItems(item)}
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    );
-                },
-                size: 75,
-                enableSorting: false,
-                enableResizing: false,
-                enableHiding: false,
-                meta: { skeleton: <Skeleton className="size-5" /> },
-            },
-        ],
-        [
-            allCurrentPageSelected,
-            getUnitName,
-            items.length,
-            selectedIds,
-            bulkLoading,
-            toggleCurrentPageSelection,
-            toggleRowSelection,
-            customFieldKeys,
-            renderRowActionItems,
-        ],
-    );
+    const allCurrentPageSelected =
+        currentPageIds.length > 0 && currentPageIds.every((id) => selectedIds.includes(id));
 
     // -------------------------------------------------------------------------
     // REPORTS: EXPORT, PRINT
@@ -1077,309 +720,36 @@ export default function ProductionItemList() {
     const getReportRows = useCallback(async () => {
         if (selectedIds.length > 0) {
             const selectedSet = new Set(selectedIds.map(String));
-            return items.filter((item) => selectedSet.has(String(item.id)));
+
+            return items.filter((item) =>
+                selectedSet.has(String(item.id))
+            );
         }
 
-        const params = buildListParams({ page: 1, limit: 10000 });
+        const params = buildListParams({
+            page: 1,
+            limit: 10000,
+        });
+
         const response = await apiFetch(`${API_URL}?${params.toString()}`);
         const result = await response.json().catch(() => ({}));
 
         if (!response.ok || !result.success) {
-            throw new Error(result?.message || "Failed to load production items");
+            throw new Error(
+                result?.message || "Failed to load production items."
+            );
         }
 
-        return result.data || [];
+        return Array.isArray(result.data) ? result.data : [];
     }, [selectedIds, items, buildListParams]);
 
-    const getReportCustomFieldKeys = useCallback((rows) => [
+    const getReportCustomFieldKeys = (rows) => [
         ...new Set(
             rows.flatMap((item) =>
                 Object.keys(parseCustomFields(item.customFields))
             )
         ),
-    ], []);
-
-    const visibleColumnIds = useMemo(() => {
-        return columns
-            .map((col) => col.id || col.accessorKey)
-            .filter(
-                (id) =>
-                    id &&
-                    id !== "select" &&
-                    id !== "actions" &&
-                    columnVisibility[id] !== false,
-            );
-    }, [columns, columnVisibility]);
-
-    const getVisibleReportColumns = useCallback(
-        (rows) => {
-            const customKeys = getReportCustomFieldKeys(rows);
-
-            const reportColumns = getReportColumns(
-                customKeys,
-                getDisplayUnitName,
-            );
-
-            const visibleSet = new Set(visibleColumnIds);
-
-            return reportColumns.filter(([columnId]) =>
-                visibleSet.has(columnId)
-            );
-        },
-        [
-            getReportCustomFieldKeys,
-            getDisplayUnitName,
-            visibleColumnIds,
-        ],
-    );
-
-    const buildExcel = useCallback(
-        (rowsData) => {
-            const reportColumns = getVisibleReportColumns(rowsData);
-
-            if (!reportColumns.length) {
-                throw new Error("No visible columns available for export.");
-            }
-
-            const headers = reportColumns.map(([, header]) => header);
-
-            const excelRows = rowsData.map((item) =>
-                reportColumns.map(([, , getValue]) => {
-                    const value = getValue(item);
-
-                    return value === null || value === undefined ? "" : value;
-                })
-            );
-
-            // Explicitly create the header row and data rows.
-            const worksheet = XLSX.utils.aoa_to_sheet([
-                headers,
-                ...excelRows,
-            ]);
-
-            worksheet["!cols"] = headers.map((header, index) => {
-                const maxDataLength = Math.max(
-                    String(header).length,
-                    ...excelRows.map((row) =>
-                        String(row[index] ?? "").length
-                    ),
-                );
-
-                return {
-                    wch: Math.max(14, Math.min(40, maxDataLength + 3)),
-                };
-            });
-
-            const workbook = XLSX.utils.book_new();
-
-            XLSX.utils.book_append_sheet(
-                workbook,
-                worksheet,
-                "Production Items",
-            );
-
-            return workbook;
-        },
-        [getVisibleReportColumns],
-    );
-
-    const handleExportExcel = useCallback(async () => {
-        if (!unitsLoaded) {
-            showErrorToast("Please wait. Units are still loading.");
-            return;
-        }
-
-        try {
-            toast.loading("Preparing Excel export...", {
-                id: "production-item-export",
-            });
-
-            const rows = await getReportRows();
-
-            if (!rows.length) {
-                throw new Error("No production items to export.");
-            }
-
-            const reportColumns = getVisibleReportColumns(rows);
-
-            if (!reportColumns.length) {
-                throw new Error("Please select at least one column to export.");
-            }
-
-            const workbook = buildExcel(rows);
-
-            XLSX.writeFile(workbook, "production-item.xlsx", {
-                compression: true,
-            });
-
-            toast.dismiss("production-item-export");
-
-            showSuccessToast(
-                `${rows.length} production item(s) exported successfully.`,
-            );
-        } catch (error) {
-            console.error("PRODUCTION ITEM EXPORT ERROR:", error);
-
-            toast.dismiss("production-item-export");
-
-            showErrorToast(
-                error?.message || "Excel export failed.",
-            );
-        }
-    }, [
-        unitsLoaded,
-        getReportRows,
-        getVisibleReportColumns,
-        buildExcel,
-    ]);
-
-    const handlePrint = useCallback(async () => {
-        if (!unitsLoaded) {
-            showErrorToast("Please wait. Units are still loading.");
-            return;
-        }
-
-        const printWindow = window.open("", "_blank", "width=1200,height=800");
-
-        if (!printWindow) {
-            showErrorToast("Please allow pop-ups to print the report");
-            return;
-        }
-
-        printWindow.document.write(
-            "<p style='font-family:Arial;padding:24px'>Preparing report...</p>",
-        );
-
-        try {
-            const rows = await getReportRows();
-
-            if (!rows.length) {
-                printWindow.close();
-                showErrorToast("No production items to print");
-                return;
-            }
-
-            const reportColumns = getVisibleReportColumns(rows);
-
-            if (!reportColumns.length) {
-                printWindow.close();
-                showErrorToast("Please select at least one column to print");
-                return;
-            }
-
-            const headerHtml = reportColumns
-                .map(([, header]) => `<th>${escapeHtml(header)}</th>`)
-                .join("");
-
-            const bodyHtml = rows
-                .map(
-                    (item) =>
-                        `<tr>${reportColumns
-                            .map(([, , getValue]) => `<td>${escapeHtml(getValue(item))}</td>`)
-                            .join("")}</tr>`,
-                )
-                .join("");
-
-            printWindow.document.open();
-
-            printWindow.document.write(`
-            <!doctype html>
-            <html>
-                <head>
-                    <title>Production Item Report</title>
-                    <meta charset="utf-8">
-                    <style>
-                        body {
-                            font-family: Arial, sans-serif;
-                            padding: 24px;
-                            color: #222;
-                        }
-
-                        h1 {
-                            font-size: 22px;
-                            margin-bottom: 6px;
-                        }
-
-                        p {
-                            color: #555;
-                            font-size: 12px;
-                        }
-
-                        table {
-                            width: 100%;
-                            border-collapse: collapse;
-                            margin-top: 20px;
-                        }
-
-                        th, td {
-                            border: 1px solid #ccc;
-                            padding: 7px;
-                            text-align: left;
-                            font-size: 10px;
-                            vertical-align: top;
-                        }
-
-                        th {
-                            background: #f2f2f2;
-                            font-weight: 600;
-                        }
-
-                        tr {
-                            break-inside: avoid;
-                        }
-
-                        @media print {
-                            @page {
-                                size: landscape;
-                                margin: 10mm;
-                            }
-
-                            body {
-                                padding: 0;
-                            }
-
-                            th, td {
-                                font-size: 9px;
-                            }
-                        }
-                    </style>
-                </head>
-
-                <body>
-                    <h1>Production Item Report</h1>
-                    <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
-                    <p>Total records: ${rows.length}</p>
-
-                    <table>
-                        <thead>
-                            <tr>${headerHtml}</tr>
-                        </thead>
-                        <tbody>
-                            ${bodyHtml}
-                        </tbody>
-                    </table>
-
-                    <script>
-                        window.onload = function () {
-                            window.focus();
-                            window.print();
-                        };
-                    </script>
-                </body>
-            </html>
-        `);
-
-            printWindow.document.close();
-        } catch (error) {
-            printWindow.close();
-            console.error("PRODUCTION ITEM PRINT ERROR", error);
-            showErrorToast(error.message || "Unable to prepare print report");
-        }
-    }, [
-        unitsLoaded,
-        getReportRows,
-        getVisibleReportColumns,
-    ]);
+    ];
 
     // -------------------------------------------------------------------------
     // SEARCH AND FILTER HANDLERS
@@ -1427,6 +797,11 @@ export default function ProductionItemList() {
     // -------------------------------------------------------------------------
     // CRUD HANDLERS
     // -------------------------------------------------------------------------
+
+    const handleDelete = useCallback((item) => {
+        setSelectedItem(item);
+        setDeleteDialogOpen(true);
+    }, []);
 
     const handleDeleteConfirm = useCallback(async () => {
         if (!selectedItem?.id || deleteLoading) return;
@@ -1485,6 +860,62 @@ export default function ProductionItemList() {
         }
     }, [selectedItem, deleteLoading, refreshItems, syncInventory]);
 
+    const getExistingItemNames = useCallback(async () => {
+        const params = new URLSearchParams({
+            page: "1",
+            limit: "10000",
+            sort: "createdAt",
+            dir: "desc",
+            isProduction: "true",
+        });
+
+        const response = await apiFetch(`${API_URL}?${params.toString()}`);
+        const result = await response.json().catch(() => ({}));
+
+        if (!response.ok || !result.success) {
+            throw new Error(
+                result?.message || "Unable to check existing item names.",
+            );
+        }
+
+        return new Set(
+            (result.data || []).map((item) =>
+                String(item.ItemName || "").trim().toLowerCase(),
+            ),
+        );
+    }, []);
+
+    const handleCopyItem = useCallback(
+        async (item) => {
+            try {
+                const originalName = String(item.ItemName || "").trim();
+
+                if (!originalName) {
+                    showErrorToast("The original item name is empty.");
+                    return;
+                }
+
+                const existingNames = await getExistingItemNames();
+
+                let copiedName = `${originalName} (Copy)`;
+                let counter = 2;
+
+                while (existingNames.has(copiedName.toLowerCase())) {
+                    copiedName = `${originalName} (Copy ${counter})`;
+                    counter += 1;
+                }
+
+                setCopySourceItem(item);
+                setCopyItemName(copiedName);
+                setCopyDialogOpen(true);
+            } catch (error) {
+                console.error("OPEN COPY DIALOG ERROR", error);
+                showErrorToast(error.message || "Unable to open copy dialog.");
+            }
+        },
+        [getExistingItemNames],
+    );
+
     const handleConfirmCopyItem = useCallback(async () => {
         if (!copySourceItem?.id) {
             showErrorToast("Please select an item to copy.");
@@ -1523,6 +954,7 @@ export default function ProductionItemList() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     ...fieldsToCopy,
+                    isProduction: true,
                     BrandManufacturerids,
                     BrandRestockLevels,
                     ItemName: finalName,
@@ -1559,9 +991,52 @@ export default function ProductionItemList() {
         }
     }, [copySourceItem, copyItemName, getExistingItemNames, refreshItems, syncInventory]);
 
+    const handleToggleStatus = useCallback(
+        async (item) => {
+            const nextStatus = !Boolean(item.status);
+
+            try {
+                const response = await apiFetch(API_URL, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ id: item.id, status: nextStatus }),
+                });
+
+                const result = await response.json().catch(() => ({}));
+
+                if (!response.ok || !result.success) throw new Error(result?.message || "Status update failed");
+
+                showSuccessToast(`${item.ItemName} marked ${nextStatus ? "active" : "inactive"}`);
+                await refreshItems();
+                await syncInventory();
+            } catch (error) {
+                console.error("PRODUCTION ITEM STATUS ERROR", error);
+                showErrorToast(error.message || "Status update failed");
+            }
+        },
+        [refreshItems, syncInventory],
+    );
+
     // -------------------------------------------------------------------------
     // SELECTION AND BULK ACTIONS
     // -------------------------------------------------------------------------
+
+    const toggleRowSelection = useCallback((id) => {
+        const normalizedId = String(id);
+        setSelectedIds((prev) =>
+            prev.includes(normalizedId)
+                ? prev.filter((value) => value !== normalizedId)
+                : [...prev, normalizedId],
+        );
+    }, []);
+
+    const toggleCurrentPageSelection = useCallback(() => {
+        setSelectedIds((prev) =>
+            allCurrentPageSelected
+                ? prev.filter((id) => !currentPageIds.includes(id))
+                : [...new Set([...prev, ...currentPageIds])],
+        );
+    }, [allCurrentPageSelected, currentPageIds]);
 
     const handleBulkStatus = useCallback(
         async (status) => {
@@ -1738,23 +1213,6 @@ export default function ProductionItemList() {
         setEmailDialogOpen(true);
     }, []);
 
-    // The Print / Export / Email buttons live in the layout toolbar
-    useEffect(() => {
-        const handleHeaderButtonClick = (event) => {
-            const button = event.target.closest("#Print, #Email, #Export");
-            if (!button) return;
-
-            event.preventDefault();
-
-            if (button.id === "Print") handlePrint();
-            if (button.id === "Email") handleOpenEmailDialog();
-            if (button.id === "Export") handleExportExcel();
-        };
-
-        document.addEventListener("click", handleHeaderButtonClick);
-        return () => document.removeEventListener("click", handleHeaderButtonClick);
-    }, [handlePrint, handleOpenEmailDialog, handleExportExcel]);
-
     const handleSendEmail = async () => {
         if (selectedRecipientEmails.length === 0) {
             showErrorToast("Please select at least one recipient.");
@@ -1781,23 +1239,25 @@ export default function ProductionItemList() {
                     subject: emailSubject.trim(),
                     message: emailMessage.trim(),
                     attachExcel,
-                    selectedIds,
+
+                    selectedIds: selectedIds.map(String),
+
+                    visibleColumns: visibleColumnIds,
+                    columnLabels,
+
                     filters: {
-                        isProduction: true,
                         query: searchQuery,
                         status: statusFilter,
+                        itemGroupIds: selectedGroupIds,
+                        restockFilter,
+                        restockLevelMin,
+                        restockLevelMax,
                         createdFrom,
                         createdTo,
                         updatedFrom,
                         updatedTo,
                         createdBy,
                         updatedBy,
-                        itemGroupIds: selectedGroupIds,
-                        restockFilter,
-                        restockLevelMin,
-                        restockLevelMax,
-                        closingBalanceFrom,
-                        closingBalanceTo,
                     },
                 }),
             });
@@ -1855,19 +1315,681 @@ export default function ProductionItemList() {
         return () => clearInterval(interval);
     }, [checkDbStatus]);
 
+    // Shared menu items: used by both the "..." button menu and the right-click menu
+    const renderRowActionItems = useCallback(
+        (item) => (
+            <>
+                {canView && (
+                    <DropdownMenuItem
+                        onClick={() => {
+                            setSelectedItem(item);
+                            setViewDialogOpen(true);
+                        }}
+                    >
+                        <Eye className="mr-2 size-4" />
+                        View
+                    </DropdownMenuItem>
+                )}
+
+                {canEdit && (
+                    <DropdownMenuItem
+                        onClick={() => {
+                            setSelectedItem(item);
+                            setEditDialogOpen(true);
+                        }}
+                    >
+                        <Pencil className="mr-2 size-4" />
+                        Edit
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem onClick={() => handleCopyItem(item)}>
+                        <Copy className="mr-2 size-4" />
+                        Copy
+                    </DropdownMenuItem>
+                )}
+
+                {(canManage || canEdit) && (
+                    <DropdownMenuItem onClick={() => handleToggleStatus(item)}>
+                        {item.status ? (
+                            <XCircle className="mr-2 size-4" />
+                        ) : (
+                            <CheckCircle className="mr-2 size-4" />
+                        )}
+                        Mark {item.status ? "Inactive" : "Active"}
+                    </DropdownMenuItem>
+                )}
+
+                {canDelete && (
+                    <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" onClick={() => handleDelete(item)}>
+                            <Trash2 className="mr-2 size-4" />
+                            Delete
+                        </DropdownMenuItem>
+                    </>
+                )}
+            </>
+        ),
+        [
+            canView,
+            canEdit,
+            canManage,
+            canDelete,
+            handleDelete,
+            handleCopyItem,
+            handleToggleStatus,
+        ],
+    );
+
     // -------------------------------------------------------------------------
-    // REPORT TEMPLATES: COLUMN LABELS, APPLY, DELETE
+    // TABLE COLUMNS
     // -------------------------------------------------------------------------
+
+    const columns = useMemo(
+        () => [
+            {
+                id: "select",
+                header: () => (
+                    <Checkbox
+                        aria-label="Select all rows on this page"
+                        checked={allCurrentPageSelected}
+                        onClick={(event) => event.stopPropagation()}
+                        onCheckedChange={() => toggleCurrentPageSelection()}
+                        disabled={!items.length || bulkLoading}
+                    />
+                ),
+                cell: ({ row }) => {
+                    const id = String(row.original.id);
+
+                    return (
+                        <Checkbox
+                            aria-label={`Select ${row.original.ItemName}`}
+                            checked={selectedIds.includes(id)}
+                            onClick={(event) => event.stopPropagation()}
+                            onCheckedChange={() => toggleRowSelection(id)}
+                            disabled={bulkLoading}
+                        />
+                    );
+                },
+                size: 48,
+                enableSorting: false,
+                enableHiding: false,
+            },
+            textColumn("id", "ID", 110, (i) => {
+                const id = getDisplayValue(i.id);
+                return <span>#{id.length > 8 ? id.substring(0, 8) : id}</span>;
+            }),
+            textColumn("ItemName", "Item Name", 220, (i) => (
+                <span className="font-medium">{i.ItemName || "-"}</span>
+            )),
+            textColumn("SKU", "SKU", 140, (i) => <span>{getDisplayValue(i.SKU)}</span>),
+            textColumn("Barcode", "Barcode", 150, (i) => <span>{getDisplayValue(i.Barcode)}</span>),
+            textColumn("UnitName", "Unit (Abbreviation)", 160, (i) => (
+                <span>{i.UnitName || i.unitName || "-"}</span>
+            )),
+            textColumn(
+                "DisplayUnitids",
+                "Display Units",
+                220,
+                (i) => {
+                    const displayUnits = Array.isArray(i.DisplayUnitids)
+                        ? i.DisplayUnitids.map(getUnitName).filter((name) => name !== "-")
+                        : [];
+
+                    const visibleUnits = displayUnits.slice(0, 3);
+                    const remainingCount = displayUnits.length - 3;
+
+                    return (
+                        <span className="block max-w-[260px] whitespace-normal">
+                            {displayUnits.length ? (
+                                <>
+                                    {visibleUnits.join(", ")}
+                                    {remainingCount > 0 && (
+                                        <span
+                                            className="ml-1 cursor-pointer text-primary font-medium"
+                                            title={displayUnits.slice(3).join(", ")}
+                                        >
+                                            {remainingCount} more
+                                        </span>
+                                    )}
+                                </>
+                            ) : (
+                                "-"
+                            )}
+                        </span>
+                    );
+                },
+                { enableSorting: false },
+            ),
+            textColumn("GroupName", "Item Group", 160, (i) => <span>{i.GroupName || "-"}</span>),
+            textColumn("openingBalance", "Opening Balance", 140, (i) => (
+                <span>{i.openingBalance ?? 0}</span>
+            )),
+            textColumn("WarehouseName", "Warehouse", 160, (i) => <span>{i.WarehouseName || "-"}</span>),
+            textColumn("MachineName", "Machine", 160, (i) => <span>{i.MachineName || "-"}</span>),
+            textColumn("ItemConditionName", "Item Condition", 160, (i) => (
+                <span>{i.ItemConditionName || "-"}</span>
+            )),
+            textColumn(
+                "brands",
+                "Brand / Manufacturer",
+                260,
+                (i) => <span className="block max-w-[300px] whitespace-normal">{getBrandNames(i)}</span>,
+                { enableSorting: false },
+            ),
+            textColumn(
+                "brandRestockLevels",
+                "Brand Wise Restock Level",
+                320,
+                (i) => (
+                    <span className="block max-w-[360px] whitespace-normal">{i.ApplicableForRelocateLevel && getDisplayValue(i.RestockLevelType) == "BRAND" ? getBrandRestockLevels(i) : "-"}</span>
+                ),
+                { enableSorting: false },
+            ),
+            textColumn("RestockLevelType", "Restock Level Type", 160, (i) => (
+                <span>{getDisplayValue(i.RestockLevelType)}</span>
+            )),
+            textColumn("ApplicableForRelocateLevel", "Applicable for Restock", 180, (i) => (
+                <span>{getYesNo(i.ApplicableForRelocateLevel)}</span>
+            )),
+            textColumn("RelocateLevel", "Item Restock Level", 150, (i) => (
+                <span>{i.ApplicableForRelocateLevel ? getDisplayValue(i.RelocateLevel) : "-"}</span>
+            )),
+            textColumn("rather", "Rate (₹)", 120, (i) => (
+                <span className="font-medium">{i.rather ?? "-"}</span>
+            )),
+            textColumn("Tax1", "Tax 1", 100, (i) => <span>{getDisplayValue(i.Tax1)}</span>),
+            textColumn("Tax2", "Tax 2", 100, (i) => <span>{getDisplayValue(i.Tax2)}</span>),
+            textColumn("Description", "Description", 280, (i) => (
+                <span className="block max-w-[350px] truncate" title={i.Description || ""}>
+                    {i.Description || "-"}
+                </span>
+            )),
+            textColumn("isDefault", "Default", 100, (i) => <span>{getYesNo(i.isDefault)}</span>),
+
+            // Dynamic custom field columns
+            ...customFieldKeys.map((key) => ({
+                id: `customFields.${key}`,
+                accessorFn: (row) => parseCustomFields(row.customFields)[key],
+                header: ({ column }) => (
+                    <DataGridColumnHeader title={formatCustomFieldLabel(key)} column={column} visibility />
+                ),
+                meta: { headerTitle: formatCustomFieldLabel(key) },
+                cell: ({ row }) => {
+                    const value = formatCustomFieldValue(parseCustomFields(row.original.customFields)[key]);
+
+                    return (
+                        <span className="block max-w-[220px] truncate" title={value}>
+                            {value}
+                        </span>
+                    );
+                },
+                size: 180,
+                enableSorting: false,
+            })),
+            textColumn("status", "Status", 110, (i) => (
+                <span className={i.status ? "font-medium text-green-600" : "font-medium text-red-600"}>
+                    {i.status ? "Active" : "Inactive"}
+                </span>
+            )),
+            textColumn("createdAt", "Created Date", 150, (i) => formatDate(i.createdAt)),
+            textColumn(
+                "createby",
+                "Created By",
+                170,
+                (i) => <span>{getDisplayValue(i.createdByName || i.createby)}</span>,
+            ),
+            textColumn("updatedAt", "Updated Date", 150, (i) => formatDate(i.updatedAt)),
+            textColumn(
+                "updateby",
+                "Updated By",
+                170,
+                (i) => <span>{getDisplayValue(i.updatedByName || i.updateby)}</span>,
+            ),
+            {
+                id: "actions",
+                header: "Actions",
+                cell: ({ row }) => {
+                    const item = row.original;
+
+                    return (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    type="button"
+                                    mode="icon"
+                                    variant="ghost"
+                                    className="h-7 w-7"
+                                    aria-label={`Actions for ${item.ItemName}`}
+                                >
+                                    <Ellipsis />
+                                </Button>
+                            </DropdownMenuTrigger>
+
+                            <DropdownMenuContent side="bottom" align="end">
+                                {renderRowActionItems(item)}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    );
+                },
+                size: 75,
+                enableSorting: false,
+                enableResizing: false,
+                enableHiding: false,
+                meta: { skeleton: <Skeleton className="size-5" /> },
+            },
+        ],
+        [
+            allCurrentPageSelected,
+            getUnitName,
+            items.length,
+            selectedIds,
+            bulkLoading,
+            toggleCurrentPageSelection,
+            toggleRowSelection,
+            customFieldKeys,
+            renderRowActionItems,
+        ],
+    );
+
+    const visibleColumnIds = useMemo(() => {
+        return columns
+            .map((col) => col.id || col.accessorKey)
+            .filter(
+                (id) =>
+                    id &&
+                    id !== "select" &&
+                    id !== "actions" &&
+                    columnVisibility[id] !== false,
+            );
+    }, [columns, columnVisibility]);
 
     const columnLabels = useMemo(() => {
         const labels = {};
+
         columns.forEach((col) => {
             const id = col.id || col.accessorKey;
+
             if (!id || id === "select" || id === "actions") return;
+
             labels[id] = col.meta?.headerTitle || id;
         });
+
         return labels;
     }, [columns]);
+
+    // -------------------------------------------------------------------------
+    // REPORTS: EXPORT, PRINT
+    // -------------------------------------------------------------------------
+    const handlePrint = useCallback(async () => {
+        let printWindow = null;
+
+        try {
+            if (!unitsLoaded) {
+                showErrorToast("Please wait. Units are still loading.");
+                return;
+            }
+
+            printWindow = window.open(
+                "",
+                "_blank",
+                "width=1200,height=800",
+            );
+
+            if (!printWindow) {
+                showErrorToast("Please allow pop-ups to print the report.");
+                return;
+            }
+
+            printWindow.document.write(
+                "<p style='font-family:Arial;padding:24px'>Preparing report...</p>",
+            );
+
+            const rows = await getReportRows();
+
+            if (!rows.length) {
+                printWindow.close();
+                showErrorToast("No production items available to print.");
+                return;
+            }
+
+            const reportCustomFieldKeys =
+                getReportCustomFieldKeys(rows);
+
+            const allReportColumns = getReportColumns(
+                reportCustomFieldKeys,
+                getDisplayUnitName,
+            );
+
+            const reportColumns = getVisibleReportColumns(
+                allReportColumns,
+                visibleColumnIds,
+                columnLabels,
+            );
+
+            if (!reportColumns.length) {
+                printWindow.close();
+
+                showErrorToast(
+                    "No visible columns available. Please select columns to print.",
+                );
+
+                return;
+            }
+
+            const headerHtml = reportColumns
+                .map(([header]) => `<th>${escapeHtml(header)}</th>`)
+                .join("");
+
+            const bodyHtml = rows
+                .map(
+                    (item) => `
+                    <tr>
+                        ${reportColumns
+                            .map(
+                                ([, getter]) =>
+                                    `<td>${escapeHtml(getter(item))}</td>`,
+                            )
+                            .join("")}
+                    </tr>
+                `,
+                )
+                .join("");
+
+            printWindow.document.open();
+
+            printWindow.document.write(`
+            <!doctype html>
+            <html>
+                <head>
+                    <title>Production Item Report</title>
+                    <meta charset="utf-8">
+                    <style>
+                        body {
+                            font-family: Arial, sans-serif;
+                            padding: 24px;
+                            color: #222;
+                        }
+
+                        h1 {
+                            font-size: 22px;
+                            margin-bottom: 6px;
+                        }
+
+                        p {
+                            color: #555;
+                            font-size: 12px;
+                        }
+
+                        table {
+                            width: 100%;
+                            border-collapse: collapse;
+                            margin-top: 20px;
+                        }
+
+                        th, td {
+                            border: 1px solid #ccc;
+                            padding: 7px;
+                            text-align: left;
+                            font-size: 10px;
+                            vertical-align: top;
+                            overflow-wrap: anywhere;
+                        }
+
+                        th {
+                            background: #f2f2f2;
+                            font-weight: 600;
+                        }
+
+                        tr {
+                            break-inside: avoid;
+                        }
+
+                        @media print {
+                            @page {
+                                size: landscape;
+                                margin: 10mm;
+                            }
+
+                            body {
+                                padding: 0;
+                            }
+
+                            th, td {
+                                font-size: 9px;
+                            }
+                        }
+                    </style>
+                </head>
+
+                <body>
+                    <h1>Production Item Report</h1>
+
+                    <p>
+                        Generated: ${escapeHtml(new Date().toLocaleString())}
+                    </p>
+
+                    <p>Total records: ${rows.length}</p>
+
+                    <table>
+                        <thead>
+                            <tr>${headerHtml}</tr>
+                        </thead>
+
+                        <tbody>
+                            ${bodyHtml}
+                        </tbody>
+                    </table>
+
+                    <script>
+                        window.onload = function () {
+                            window.focus();
+                            window.print();
+                        };
+                    </script>
+                </body>
+            </html>
+        `);
+
+            printWindow.document.close();
+        } catch (error) {
+            if (printWindow && !printWindow.closed) {
+                printWindow.close();
+            }
+
+            console.error("PRODUCTION ITEM PRINT ERROR:", error);
+
+            showErrorToast(
+                error?.message || "Unable to prepare print report.",
+            );
+        }
+    }, [
+        unitsLoaded,
+        getReportRows,
+        getDisplayUnitName,
+        visibleColumnIds,
+        columnLabels,
+    ]);
+
+    const buildExcel = useCallback(
+        (rowsData) => {
+            if (!Array.isArray(rowsData) || rowsData.length === 0) {
+                throw new Error("No production items available to export.");
+            }
+
+            const customKeys = getReportCustomFieldKeys(rowsData);
+
+            const allColumns = getReportColumns(
+                customKeys,
+                getDisplayUnitName,
+            );
+
+            const reportColumns = getVisibleReportColumns(
+                allColumns,
+                visibleColumnIds,
+                columnLabels,
+            );
+
+            if (!reportColumns.length) {
+                throw new Error(
+                    "No visible columns available. Please select columns to export."
+                );
+            }
+
+            const headers = reportColumns.map(([header]) => header);
+
+            const dataRows = rowsData.map((item) =>
+                reportColumns.map(([, getter]) => {
+                    const value = getter(item);
+                    return value === null || value === undefined ? "" : value;
+                })
+            );
+
+            const worksheet = XLSX.utils.aoa_to_sheet([
+                headers,
+                ...dataRows,
+            ]);
+
+            worksheet["!cols"] = headers.map((header) => ({
+                wch: Math.max(14, Math.min(40, String(header).length + 6)),
+            }));
+
+            const workbook = XLSX.utils.book_new();
+
+            XLSX.utils.book_append_sheet(
+                workbook,
+                worksheet,
+                "Production Items",
+            );
+
+            return workbook;
+        },
+        [
+            getDisplayUnitName,
+            visibleColumnIds,
+            columnLabels,
+        ],
+    );
+
+    const handleExportFile = useCallback(
+        async (fileFormat = "xls") => {
+            try {
+                if (!unitsLoaded) {
+                    showErrorToast("Please wait. Units are still loading.");
+                    return;
+                }
+
+                const rows = await getReportRows();
+
+                if (!rows.length) {
+                    showErrorToast("No production items available to export.");
+                    return;
+                }
+
+                if (fileFormat === "pdf") {
+                    await handlePrint();
+                    return;
+                }
+
+                const workbook = buildExcel(rows);
+
+                const date = format(new Date(), "yyyy-MM-dd");
+                const baseName = `production-items-${date}`;
+
+                if (fileFormat === "csv") {
+                    XLSX.writeFile(
+                        workbook,
+                        `${baseName}.csv`,
+                        { bookType: "csv" },
+                    );
+                } else if (fileFormat === "xls") {
+                    XLSX.writeFile(
+                        workbook,
+                        `${baseName}.xls`,
+                        { bookType: "biff8" },
+                    );
+                } else if (fileFormat === "xlsx") {
+                    XLSX.writeFile(
+                        workbook,
+                        `${baseName}.xlsx`,
+                        { bookType: "xlsx" },
+                    );
+                } else {
+                    throw new Error("Unsupported export format.");
+                }
+
+                showSuccessToast(
+                    `Production Item ${fileFormat.toUpperCase()} exported successfully.`
+                );
+            } catch (error) {
+                console.error("PRODUCTION ITEM EXPORT ERROR:", error);
+
+                showErrorToast(
+                    error?.message || "Unable to export Production Items."
+                );
+            }
+        },
+        [
+            unitsLoaded,
+            getReportRows,
+            buildExcel,
+            handlePrint,
+        ],
+    );
+
+    // The Print / Export / Email buttons live in the layout toolbar
+    useEffect(() => {
+        const handleHeaderButtonClick = (event) => {
+            if (!(event.target instanceof Element)) return;
+
+            const button = event.target.closest("#Print, #Email, #Export");
+
+            if (!button) return;
+
+            event.preventDefault();
+
+            switch (button.id) {
+                case "Print":
+                    void handlePrint();
+                    break;
+
+                case "Export":
+                    void handleExportFile("xls");
+                    break;
+
+                case "Email":
+                    handleOpenEmailDialog();
+                    break;
+
+                default:
+                    break;
+            }
+        };
+
+        const handleExportEvent = (event) => {
+            const requestedFormat = String(
+                event.detail?.format || "xls"
+            ).toLowerCase();
+
+            if (["pdf", "csv", "xls", "xlsx"].includes(requestedFormat)) {
+                void handleExportFile(requestedFormat);
+            }
+        };
+
+        document.addEventListener("click", handleHeaderButtonClick, true);
+        window.addEventListener("export", handleExportEvent);
+
+        return () => {
+            document.removeEventListener("click", handleHeaderButtonClick, true);
+            window.removeEventListener("export", handleExportEvent);
+        };
+    }, [
+        handlePrint,
+        handleExportFile,
+        handleOpenEmailDialog,
+    ]);
 
     const applyReportTemplate = useCallback(
         (template, { silent = false } = {}) => {
@@ -1883,8 +2005,11 @@ export default function ProductionItemList() {
             setCreatedTo(filters.createdTo || "");
             setUpdatedFrom(filters.updatedFrom || "");
             setUpdatedTo(filters.updatedTo || "");
-            setCreatedBy(filters.createdBy || "");
-            setUpdatedBy(filters.updatedBy || "");
+            const firstValue = (value) =>
+                Array.isArray(value) ? String(value[0] ?? "") : String(value ?? "");
+
+            setCreatedBy(firstValue(filters.createdBy));
+            setUpdatedBy(firstValue(filters.updatedBy));
             setSelectedGroupIds(
                 Array.isArray(filters.groupIds) ? filters.groupIds : [],
             );
@@ -3012,7 +3137,6 @@ export default function ProductionItemList() {
                     }
                 }}
                 moduleName={REPORT_MODULE}
-                isProduction={true}
                 filterOptions={reportDraftFilters || currentFilterOptions}
                 columns={visibleColumnIds}
                 columnLabels={columnLabels}

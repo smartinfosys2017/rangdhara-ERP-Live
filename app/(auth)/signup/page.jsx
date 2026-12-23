@@ -1,9 +1,7 @@
-
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   AlertCircle,
@@ -30,22 +28,21 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { SelectSearch } from '@/components/ui/select-search';
 import { RecaptchaPopover } from '@/components/common/recaptcha-popover';
 import { getSignupSchema } from '../forms/signup-schema';
 
 function SignupForm() {
-  const router = useRouter();
-
   const { getOption, settingsLoading } = useSettings();
 
   const companyName = getOption('company.company_name') || 'Rangdhara Fabrics';
   const defaultLogo = toAbsoluteUrl('/media/app/Logo.png');
 
-  const lightLogo =
-    getOption('general.company_logo_light') || defaultLogo;
+  const lightLogo = getOption('general.company_logo_light') || defaultLogo;
+  const darkLogo = getOption('general.company_logo_dark') || defaultLogo;
 
-  const darkLogo =
-    getOption('general.company_logo_dark') || defaultLogo;
+  const [countries, setCountries] = useState([]);
+  const [countriesLoading, setCountriesLoading] = useState(true);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [passwordConfirmationVisible, setPasswordConfirmationVisible] =
     useState(false);
@@ -57,7 +54,9 @@ function SignupForm() {
   const form = useForm({
     resolver: zodResolver(getSignupSchema()),
     defaultValues: {
-      name: '',
+      firstName: '',
+      lastName: '',
+      country: '',
       email: '',
       password: '',
       passwordConfirmation: '',
@@ -65,11 +64,56 @@ function SignupForm() {
     },
   });
 
+  useEffect(() => {
+    let active = true;
+
+    const loadSignupOptions = async () => {
+      try {
+        setCountriesLoading(true);
+        const response = await fetch('/api/auth/signup', {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        const result = await response.json();
+
+        if (!active) return;
+
+        if (response.ok && Array.isArray(result?.data?.countries)) {
+          const mappedCountries = result.data.countries.map((c) => ({
+            value: String(c.iso2),
+            label: c.name,
+          }));
+          setCountries(mappedCountries);
+
+          if (!form.getValues('country')) {
+            const india = mappedCountries.find(
+              (c) =>
+                c.value.toUpperCase() === 'IN' ||
+                String(c.label || '').trim().toLowerCase() === 'india'
+            );
+            if (india) {
+              form.setValue('country', india.value, { shouldValidate: false });
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load countries:', err);
+      } finally {
+        if (active) setCountriesLoading(false);
+      }
+    };
+
+    loadSignupOptions();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
 
     const valid = await form.trigger();
-
     if (!valid) return;
 
     setShowRecaptcha(true);
@@ -93,10 +137,10 @@ function SignupForm() {
       });
 
       if (!response.ok) {
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
         setError(
           result.message ||
-          'Unable to create your account. Please try again.'
+            'Unable to create your account. Please try again.'
         );
         return;
       }
@@ -140,7 +184,6 @@ function SignupForm() {
         <div className="flex items-center justify-center w-full">
           {!settingsLoading && (
             <>
-              {/* Light theme */}
               <img
                 key={lightLogo}
                 src={lightLogo}
@@ -152,7 +195,6 @@ function SignupForm() {
                 }}
               />
 
-              {/* Dark theme */}
               <img
                 key={darkLogo}
                 src={darkLogo}
@@ -182,14 +224,68 @@ function SignupForm() {
           </Alert>
         )}
 
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <FormField
+            control={form.control}
+            name="firstName"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>
+                  First Name <span className="text-destructive">*</span>
+                </FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder="First name"
+                    {...field}
+                    value={field.value ?? ''}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="lastName"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>
+                  Last Name <span className="text-destructive">*</span>
+                </FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder="Last name"
+                    {...field}
+                    value={field.value ?? ''}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
         <FormField
           control={form.control}
-          name="name"
+          name="country"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Name</FormLabel>
+              <FormLabel>
+                Country <span className="text-destructive">*</span>
+              </FormLabel>
               <FormControl>
-                <Input placeholder="Your Name" {...field} />
+                <SelectSearch
+                  options={countries}
+                  value={field.value ?? ''}
+                  onValueChange={(value) => field.onChange(value ?? '')}
+                  disabled={countriesLoading}
+                  placeholder={
+                    countriesLoading ? 'Loading countries...' : 'Select country'
+                  }
+                  searchPlaceholder="Search country..."
+                  emptyMessage="No country found."
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -201,9 +297,16 @@ function SignupForm() {
           name="email"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Email</FormLabel>
+              <FormLabel>
+                Email <span className="text-destructive">*</span>
+              </FormLabel>
               <FormControl>
-                <Input placeholder="Your email" {...field} />
+                <Input
+                  type="email"
+                  placeholder="Your email"
+                  {...field}
+                  value={field.value ?? ''}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -215,12 +318,15 @@ function SignupForm() {
           name="password"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Password</FormLabel>
+              <FormLabel>
+                Password <span className="text-destructive">*</span>
+              </FormLabel>
               <div className="relative">
                 <Input
                   placeholder="Your password"
                   type={passwordVisible ? 'text' : 'password'}
                   {...field}
+                  value={field.value ?? ''}
                 />
 
                 <Button
@@ -251,12 +357,15 @@ function SignupForm() {
           name="passwordConfirmation"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Confirm Password</FormLabel>
+              <FormLabel>
+                Confirm Password <span className="text-destructive">*</span>
+              </FormLabel>
               <div className="relative">
                 <Input
                   type={passwordConfirmationVisible ? 'text' : 'password'}
                   placeholder="Confirm your password"
                   {...field}
+                  value={field.value ?? ''}
                 />
 
                 <Button
@@ -298,7 +407,7 @@ function SignupForm() {
                   <div className="flex items-center gap-2.5">
                     <Checkbox
                       id="accept"
-                      checked={field.value}
+                      checked={Boolean(field.value)}
                       onCheckedChange={(checked) =>
                         field.onChange(!!checked)
                       }

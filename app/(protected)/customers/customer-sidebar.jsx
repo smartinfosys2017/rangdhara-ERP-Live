@@ -8,8 +8,9 @@ export const CUSTOMER_SIDEBAR_SECTIONS = [
   'company_preferences',
   'company_address',
   'contact_details',
-  'contact_login',
   'addresses',
+  'role_based_fields',
+  'custom_fields',
 ];
 
 export function CustomerFormSidebar({ activeSection = 'company_basic', onSelect }) {
@@ -25,15 +26,19 @@ export function CustomerFormSidebar({ activeSection = 'company_basic', onSelect 
       ],
     },
     {
-      title: 'Contact Person',
-      children: [
-        { title: 'Primary Contact', target: 'contact_details' },
-        { title: 'Login Account', target: 'contact_login' },
-      ],
+      title: 'Contacts',
+      target: 'contact_details',
     },
     {
-      title: 'Buy / Supply Addresses',
+      title: 'Billing / Shipping Addresses',
       target: 'addresses',
+    },
+    {
+      title: 'Additional Information',
+      children: [
+        { title: 'Role Based Fields', target: 'role_based_fields' },
+        { title: 'Custom Fields', target: 'custom_fields' },
+      ],
     },
   ];
 

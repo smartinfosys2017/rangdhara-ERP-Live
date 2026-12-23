@@ -63,6 +63,41 @@ function normalizeRecipients(input) {
   ];
 }
 
+function normalizeMultiValues(input) {
+  const list = Array.isArray(input) ? input : String(input ?? "").split(",");
+
+  return [
+    ...new Set(
+      list
+        .map((value) => String(value ?? "").trim())
+        .filter((value) => value && value.toLowerCase() !== "all"),
+    ),
+  ];
+}
+
+function parseCustomFields(value) {
+  if (!value) return {};
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function formatCustomFieldValue(value) {
+  if (value === null || value === undefined || value === "") return "-";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.join(", ") || "-";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
 const badRequest = (message, extra = {}) =>
   NextResponse.json({ success: false, message, ...extra }, { status: 400 });
 
@@ -96,6 +131,8 @@ export async function POST(request) {
       attachExcel = true,
       selectedIds = [],
       filters = {},
+      visibleColumns,
+      columnLabels = {},
     } = body;
 
     // Support both recipients and to.
@@ -136,11 +173,27 @@ export async function POST(request) {
       return badRequest("attachExcel must be true or false.");
     }
 
+    if (visibleColumns !== undefined && !Array.isArray(visibleColumns)) {
+      return badRequest("visibleColumns must be an array.");
+    }
+
     // 3. Read filters
     const query = String(filters?.query ?? "").trim();
     const status = String(filters?.status ?? "all")
       .trim()
       .toLowerCase();
+    const createdByIds = normalizeMultiValues(filters?.createdBy);
+    const updatedByIds = normalizeMultiValues(filters?.updatedBy);
+    const groupIds = normalizeMultiValues(filters?.groupIds);
+    const restockFilter = String(
+      filters?.applicableForRestockLevel ?? filters?.restockFilter ?? "all",
+    )
+      .trim()
+      .toLowerCase();
+    const restockLevelMin = filters?.restockLevelMin;
+    const restockLevelMax = filters?.restockLevelMax;
+    const closingBalanceFrom = filters?.closingBalanceFrom;
+    const closingBalanceTo = filters?.closingBalanceTo;
 
     const createdFrom = parseDate(filters?.createdFrom, "createdFrom");
     const createdTo = endOfDateExclusive(filters?.createdTo, "createdTo");
@@ -177,6 +230,56 @@ export async function POST(request) {
       where.status = false;
     }
 
+    if (createdByIds.length === 1) {
+      where.createby = createdByIds[0];
+    } else if (createdByIds.length > 1) {
+      where.createby = { in: createdByIds };
+    }
+
+    if (updatedByIds.length === 1) {
+      where.updateby = updatedByIds[0];
+    } else if (updatedByIds.length > 1) {
+      where.updateby = { in: updatedByIds };
+    }
+
+    if (groupIds.length > 0) {
+      where.ItemGroupid = { in: groupIds };
+    }
+
+    if (restockFilter === "true") {
+      where.ApplicableForRelocateLevel = true;
+    } else if (restockFilter === "false") {
+      where.ApplicableForRelocateLevel = false;
+    }
+
+    if (
+      (restockLevelMin !== undefined && restockLevelMin !== "" && restockLevelMin !== null) ||
+      (restockLevelMax !== undefined && restockLevelMax !== "" && restockLevelMax !== null)
+    ) {
+      where.RelocateLevel = {
+        ...(restockLevelMin !== undefined && restockLevelMin !== "" && restockLevelMin !== null
+          ? { gte: Number(restockLevelMin) }
+          : {}),
+        ...(restockLevelMax !== undefined && restockLevelMax !== "" && restockLevelMax !== null
+          ? { lte: Number(restockLevelMax) }
+          : {}),
+      };
+    }
+
+    if (
+      (closingBalanceFrom !== undefined && closingBalanceFrom !== "" && closingBalanceFrom !== null) ||
+      (closingBalanceTo !== undefined && closingBalanceTo !== "" && closingBalanceTo !== null)
+    ) {
+      where.openingBalance = {
+        ...(closingBalanceFrom !== undefined && closingBalanceFrom !== "" && closingBalanceFrom !== null
+          ? { gte: Number(closingBalanceFrom) }
+          : {}),
+        ...(closingBalanceTo !== undefined && closingBalanceTo !== "" && closingBalanceTo !== null
+          ? { lte: Number(closingBalanceTo) }
+          : {}),
+      };
+    }
+
     // Selected rows take priority over the filters in the UI, but the filters
     // still apply here, as in the item groups report.
     if (selectedIds.length > 0) {
@@ -197,23 +300,43 @@ export async function POST(request) {
       };
     }
 
-    // 5. Fetch items.
-    const items = await prisma.itemMaster.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        ItemName: true,
-        Description: true,
-        rather: true,
-        status: true,
-        isDefault: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+    // 5. Fetch items and lookup maps.
+    const [rawItems, units, itemGroups, locations, machines, itemConditions] =
+      await Promise.all([
+        prisma.itemMaster.findMany({
+          where,
+          orderBy: { createdAt: "desc" },
+          include: {
+            brands: {
+              include: {
+                brand: true,
+              },
+            },
+          },
+        }),
+        prisma.unit.findMany({
+          where: { deletedAt: null },
+          select: { id: true, unitName: true, abbreviation: true },
+        }),
+        prisma.itemGroup.findMany({
+          where: { deletedAt: null },
+          select: { id: true, groupName: true },
+        }),
+        prisma.location.findMany({
+          where: { deletedAt: null },
+          select: { id: true, locationName: true },
+        }),
+        prisma.machineMaster.findMany({
+          where: { deletedAt: null },
+          select: { id: true, machineName: true },
+        }),
+        prisma.PtoductType.findMany({
+          where: { deletedAt: null },
+          select: { id: true, ProductType: true },
+        }),
+      ]);
 
-    if (items.length === 0) {
+    if (rawItems.length === 0) {
       return NextResponse.json(
         {
           success: false,
@@ -223,34 +346,270 @@ export async function POST(request) {
       );
     }
 
+    const userIds = [
+      ...new Set(
+        rawItems
+          .flatMap((item) => [item.createby, item.updateby])
+          .filter(Boolean)
+          .map(String),
+      ),
+    ];
+
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, name: true, email: true },
+        })
+      : [];
+
+    const userMap = new Map(
+      users.map((u) => [String(u.id), u.name || u.email || "-"]),
+    );
+    const unitMap = new Map(
+      units.map((u) => [
+        String(u.id),
+        u.abbreviation ? `${u.unitName} (${u.abbreviation})` : u.unitName || "-",
+      ]),
+    );
+    const groupMap = new Map(
+      itemGroups.map((g) => [String(g.id), g.groupName || "-"]),
+    );
+    const locationMap = new Map(
+      locations.map((l) => [String(l.id), l.locationName || "-"]),
+    );
+    const machineMap = new Map(
+      machines.map((m) => [String(m.id), m.machineName || "-"]),
+    );
+    const itemConditionMap = new Map(
+      itemConditions.map((c) => [String(c.id), c.ProductType || "-"]),
+    );
+
+    const items = rawItems.map((item) => ({
+      ...item,
+      UnitName: unitMap.get(String(item.Unitid)) || "-",
+      DisplayUnitNames: (Array.isArray(item.DisplayUnitids)
+        ? item.DisplayUnitids
+        : []
+      ).map((unitId) => unitMap.get(String(unitId)) || "-"),
+      GroupName: groupMap.get(String(item.ItemGroupid)) || "-",
+      WarehouseName: locationMap.get(String(item.Locationid)) || "-",
+      MachineName: machineMap.get(String(item.Machineid)) || "-",
+      ItemConditionName: itemConditionMap.get(String(item.ItemConditionid)) || "-",
+      createdByName: item.createby ? userMap.get(String(item.createby)) || "-" : "-",
+      updatedByName: item.updateby ? userMap.get(String(item.updateby)) || "-" : "-",
+    }));
+
+    const getBrandNames = (item) =>
+      (item.brands || [])
+        .map((b) => b.brand?.brandName)
+        .filter(Boolean)
+        .join(", ") || "-";
+
+    const getBrandRestockLevels = (item) =>
+      item.RestockLevelType !== "BRAND"
+        ? "-"
+        : (item.brands || [])
+            .map((b) =>
+              b.brand?.brandName
+                ? `${b.brand.brandName}: ${b.RestockLevel ?? "-"}`
+                : null,
+            )
+            .filter(Boolean)
+            .join(", ") || "-";
+
+    const columnDefs = {
+      id: { label: "ID", width: 20, value: (item) => item.id ?? "" },
+      ItemName: { label: "Item Name", width: 28, value: (item) => item.ItemName || "-" },
+      SKU: { label: "SKU", width: 18, value: (item) => item.SKU || "-" },
+      Barcode: { label: "Barcode", width: 18, value: (item) => item.Barcode || "-" },
+      UnitName: { label: "Unit", width: 20, value: (item) => item.UnitName || "-" },
+      DisplayUnitids: {
+        label: "Display Unit",
+        width: 28,
+        value: (item) =>
+          (item.DisplayUnitNames || []).filter((n) => n !== "-").join(", ") || "-",
+      },
+      GroupName: { label: "Item Group", width: 22, value: (item) => item.GroupName || "-" },
+      openingBalance: {
+        label: "Opening Balance",
+        width: 18,
+        value: (item) => item.openingBalance ?? 0,
+      },
+      WarehouseName: {
+        label: "Warehouse",
+        width: 22,
+        value: (item) => item.WarehouseName || "-",
+      },
+      MachineName: {
+        label: "Machine",
+        width: 22,
+        value: (item) => item.MachineName || "-",
+      },
+      ItemConditionName: {
+        label: "Item Condition",
+        width: 22,
+        value: (item) => item.ItemConditionName || "-",
+      },
+      brands: {
+        label: "Brand / Manufacturer",
+        width: 28,
+        value: (item) => getBrandNames(item),
+      },
+      brandRestockLevels: {
+        label: "Brand Wise Restock Level",
+        width: 32,
+        value: (item) => getBrandRestockLevels(item),
+      },
+      RestockLevelType: {
+        label: "Restock Level Type",
+        width: 20,
+        value: (item) => item.RestockLevelType || "-",
+      },
+      ApplicableForRelocateLevel: {
+        label: "Applicable for Restock",
+        width: 20,
+        value: (item) => (item.ApplicableForRelocateLevel ? "Yes" : "No"),
+      },
+      RelocateLevel: {
+        label: "Item Restock Level",
+        width: 18,
+        value: (item) =>
+          item.ApplicableForRelocateLevel ? item.RelocateLevel ?? "-" : "-",
+      },
+      rather: { label: "Rate (₹)", width: 14, value: (item) => item.rather ?? "-" },
+      Tax1: { label: "Tax 1", width: 12, value: (item) => item.Tax1 ?? "-" },
+      Tax2: { label: "Tax 2", width: 12, value: (item) => item.Tax2 ?? "-" },
+      Description: {
+        label: "Description",
+        width: 35,
+        value: (item) => item.Description || "-",
+      },
+      isDefault: {
+        label: "Default Item",
+        width: 14,
+        value: (item) => (item.isDefault ? "Yes" : "No"),
+      },
+      status: {
+        label: "Status",
+        width: 14,
+        value: (item) => (item.status ? "Active" : "Inactive"),
+      },
+      createdAt: {
+        label: "Created Date",
+        width: 22,
+        value: (item) => formatDate(item.createdAt),
+      },
+      createby: {
+        label: "Created By",
+        width: 22,
+        value: (item) => item.createdByName || "-",
+      },
+      createdByName: {
+        label: "Created By",
+        width: 22,
+        value: (item) => item.createdByName || "-",
+      },
+      updatedAt: {
+        label: "Updated Date",
+        width: 22,
+        value: (item) => formatDate(item.updatedAt),
+      },
+      updateby: {
+        label: "Updated By",
+        width: 22,
+        value: (item) => item.updatedByName || "-",
+      },
+      updatedByName: {
+        label: "Updated By",
+        width: 22,
+        value: (item) => item.updatedByName || "-",
+      },
+    };
+
+    const defaultColumnIds = [
+      "id",
+      "ItemName",
+      "SKU",
+      "Barcode",
+      "UnitName",
+      "DisplayUnitids",
+      "GroupName",
+      "openingBalance",
+      "WarehouseName",
+      "MachineName",
+      "ItemConditionName",
+      "brands",
+      "brandRestockLevels",
+      "RestockLevelType",
+      "ApplicableForRelocateLevel",
+      "RelocateLevel",
+      "rather",
+      "Tax1",
+      "Tax2",
+      "Description",
+      "isDefault",
+      "status",
+      "createdAt",
+      "createby",
+      "updatedAt",
+      "updateby",
+    ];
+
+    const requestedColumnIds = Array.isArray(visibleColumns)
+      ? [...new Set(visibleColumns)]
+      : defaultColumnIds;
+
+    const exportColumns = requestedColumnIds
+      .filter(
+        (colId) =>
+          typeof colId === "string" && colId !== "select" && colId !== "actions",
+      )
+      .map((colId) => {
+        if (colId.startsWith("customFields.")) {
+          const cfKey = colId.slice("customFields.".length);
+          return {
+            id: colId,
+            label: columnLabels?.[colId] || cfKey,
+            width: 22,
+            value: (item) =>
+              formatCustomFieldValue(parseCustomFields(item.customFields)[cfKey]),
+          };
+        }
+        const def = columnDefs[colId];
+        if (!def) return null;
+        return {
+          id: colId,
+          label: columnLabels?.[colId] || def.label,
+          width: def.width,
+          value: def.value,
+        };
+      })
+      .filter(Boolean);
+
+    if (attachExcel && exportColumns.length === 0) {
+      return badRequest("Please select at least one column to export.");
+    }
+
     // 6. Generate Excel attachment when requested.
     let attachments = [];
     let fileName = null;
 
     if (attachExcel) {
-      const rows = items.map((item) => ({
-        ID: item.id,
-        "Item Name": item.ItemName ?? "",
-        Description: item.Description ?? "",
-        Rate: item.rather ?? "",
-        Status: item.status ? "Active" : "Inactive",
-        "Default Item": item.isDefault ? "Yes" : "No",
-        "Created Date": formatDate(item.createdAt),
-        "Updated Date": formatDate(item.updatedAt),
+      const rows = items.map((item) => {
+        const row = {};
+        exportColumns.forEach((col) => {
+          row[col.label] = col.value(item);
+        });
+        return row;
+      });
+
+      const worksheet = XLSX.utils.json_to_sheet(rows, {
+        header: exportColumns.map((col) => col.label),
+      });
+
+      worksheet["!cols"] = exportColumns.map((col) => ({
+        wch: col.width || 20,
       }));
-
-      const worksheet = XLSX.utils.json_to_sheet(rows);
-
-      worksheet["!cols"] = [
-        { wch: 38 },
-        { wch: 30 },
-        { wch: 45 },
-        { wch: 12 },
-        { wch: 16 },
-        { wch: 18 },
-        { wch: 24 },
-        { wch: 24 },
-      ];
 
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Item");
@@ -339,6 +698,7 @@ export async function POST(request) {
       itemCount: items.length,
       attachmentIncluded: attachments.length > 0,
       fileName,
+      exportedColumns: exportColumns.map((col) => col.id),
       filters: {
         query,
         status,
@@ -346,6 +706,8 @@ export async function POST(request) {
         createdTo: filters?.createdTo || "",
         updatedFrom: filters?.updatedFrom || "",
         updatedTo: filters?.updatedTo || "",
+        createdBy: createdByIds,
+        updatedBy: updatedByIds,
       },
     });
   } catch (error) {

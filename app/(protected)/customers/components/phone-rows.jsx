@@ -1,6 +1,6 @@
 'use client';
 
-import { Minus, Plus } from 'lucide-react';
+import { X, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -51,7 +51,11 @@ export function PhoneRows({ rows, onChange, codeOptions, idPrefix, placeholder, 
   const update = (index, key, value) =>
     onChange(rows.map((r, i) => (i === index ? { ...r, [key]: value } : r)));
 
-  const add = () => onChange([...rows, { ...EMPTY_PHONE, isDefault: false }]);
+  const add = () =>
+    onChange([
+      ...rows,
+      { ...EMPTY_PHONE, isDefault: rows.length === 0 },
+    ]);
 
   const remove = (index) => {
     const next = rows.filter((_, i) => i !== index);
@@ -92,19 +96,30 @@ export function PhoneRows({ rows, onChange, codeOptions, idPrefix, placeholder, 
             onChange={(e) => update(index, 'number', e.target.value.replace(/\D/g, ''))}
           />
 
-          <RadioGroupItem value={String(index)} id={`${idPrefix}-${index}`} className="shrink-0" title="Default number" />
-
+          <div className="flex items-center gap-1.5 shrink-0">
+            <RadioGroupItem
+              value={String(index)}
+              id={`${idPrefix}-${index}`}
+            />
+            <label
+              htmlFor={`${idPrefix}-${index}`}
+              title ="default"
+              className="text-xs font-medium text-muted-foreground cursor-pointer whitespace-nowrap"
+            >
+              Default
+            </label>
+          </div>
           {!readOnly && (
             <>
               <Button
                 type="button"
-                variant="destructive"
+                variant="outline"
                 size="icon"
                 className="size-9 shrink-0"
                 title="Remove number"
                 onClick={() => remove(index)}
               >
-                <Minus className="size-4" />
+                <X className="size-4" />
               </Button>
               <Button
                 type="button"

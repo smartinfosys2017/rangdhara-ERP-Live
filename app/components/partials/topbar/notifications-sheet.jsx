@@ -117,7 +117,6 @@ export function NotificationsSheet({ trigger, onUnreadCountChange }) {
       ).length;
 
       setUnreadCount(unread);
-      onUnreadCountChange?.(unread);
       // console.log(
       //   "[NOTIFICATIONS SHEET] Refreshed:",
       //   list.length,
@@ -129,6 +128,13 @@ export function NotificationsSheet({ trigger, onUnreadCountChange }) {
       setLoading(false);
     }
   }, []);
+
+  /**
+   * Sync unread count to parent outside render/state updaters.
+   */
+  useEffect(() => {
+    onUnreadCountChange?.(unreadCount);
+  }, [unreadCount, onUnreadCountChange]);
 
   /**
    * Initial notification load.
@@ -244,32 +250,24 @@ export function NotificationsSheet({ trigger, onUnreadCountChange }) {
     }
 
     // Optimistic UI update
-    let wasUnread = false;
+    const targetNotification = notifications.find(
+      (notification) => notification.id === notificationId,
+    );
+    const wasUnread = targetNotification?.isRead === false;
 
     setNotifications((prev) =>
-      prev.map((notification) => {
-        if (notification.id === notificationId) {
-          wasUnread = notification.isRead === false;
-
-          return {
-            ...notification,
-            isRead: true,
-          };
-        }
-
-        return notification;
-      }),
+      prev.map((notification) =>
+        notification.id === notificationId
+          ? {
+              ...notification,
+              isRead: true,
+            }
+          : notification,
+      ),
     );
 
     if (wasUnread) {
-      //setUnreadCount((prev) => Math.max(0, prev - 1));
-      setUnreadCount((count) => {
-        const newCount = Math.max(0, count - 1);
-
-        onUnreadCountChange?.(newCount);
-
-        return newCount;
-      });
+      setUnreadCount((count) => Math.max(0, count - 1));
     }
 
     try {
@@ -314,14 +312,7 @@ export function NotificationsSheet({ trigger, onUnreadCountChange }) {
       );
 
       if (wasUnread) {
-        //setUnreadCount((prev) => prev + 1);
-        setUnreadCount((count) => {
-          const newCount = count + unreadNew;
-
-          onUnreadCountChange?.(newCount);
-
-          return newCount;
-        });
+        setUnreadCount((count) => count + 1);
       }
 
       return false;

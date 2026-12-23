@@ -88,6 +88,8 @@ export async function POST(request) {
             attachExcel = true,
             selectedIds = [],
             filters = {},
+            visibleColumns,
+            columnLabels = {},
         } = body;
 
         // Support both recipients and to.
@@ -146,7 +148,7 @@ export async function POST(request) {
                 {
                     success: false,
                     message:
-                        "selectedIds must be an array of Item Type IDs.",
+                        "selectedIds must be an array of Item Condition IDs.",
                 },
                 { status: 400 }
             );
@@ -157,6 +159,19 @@ export async function POST(request) {
                 {
                     success: false,
                     message: "attachExcel must be true or false.",
+                },
+                { status: 400 }
+            );
+        }
+
+        if (
+            visibleColumns !== undefined &&
+            !Array.isArray(visibleColumns)
+        ) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "visibleColumns must be an array.",
                 },
                 { status: 400 }
             );
@@ -235,8 +250,7 @@ export async function POST(request) {
             );
         }
 
-        // 4. Build Prisma filters.
-        // Preserve the existing Prisma model name: ptoductType.
+        // 4. Build Prisma filters
         const where = {
             deletedAt: null,
         };
@@ -258,14 +272,12 @@ export async function POST(request) {
             ];
         }
 
-        // Assumes status is a Boolean field.
         if (status === "active") {
             where.status = true;
         } else if (status === "inactive") {
             where.status = false;
         }
 
-        // If IDs are selected, report only those records.
         if (selectedIds.length > 0) {
             where.id = {
                 in: selectedIds,
@@ -296,7 +308,7 @@ export async function POST(request) {
             }
         }
 
-        // 5. Fetch Item Types.
+        // 5. Fetch Item Conditions
         const productTypes = await prisma.ptoductType.findMany({
             where,
             orderBy: {
@@ -318,45 +330,140 @@ export async function POST(request) {
                 {
                     success: false,
                     message:
-                        "No Item Types match the selected IDs and filters.",
+                        "No Item Conditions match the selected IDs and filters.",
                 },
                 { status: 404 }
             );
         }
 
-        // 6. Generate Excel attachment when requested.
+        // 6. Define export columns
+        const exportColumnDefinitions = {
+            id: {
+                label: "ID",
+                value: (item) => item.id,
+                width: 18,
+            },
+
+            ProductType: {
+                label: "Item Condition",
+                value: (item) => item.ProductType ?? "",
+                width: 30,
+            },
+
+            Description: {
+                label: "Description",
+                value: (item) => item.Description ?? "",
+                width: 45,
+            },
+
+            status: {
+                label: "Status",
+                value: (item) =>
+                    item.status ? "Active" : "Inactive",
+                width: 16,
+            },
+
+            isDefault: {
+                label: "Default Item Condition",
+                value: (item) =>
+                    item.isDefault ? "Yes" : "No",
+                width: 26,
+            },
+
+            createdAt: {
+                label: "Created Date",
+                value: (item) => formatDate(item.createdAt),
+                width: 24,
+            },
+
+            updatedAt: {
+                label: "Updated Date",
+                value: (item) => formatDate(item.updatedAt),
+                width: 24,
+            },
+        };
+
+        // 7. Resolve selected columns
+        const defaultColumnIds = [
+            "id",
+            "ProductType",
+            "Description",
+            "status",
+            "isDefault",
+            "createdAt",
+            "updatedAt",
+        ];
+
+        const requestedColumnIds = Array.isArray(visibleColumns)
+            ? [...new Set(visibleColumns)]
+            : defaultColumnIds;
+
+        const exportColumns = requestedColumnIds
+            .filter(
+                (columnId) =>
+                    typeof columnId === "string" &&
+                    columnId !== "select" &&
+                    columnId !== "actions" &&
+                    exportColumnDefinitions[columnId]
+            )
+            .map((columnId) => {
+                const definition =
+                    exportColumnDefinitions[columnId];
+
+                return {
+                    id: columnId,
+                    label:
+                        columnLabels?.[columnId] ||
+                        definition.label,
+                    value: definition.value,
+                    width: definition.width,
+                };
+            });
+
+        if (attachExcel && exportColumns.length === 0) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message:
+                        "Please select at least one column to export.",
+                },
+                { status: 400 }
+            );
+        }
+
+        // 8. Generate Excel attachment using selected columns
         let attachments = [];
         let fileName = null;
 
         if (attachExcel) {
-            const rows = productTypes.map((item) => ({
-                ID: item.id,
-                "Item Type": item.ProductType ?? "",
-                Description: item.Description ?? "",
-                Status: item.status ? "Active" : "Inactive",
-                "Default Item Type": item.isDefault ? "Yes" : "No",
-                "Created Date": formatDate(item.createdAt),
-                "Updated Date": formatDate(item.updatedAt),
-            }));
+            const rows = productTypes.map((item) => {
+                const row = {};
 
-            const worksheet = XLSX.utils.json_to_sheet(rows);
+                exportColumns.forEach((column) => {
+                    row[column.label] = column.value(item);
+                });
 
-            worksheet["!cols"] = [
-                { wch: 12 },
-                { wch: 30 },
-                { wch: 45 },
-                { wch: 16 },
-                { wch: 24 },
-                { wch: 24 },
-                { wch: 24 },
-            ];
+                return row;
+            });
+
+            const worksheet = XLSX.utils.json_to_sheet(rows, {
+                header: exportColumns.map(
+                    (column) => column.label
+                ),
+            });
+
+            worksheet["!cols"] = exportColumns.map(
+                (column) => ({
+                    wch: column.width || 20,
+                })
+            );
 
             const workbook = XLSX.utils.book_new();
 
             XLSX.utils.book_append_sheet(
                 workbook,
                 worksheet,
-                "Item Types"
+                "Item Conditions"
             );
 
             const excelBuffer = XLSX.write(workbook, {
@@ -364,7 +471,11 @@ export async function POST(request) {
                 bookType: "xlsx",
             });
 
-            fileName = `inventory-item-types-${new Date()
+            const scope = selectedIds.length > 0
+                ? "selected"
+                : "all";
+
+            fileName = `inventory-item-conditions-${scope}-${new Date()
                 .toISOString()
                 .slice(0, 10)}.xlsx`;
 
@@ -378,14 +489,14 @@ export async function POST(request) {
             ];
         }
 
-        // 7. Build email content.
+        // 9. Build email content
         const plainMessage = String(message || "").trim();
 
         const emailText = [
             plainMessage ||
-                "Please find the Item Types report for your review.",
+                "Please find the Item Conditions report for your review.",
             "",
-            `Total Item Types: ${productTypes.length}`,
+            `Total Item Conditions: ${productTypes.length}`,
             attachExcel
                 ? `Attachment: ${fileName}`
                 : "No Excel attachment included.",
@@ -396,17 +507,17 @@ export async function POST(request) {
 
         const safeMessage = escapeHtml(
             plainMessage ||
-                "Please find the Item Types report for your review."
+                "Please find the Item Conditions report for your review."
         ).replace(/\r\n|\r|\n/g, "<br>");
 
         const emailHtml = `
             <div style="font-family:Arial,sans-serif;color:#333;line-height:1.7">
-                <h2 style="margin-bottom:16px">Item Types Report</h2>
+                <h2 style="margin-bottom:16px">Item Conditions Report</h2>
 
                 <p>${safeMessage}</p>
 
                 <p>
-                    <strong>Total Item Types:</strong>
+                    <strong>Total Item Conditions:</strong>
                     ${productTypes.length}
                 </p>
 
@@ -422,7 +533,7 @@ export async function POST(request) {
             </div>
         `;
 
-        // 8. Send using the existing email helper.
+        // 10. Send email
         const result = await sendEmail({
             to: recipientEmails.join(", "),
             subject: String(subject).trim(),
@@ -431,7 +542,7 @@ export async function POST(request) {
             attachments,
         });
 
-        // 9. Return result.
+        // 11. Return result
         return NextResponse.json({
             success: true,
             message: result.queued
@@ -445,6 +556,9 @@ export async function POST(request) {
             productTypeCount: productTypes.length,
             attachmentIncluded: attachments.length > 0,
             fileName,
+            exportedColumns: exportColumns.map(
+                (column) => column.id
+            ),
             filters: {
                 query,
                 status,
@@ -462,7 +576,7 @@ export async function POST(request) {
                 success: false,
                 message:
                     error.message ||
-                    "Failed to generate or send the Item Types report.",
+                    "Failed to generate or send the Item Conditions report.",
             },
             { status: 500 }
         );

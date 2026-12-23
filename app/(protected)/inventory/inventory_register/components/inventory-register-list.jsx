@@ -176,18 +176,52 @@ const getLocationStockQty = (row, location) => {
     0,
   );
 };
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter((item) => item && item !== "all");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "all") return [];
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "all");
+  }
+  return [];
+};
+
+const appendMultiParam = (params, key, values) => {
+  normalizeMultiValues(values).forEach((value) => {
+    params.append(key, value);
+  });
+};
+
+const escapeHtmlValue = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (char) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[char],
+  );
+
 // One definition drives both the Excel export and the print report.
 const REPORT_COLUMNS = [
-  { label: "ID", width: 14, get: (r) => r.id },
-  { label: "Item Name", width: 32, get: (r) => r.ItemName },
-  { label: "Group Name", width: 24, get: (r) => r.GroupName },
-  { label: "Unit Measure", width: 16, get: (r) => r.UnitMeasure },
-  { label: "Balance", width: 12, get: (r) => r.Balance },
-  { label: "Restock Level", width: 14, get: (r) => r.RestockLevel },
-  { label: "Created Date", width: 22, get: (r) => reportDate(r.AddedDate) },
-  { label: "Created By", width: 20, get: (r) => r.AddedBy },
-  { label: "Updated Date", width: 22, get: (r) => reportDate(r.LastUpdateDate) },
-  { label: "Updated By", width: 20, get: (r) => r.LastUpdatedBy },
+  { id: "id", label: "ID", width: 14, get: (r) => r.id },
+  { id: "ItemName", label: "Item Name", width: 32, get: (r) => r.ItemName },
+  { id: "GroupName", label: "Group Name", width: 24, get: (r) => r.GroupName },
+  { id: "UnitMeasure", label: "Unit Measure", width: 16, get: (r) => r.UnitMeasure },
+  { id: "Balance", label: "Balance", width: 12, get: (r) => r.Balance },
+  { id: "RestockLevel", label: "Restock Level", width: 14, get: (r) => r.RestockLevel },
+  { id: "AddedDate", label: "Created Date", width: 22, get: (r) => reportDate(r.AddedDate) },
+  { id: "AddedBy", label: "Created By", width: 20, get: (r) => r.AddedBy },
+  { id: "LastUpdateDate", label: "Updated Date", width: 22, get: (r) => reportDate(r.LastUpdateDate) },
+  { id: "LastUpdatedBy", label: "Updated By", width: 20, get: (r) => r.LastUpdatedBy },
 ];
 const getDynamicReportColumns = (items = []) => {
   const locations = new Map();
@@ -226,6 +260,7 @@ const getDynamicReportColumns = (items = []) => {
       return a.name.localeCompare(b.name);
     })
     .map((location) => ({
+      id: `${location.type === "LOCATION" ? "warehouse" : "machine"}-${encodeURIComponent(location.key)}`,
       label: `${location.type === "LOCATION" ? "Warehouse" : "Machine"} - ${location.name}`,
       width: 18,
       get: (row) => getLocationStockQty(row, location),
@@ -289,6 +324,8 @@ const InventoryRegisterList = () => {
     AddedBy: true,
     LastUpdatedBy: true,
   });
+  const visibleColumnIdsRef = useRef([]);
+  const columnLabelsRef = useRef({});
 
   // SEARCH AND FILTERS
   const [searchInput, setSearchInput] = useState("");
@@ -299,19 +336,21 @@ const InventoryRegisterList = () => {
   const [updatedTo, setUpdatedTo] = useState("");
   const [groupFilter, setGroupFilter] = useState([]);
   const [itemFilter, setItemFilter] = useState([]);
+  const [unitFilter, setUnitFilter] = useState([]);
 
   const [balanceMin, setBalanceMin] = useState("");
   const [balanceMax, setBalanceMax] = useState("");
 
   const [restockLevelMin, setRestockLevelMin] = useState("");
   const [restockLevelMax, setRestockLevelMax] = useState("");
-  const [createdBy, setCreatedBy] = useState("");
-  const [updatedBy, setUpdatedBy] = useState("");
+  const [createdBy, setCreatedBy] = useState([]);
+  const [updatedBy, setUpdatedBy] = useState([]);
 
   // Filter options
 
   const [groupOptions, setGroupOptions] = useState([]);
   const [itemOptions, setItemOptions] = useState([]);
+  const [unitOptions, setUnitOptions] = useState([]);
 
   // MULTIPLE SELECTION
   const [selectedIds, setSelectedIds] = useState([]);
@@ -401,17 +440,19 @@ const InventoryRegisterList = () => {
         return getRows(json);
       };
 
-      const [groups, items] = await Promise.allSettled([
-        load("/api/inventory/item-groups?limit=10000"),
-        load("/api/inventory/item-master?limit=10000"),
+      const [groups, items, units] = await Promise.allSettled([
+        load("/api/inventory/item-groups?limit=10000&sort=GroupName&dir=asc"),
+        load("/api/inventory/item-master?limit=10000&sort=ItemName&dir=asc"),
+        load("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active"),
       ]);
 
       if (cancelled) return;
 
       if (groups.status === "fulfilled") setGroupOptions(groups.value);
       if (items.status === "fulfilled") setItemOptions(items.value);
+      if (units.status === "fulfilled") setUnitOptions(units.value);
 
-      if ([groups, items].some((result) => result.status === "rejected")) {
+      if ([groups, items, units].some((result) => result.status === "rejected")) {
         showErrorToast("Some filter options could not be loaded");
       }
     };
@@ -437,9 +478,14 @@ const InventoryRegisterList = () => {
         dir: sorting?.[0]?.desc ? "desc" : "asc",
       });
 
-      // Group and item filters
+      // Group, item, and unit filters
       groupFilter.forEach((id) => params.append("groupId", id));
       itemFilter.forEach((id) => params.append("itemId", id));
+      unitFilter.forEach((id) => params.append("unitId", id));
+
+      // Created By / Updated By filters
+      appendMultiParam(params, "createdBy", createdBy);
+      appendMultiParam(params, "updatedBy", updatedBy);
 
       // Balance range
       if (balanceMin !== "") {
@@ -470,10 +516,13 @@ const InventoryRegisterList = () => {
       sorting,
       groupFilter,
       itemFilter,
+      unitFilter,
       balanceMin,
       balanceMax,
       restockLevelMin,
       restockLevelMax,
+      createdBy,
+      updatedBy,
     ],
   );
 
@@ -505,10 +554,13 @@ const InventoryRegisterList = () => {
       updatedTo,
       groupFilter,
       itemFilter,
+      unitFilter,
       balanceMin,
       balanceMax,
       restockLevelMin,
       restockLevelMax,
+      createdBy,
+      updatedBy,
     ],
     queryFn: fetchRegister,
     staleTime: 0,
@@ -586,6 +638,30 @@ const InventoryRegisterList = () => {
     () => reportTemplatesData || [],
     [reportTemplatesData],
   );
+
+  const { data: filterUsersData } = useQuery({
+    queryKey: ["inventory-filter-users"],
+    queryFn: async () => {
+      const response = await apiFetch("/api/inventory/filter-users");
+      const result = await response.json();
+      if (!response.ok || !result.success) return [];
+      return result.data || [];
+    },
+    enabled: Boolean(
+      reportDialogOpen || createdBy.length > 0 || updatedBy.length > 0,
+    ),
+    staleTime: 60000,
+  });
+
+  const filterUserLabels = useMemo(() => {
+    const labels = {};
+    (filterUsersData || []).forEach((user) => {
+      if (user?.id) {
+        labels[String(user.id)] = user.name || user.email || String(user.id);
+      }
+    });
+    return labels;
+  }, [filterUsersData]);
   const currentPageIds = useMemo(
     () => registerRows.map((item) => String(item.id)),
     [registerRows],
@@ -615,57 +691,20 @@ const InventoryRegisterList = () => {
     return result.data || [];
   }, [selectedIds, registerRows, buildListParams]);
 
-  const handleExportExcel = useCallback(async () => {
-    try {
-      toast.loading("Preparing Excel export...", {
-        id: "inventory-register-export",
-      });
-
-      const items = await getReportRows();
-
-      if (!items.length) {
-        toast.dismiss("inventory-register-export");
-        showErrorToast("No register records to export");
-        return;
-      }
-
-      // Include dynamic Warehouse and Machine columns.
-      const reportColumns = getDynamicReportColumns(items);
-
-      const rows = items.map((item) =>
-        Object.fromEntries(
-          reportColumns.map((col) => [
-            col.label,
-            col.get(item) ?? "",
-          ]),
-        ),
-      );
-
-      const worksheet = XLSX.utils.json_to_sheet(rows);
-
-      worksheet["!cols"] = reportColumns.map((col) => ({
-        wch: col.width,
-      }));
-
-      const workbook = XLSX.utils.book_new();
-
-      XLSX.utils.book_append_sheet(
-        workbook,
-        worksheet,
-        "Inventory Register",
-      );
-
-      XLSX.writeFile(workbook, "stock-register.xlsx");
-
-      toast.dismiss("inventory-register-export");
-      showSuccessToast(`${items.length} register record(s) exported`);
-    } catch (error) {
-      console.error("Stock REGISTER EXPORT ERROR", error);
-
-      toast.dismiss("inventory-register-export");
-      showErrorToast(error.message || "Excel export failed");
-    }
-  }, [getReportRows]);
+  const getVisibleRegisterColumns = useCallback((items) => {
+    const allColumns = getDynamicReportColumns(items);
+    const columnById = new Map(allColumns.map((col) => [col.id, col]));
+    return visibleColumnIdsRef.current
+      .map((id) => {
+        const def = columnById.get(id);
+        if (!def) return null;
+        return {
+          ...def,
+          label: columnLabelsRef.current[id] || def.label,
+        };
+      })
+      .filter(Boolean);
+  }, []);
 
   const handlePrintRegister = useCallback(async () => {
     // Open the window first so the browser does not block it as a pop-up.
@@ -682,36 +721,33 @@ const InventoryRegisterList = () => {
 
     try {
       const items = await getReportRows();
-      const reportColumns = getDynamicReportColumns(items);
+
       if (!items.length) {
         printWindow.close();
         showErrorToast("No register records to print");
         return;
       }
 
-      const escapeHtml = (value) =>
-        String(value ?? "").replace(
-          /[&<>"']/g,
-          (char) =>
-            ({
-              "&": "&amp;",
-              "<": "&lt;",
-              ">": "&gt;",
-              '"': "&quot;",
-              "'": "&#39;",
-            })[char],
-        );
+      const reportColumns = getVisibleRegisterColumns(items);
 
-      const head = reportColumns.map(
-        (col) => `<th>${escapeHtml(col.label)}</th>`,
-      ).join("");
+      if (!reportColumns.length) {
+        printWindow.close();
+        showErrorToast("Please select at least one visible column to print");
+        return;
+      }
+
+      const head = reportColumns
+        .map((col) => `<th>${escapeHtmlValue(col.label)}</th>`)
+        .join("");
 
       const rows = items
         .map(
           (item) =>
-            `<tr>${reportColumns.map(
-              (col) => `<td>${escapeHtml(col.get(item) ?? "-")}</td>`,
-            ).join("")}</tr>`,
+            `<tr>${reportColumns
+              .map(
+                (col) => `<td>${escapeHtmlValue(col.get(item) ?? "-")}</td>`,
+              )
+              .join("")}</tr>`,
         )
         .join("");
 
@@ -728,7 +764,7 @@ const InventoryRegisterList = () => {
             h1 { font-size: 20px; margin-bottom: 6px; }
             p { color: #555; font-size: 12px; margin: 2px 0; }
             table { width: 100%; border-collapse: collapse; margin-top: 16px; }
-            th, td { border: 1px solid #ccc; padding: 6px; text-align: left; font-size: 10px; }
+            th, td { border: 1px solid #ccc; padding: 6px; text-align: left; font-size: 10px; overflow-wrap: anywhere; }
             th { background: #f2f2f2; }
             tr { break-inside: avoid; }
             @media print { body { padding: 0; } }
@@ -736,7 +772,7 @@ const InventoryRegisterList = () => {
         </head>
         <body>
           <h1>Stock Register Report</h1>
-          <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
+          <p>Generated: ${escapeHtmlValue(new Date().toLocaleString())}</p>
           <p>Total records: ${items.length}</p>
           <table>
             <thead><tr>${head}</tr></thead>
@@ -757,7 +793,81 @@ const InventoryRegisterList = () => {
       console.error("Stock REGISTER PRINT ERROR", error);
       showErrorToast(error.message || "Unable to prepare print report");
     }
-  }, [getReportRows]);
+  }, [getReportRows, getVisibleRegisterColumns]);
+
+  const handleExportFile = useCallback(
+    async (format = "xlsx") => {
+      const normalizedFormat = String(format || "xlsx").toLowerCase();
+
+      if (normalizedFormat === "pdf") {
+        await handlePrintRegister();
+        return;
+      }
+
+      if (!["csv", "xls", "xlsx"].includes(normalizedFormat)) {
+        showErrorToast("Unsupported export format");
+        return;
+      }
+
+      try {
+        toast.loading("Preparing export...", {
+          id: "inventory-register-export",
+        });
+
+        const items = await getReportRows();
+
+        if (!items.length) {
+          toast.dismiss("inventory-register-export");
+          showErrorToast("No register records to export");
+          return;
+        }
+
+        const reportColumns = getVisibleRegisterColumns(items);
+
+        if (!reportColumns.length) {
+          toast.dismiss("inventory-register-export");
+          showErrorToast("Please select at least one visible column to export");
+          return;
+        }
+
+        const headers = reportColumns.map((col) => col.label);
+        const dataRows = items.map((item) =>
+          reportColumns.map((col) => col.get(item) ?? ""),
+        );
+
+        const worksheet = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+        worksheet["!cols"] = reportColumns.map((col) => ({
+          wch: col.width || 18,
+        }));
+
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(
+          workbook,
+          worksheet,
+          "Inventory Register",
+        );
+
+        const date = new Date().toISOString().slice(0, 10);
+        XLSX.writeFile(workbook, `stock-register-${date}.${normalizedFormat}`, {
+          bookType: normalizedFormat === "xls" ? "biff8" : normalizedFormat,
+        });
+
+        toast.dismiss("inventory-register-export");
+        showSuccessToast(`${items.length} register record(s) exported`);
+      } catch (error) {
+        console.error("Stock REGISTER EXPORT ERROR", error);
+
+        toast.dismiss("inventory-register-export");
+        showErrorToast(error.message || "Export failed");
+      }
+    },
+    [getReportRows, getVisibleRegisterColumns, handlePrintRegister],
+  );
+
+  const handleExportExcel = useCallback(
+    () => handleExportFile("xlsx"),
+    [handleExportFile],
+  );
 
   // Clear selected rows when the result set or page changes.
   useEffect(() => {
@@ -772,10 +882,13 @@ const InventoryRegisterList = () => {
     updatedTo,
     groupFilter,
     itemFilter,
+    unitFilter,
     balanceMin,
     balanceMax,
     restockLevelMin,
     restockLevelMax,
+    createdBy,
+    updatedBy,
   ]);
 
   // Reset results when the search box is emptied (for example, the browser "x").
@@ -806,12 +919,15 @@ const InventoryRegisterList = () => {
 
     setGroupFilter([]);
     setItemFilter([]);
+    setUnitFilter([]);
 
     setBalanceMin("");
     setBalanceMax("");
 
     setRestockLevelMin("");
     setRestockLevelMax("");
+    setCreatedBy([]);
+    setUpdatedBy([]);
 
     setSelectedIds([]);
 
@@ -978,14 +1094,33 @@ const InventoryRegisterList = () => {
   }, []);
   // Support the existing shared header buttons by ID.
 
+  // Handle global export event from toolbar dropdown
+  useEffect(() => {
+    const handleRegisterExport = (event) => {
+      const format = String(event.detail?.format || "").toLowerCase();
+      if (["pdf", "csv", "xls", "xlsx"].includes(format)) {
+        void handleExportFile(format);
+      }
+    };
+
+    window.addEventListener("export", handleRegisterExport);
+
+    return () => {
+      window.removeEventListener("export", handleRegisterExport);
+    };
+  }, [handleExportFile]);
+
   // Handle shared header buttons by ID: Print, Export, Email
   useEffect(() => {
     const handleReportButtonClick = (event) => {
       if (!(event.target instanceof Element)) return;
 
-      const button = event.target.closest("#Print, #Export, #Email");
+      const button = event.target.closest(
+        "#Print, #Export, #ExportExcel, #ExportCSV, #ExportXLS, #ExportPDF, #Email",
+      );
 
       if (!button) return;
+      if (!window.location.pathname.includes("/inventory_register")) return;
 
       // Prevent the header button's default action.
       event.preventDefault();
@@ -995,15 +1130,22 @@ const InventoryRegisterList = () => {
         case "Print":
           void handlePrintRegister();
           break;
-
         case "Export":
+        case "ExportExcel":
           void handleExportExcel();
           break;
-
+        case "ExportCSV":
+          void handleExportFile("csv");
+          break;
+        case "ExportXLS":
+          void handleExportFile("xls");
+          break;
+        case "ExportPDF":
+          void handleExportFile("pdf");
+          break;
         case "Email":
           handleOpenEmailDialog();
           break;
-
         default:
           break;
       }
@@ -1014,7 +1156,12 @@ const InventoryRegisterList = () => {
     return () => {
       document.removeEventListener("click", handleReportButtonClick);
     };
-  }, [handlePrintRegister, handleExportExcel, handleOpenEmailDialog,]);
+  }, [
+    handlePrintRegister,
+    handleExportExcel,
+    handleExportFile,
+    handleOpenEmailDialog,
+  ]);
 
   const handleSendEmail = async () => {
     if (selectedRecipientEmails.length === 0) {
@@ -1039,6 +1186,8 @@ const InventoryRegisterList = () => {
           message: emailMessage.trim(),
           attachExcel,
           selectedIds,
+          visibleColumns: visibleColumnIdsRef.current,
+          columnLabels: columnLabelsRef.current,
           filters: {
             query: searchQuery,
             addedFrom,
@@ -1047,10 +1196,13 @@ const InventoryRegisterList = () => {
             updatedTo,
             groupId: groupFilter,
             itemId: itemFilter,
+            unitId: unitFilter,
             balanceMin,
             balanceMax,
             restockLevelMin,
             restockLevelMax,
+            createdBy: normalizeMultiValues(createdBy),
+            updatedBy: normalizeMultiValues(updatedBy),
           },
         }),
       });
@@ -1337,6 +1489,11 @@ const InventoryRegisterList = () => {
       );
   }, [columns, columnVisibility]);
 
+  useEffect(() => {
+    visibleColumnIdsRef.current = visibleColumnIds;
+    columnLabelsRef.current = columnLabels;
+  }, [visibleColumnIds, columnLabels]);
+
   const applyReportTemplate = useCallback(
     (template, { silent = false } = {}) => {
       if (!template) return;
@@ -1363,11 +1520,18 @@ const InventoryRegisterList = () => {
         Array.isArray(filters.itemId) ? filters.itemId : []
       );
 
+      setUnitFilter(
+        Array.isArray(filters.unitId) ? filters.unitId : []
+      );
+
       setBalanceMin(filters.balanceMin ?? "");
       setBalanceMax(filters.balanceMax ?? "");
 
       setRestockLevelMin(filters.restockLevelMin ?? "");
       setRestockLevelMax(filters.restockLevelMax ?? "");
+
+      setCreatedBy(normalizeMultiValues(filters.createdBy));
+      setUpdatedBy(normalizeMultiValues(filters.updatedBy));
 
       if (Array.isArray(template.columns) && template.columns.length > 0) {
         const visibleSet = new Set(template.columns);
@@ -1442,6 +1606,10 @@ const InventoryRegisterList = () => {
         setItemFilter([]);
         break;
 
+      case "units":
+        setUnitFilter([]);
+        break;
+
       case "balance":
         setBalanceMin("");
         setBalanceMax("");
@@ -1460,6 +1628,14 @@ const InventoryRegisterList = () => {
       case "updated":
         setUpdatedFrom("");
         setUpdatedTo("");
+        break;
+
+      case "createdBy":
+        setCreatedBy([]);
+        break;
+
+      case "updatedBy":
+        setUpdatedBy([]);
         break;
 
       default:
@@ -1511,7 +1687,7 @@ const InventoryRegisterList = () => {
           groupFilter,
           groupOptions,
           ["id", "ItemGroupid"],
-          ["name", "GroupName", "ItemGroupName"]
+          ["groupName", "GroupName", "ItemGroupName", "name"]
         )}`,
       });
     }
@@ -1524,6 +1700,18 @@ const InventoryRegisterList = () => {
           itemOptions,
           ["id", "ItemMasterid"],
           ["name", "ItemName"]
+        )}`,
+      });
+    }
+
+    if (unitFilter.length) {
+      badges.push({
+        key: "units",
+        label: `Unit: ${getNames(
+          unitFilter,
+          unitOptions,
+          ["id", "Unitid", "unitId"],
+          ["unitName", "UnitName", "name"]
         )}`,
       });
     }
@@ -1559,13 +1747,31 @@ const InventoryRegisterList = () => {
       });
     }
 
+    if (createdBy.length > 0) {
+      const names = createdBy.map((id) => filterUserLabels[String(id)] || id);
+      badges.push({
+        key: "createdBy",
+        label: `Created By: ${names.join(", ")}`,
+      });
+    }
+
+    if (updatedBy.length > 0) {
+      const names = updatedBy.map((id) => filterUserLabels[String(id)] || id);
+      badges.push({
+        key: "updatedBy",
+        label: `Updated By: ${names.join(", ")}`,
+      });
+    }
+
     return badges;
   }, [
     searchQuery,
     groupFilter,
     itemFilter,
+    unitFilter,
     groupOptions,
     itemOptions,
+    unitOptions,
     balanceMin,
     balanceMax,
     restockLevelMin,
@@ -1574,6 +1780,9 @@ const InventoryRegisterList = () => {
     addedTo,
     updatedFrom,
     updatedTo,
+    createdBy,
+    updatedBy,
+    filterUserLabels,
   ]);
 
   const handleClearAllFilters = useCallback(() => {
@@ -1647,12 +1856,16 @@ const InventoryRegisterList = () => {
 
       groupId: groupFilter,
       itemId: itemFilter,
+      unitId: unitFilter,
 
       balanceMin,
       balanceMax,
 
       restockLevelMin,
       restockLevelMax,
+
+      createdBy: normalizeMultiValues(createdBy),
+      updatedBy: normalizeMultiValues(updatedBy),
     }),
     [
       searchQuery,
@@ -1663,10 +1876,13 @@ const InventoryRegisterList = () => {
       updatedTo,
       groupFilter,
       itemFilter,
+      unitFilter,
       balanceMin,
       balanceMax,
       restockLevelMin,
       restockLevelMax,
+      createdBy,
+      updatedBy,
     ]
   );
   const table = useReactTable({
@@ -1817,6 +2033,10 @@ const InventoryRegisterList = () => {
             itemNameFilter={itemFilter}
             setItemNameFilter={setItemFilter}
             itemMasterList={itemOptions}
+
+            unitIds={unitFilter}
+            setUnitIds={setUnitFilter}
+            units={unitOptions}
 
             balanceMin={balanceMin}
             setBalanceMin={setBalanceMin}
@@ -2310,6 +2530,31 @@ const InventoryRegisterList = () => {
         columnLabels={columnLabels}
         sortBy={sorting}
         activeTemplate={activeReportTemplate}
+        groupLabels={Object.fromEntries(
+          groupOptions
+            .map((item) => [
+              String(item?.id ?? item?.ItemGroupid ?? ""),
+              item?.groupName || item?.GroupName || item?.ItemGroupName || item?.name || "",
+            ])
+            .filter(([id, label]) => id && label)
+        )}
+        itemLabels={Object.fromEntries(
+          itemOptions
+            .map((item) => [
+              String(item?.id ?? item?.ItemMasterid ?? ""),
+              item?.ItemName || item?.itemName || item?.ItemMasterName || item?.name || "",
+            ])
+            .filter(([id, label]) => id && label)
+        )}
+        unitLabels={Object.fromEntries(
+          unitOptions
+            .map((item) => [
+              String(item?.id ?? item?.Unitid ?? item?.unitId ?? ""),
+              item?.unitName || item?.UnitName || item?.name || "",
+            ])
+            .filter(([id, label]) => id && label)
+        )}
+        userLabels={filterUserLabels}
         onSaved={async (savedTemplate) => {
           if (reportDraftFilters) {
             applyReportTemplate(savedTemplate, { silent: true });

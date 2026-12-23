@@ -72,12 +72,29 @@ const formatDateRangeText = (from, to) => {
   return "";
 };
 
-const toList = (value) =>
-  Array.isArray(value)
-    ? value.map(String).filter(Boolean)
-    : value && value !== "all"
-      ? [String(value)]
+const toList = (value) => {
+  const ignoredValues = new Set([
+    "",
+    "all",
+    "undefined",
+    "null",
+    "none",
+  ]);
+
+  const values = Array.isArray(value)
+    ? value
+    : value !== undefined && value !== null
+      ? [value]
       : [];
+
+  return [
+    ...new Set(
+      values
+        .map((item) => String(item).trim())
+        .filter((item) => !ignoredValues.has(item.toLowerCase())),
+    ),
+  ];
+};
 
 const joinLabels = (ids, labels = {}) =>
   toList(ids)
@@ -220,7 +237,7 @@ export default function ReportTemplateDialog({
       name: trimmedName,
       description: description.trim() || null,
       moduleName,
-      isProduction,
+      isProduction: Boolean(isProduction),
       filterOptions: {
         search: String(filterOptions?.search ?? filterOptions?.query ?? "").trim(),
 
@@ -254,7 +271,6 @@ export default function ReportTemplateDialog({
         : [],
       isPublic,
       isDefault,
-      isProduction: moduleName === "Production Data",
       status: true,
     };
 

@@ -162,6 +162,16 @@ export const MENU_SIDEBAR = [
             permission: "support.list",
           },
           {
+            title: "User",
+            children: [
+              {
+                title: "Sources",
+                path: "setup/settings/user/sources",
+                permission: "sources.list",
+              },
+            ]
+          },
+          {
             title: "HR",
             children: [
               {
@@ -302,7 +312,7 @@ export const MENU_SIDEBAR = [
         title: "Module",
         icon: Mail,
         path: "/modules",
-        // permission: "modules.list",
+        //permission: "modules.list",
       },
     ],
   },
@@ -311,6 +321,13 @@ export const MENU_SIDEBAR = [
     title: "Customers",
     icon: Users,
     path: "/customers",
+    permission: "customers.list",
+  },
+  { heading: "diveder" },
+  {
+    title: "Vendors",
+    icon: Users,
+    path: "/vendors",
     permission: "customers.list",
   },
   {
@@ -358,16 +375,37 @@ export const MENU_SIDEBAR = [
     permission: "customers.list",
   }, { heading: "diveder" },
   {
+    title: "Purchases",
+    icon: Bolt,
+    children: [
+      {
+        title: "Requisition Slip",
+        path: "/purchases/requisition_slip",
+        permission: "requis_slip.list",
+      },
+    ],
+  }, { heading: "diveder" },
+  {
     title: "HR",
     children: [
       {
-        title: "Masters",
+        title: "Setup",
         children: [
           {
             title: "Holiday",
-            path: "/hr/Masters/Holiday",
+            path: "/hr/setup/holiday",
             permission: "holiday.list",
           },
+          {
+            title: "Department",
+            path: "/hr/department",
+            permission: "department.list",
+          },
+        ],
+      },
+      {
+        title: "Masters",
+        children: [
           {
             title: "Shift",
             path: "/hr/Masters/Shift",
@@ -404,9 +442,29 @@ export const MENU_SIDEBAR = [
             permission: "candidate.list",
           },
           {
-            title: "Department",
-            path: "/hr/department",
-            permission: "department.list",
+            title: "PayHead Type",
+            path: "/hr/payhead-type",
+            permission: "payhead-type.list",
+          },
+          {
+            title: "PayHeads",
+            path: "/hr/payhead",
+            permission: "payhead.list",
+          },
+        ],
+      },
+      {
+        title: "Attendance",
+        children: [
+          {
+            title: "Entry Type",
+            path: "/hr/attendance-entry-type",
+            permission: "attendance-entry-type.list",
+          },
+          {
+            title: "Attendance Entry",
+            path: "/hr/employee-attendance-entry",
+            permission: "employee-attendance-entry.list",
           },
         ],
       },
@@ -1093,6 +1151,16 @@ export const MENU_SIDEBAR_COMPACT = [
             permission: "support.list",
           },
           {
+            title: "User",
+            children: [
+              {
+                title: "Sources",
+                path: "setup/settings/user/sources",
+                permission: "sources.list",
+              },
+            ]
+          },
+          {
             title: "Custom Fields",
             icon: Settings,
             path: "/setup/custom_fields",
@@ -1196,6 +1264,13 @@ export const MENU_SIDEBAR_COMPACT = [
     path: "/customers",
     permission: "customers.list",
   },
+  { heading: "diveder" },
+  {
+    title: "Vendors",
+    icon: Users,
+    path: "/vendors",
+    permission: "customers.list",
+  },
   {
     title: "Employee",
     icon: Users,
@@ -1252,7 +1327,7 @@ export const MENU_SIDEBAR_COMPACT = [
     children: [
       {
         title: "Holiday",
-        path: "/hr/Holiday",
+        path: "/hr/setup/holiday",
         permission: "holiday.list",
       },
       {
@@ -1294,6 +1369,21 @@ export const MENU_SIDEBAR_COMPACT = [
         title: "Department",
         path: "/hr/department",
         permission: "department.list",
+      },
+      {
+        title: "Attendance",
+        children: [
+          {
+            title: "Entry Type",
+            path: "/hr/attendance-entry-type",
+            permission: "attendance-entry-type.list",
+          },
+          {
+            title: "Attendance Entry",
+            path: "/hr/employee-attendance-entry",
+            permission: "employee-attendance-entry.list",
+          },
+        ],
       },
     ],
     permission: "hr.list",
@@ -2513,7 +2603,7 @@ export const MENU_HELP = [
   {
     title: "Getting Started",
     icon: Coffee,
-    path: "https://keenthemes.com/metronic/tailwind/docs/getting-started/installation",
+    path: "/",
   },
   {
     title: "Support Forum",
@@ -2522,12 +2612,12 @@ export const MENU_HELP = [
       {
         title: "All Questions",
         icon: FileQuestion,
-        path: "https://devs.keenthemes.com",
+        path: "/",
       },
       {
         title: "Popular Questions",
         icon: Star,
-        path: "https://devs.keenthemes.com/popular",
+        path: "/",
       },
       {
         title: "Ask Question",

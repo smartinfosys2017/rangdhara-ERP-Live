@@ -21,12 +21,16 @@ export function FormRow({ label, required, hint, error, htmlFor, children }) {
   );
 }
 
-// Stacked label/control used inside the repeating address blocks.
-export function StackedField({ label, error, children, className }) {
+// Stacked label/control used inside the repeating address/contact blocks.
+export function StackedField({ label, required, hint, error, children, className }) {
   return (
     <div className={className}>
-      <Label className="mb-1.5 flex">{label}</Label>
+      <Label className="mb-1.5 flex items-center gap-1">
+        {label}
+        {required && <span className="text-destructive">*</span>}
+      </Label>
       {children}
+      {hint && !error && <div className="form-hint mt-1.5">{hint}</div>}
       {error && <p className="mt-1.5 text-xs text-destructive">{error}</p>}
     </div>
   );

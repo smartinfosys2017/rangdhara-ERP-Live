@@ -7,7 +7,7 @@ import { sendEmail } from "@/lib/sendemail";
 import { getAuthenticatedUser } from "@/lib/auth-user";
 import {
     getDocumentUploadUrl,
-} from "@/lib/document-files";
+} from "@/lib/document/document-files";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

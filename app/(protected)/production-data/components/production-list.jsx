@@ -7,7 +7,6 @@ import * as XLSX from "xlsx";
 import { format } from "date-fns";
 import {
     CalendarIcon,
-    CheckCircle,
     Copy,
     Ellipsis,
     Eye,
@@ -22,7 +21,6 @@ import {
     Settings2,
     Trash2,
     X,
-    XCircle,
     Bookmark,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -50,19 +48,16 @@ import {
     DialogBody,
     DialogTitle,
 } from "@/components/ui/dialog";
-
 import {
     Popover,
     PopoverContent,
     PopoverTrigger,
 } from "@/components/ui/popover";
-
 import {
     Tooltip,
     TooltipContent,
     TooltipTrigger,
 } from "@/components/ui/tooltip";
-
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -70,9 +65,10 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
+import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
 
 import ProductionAddDialog from "./production-add-dialog";
 import ProductionEditDialog from "./production-edit-dialog";
@@ -80,13 +76,18 @@ import ProductionViewDialog from "./production-view-dialog";
 import ProductionDeleteDialog from "./production-delete-dialog";
 import { ProductionClientFiltersSheet } from "./sheet/filters-sheet";
 import ProductionBulkAddDialog from "./production-bulk-add-dialog";
-
-import ProductionActiveDialog from "./production-active-dialog";
-import ProductionInactiveDialog from "./production-inactive-dialog";
 import ProductionsDeleteDialog from "./productions-delete-dialog";
 import ReportTemplateDialog from "./report-template-dialog";
-import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
-import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
+
+// =======================================================
+// CONSTANTS
+// =======================================================
+
+// Stable empty array so `useMemo`/`useCallback` dependencies don't change
+// on every render while queries are still loading.
+const EMPTY_ARRAY = [];
+
+const EXPORT_FORMATS = ["pdf", "csv", "xlsx"];
 
 // =======================================================
 // TOAST HELPERS
@@ -120,6 +121,10 @@ const showError = (message, id) => {
     );
 };
 
+// =======================================================
+// CUSTOM FIELD HELPERS
+// =======================================================
+
 const parseCustomFields = (value) => {
     if (!value) return {};
 
@@ -135,34 +140,26 @@ const parseCustomFields = (value) => {
         }
     }
 
-    return typeof value === "object" && !Array.isArray(value)
-        ? value
-        : {};
+    return typeof value === "object" && !Array.isArray(value) ? value : {};
 };
 
-const formatCustomFieldLabel = (key) => {
-    return String(key)
+const formatCustomFieldLabel = (key) =>
+    String(key)
         .replace(/([A-Z])/g, " $1")
         .replace(/[_-]/g, " ")
         .replace(/\b\w/g, (char) => char.toUpperCase());
-};
+
+const capitalizeWords = (value = "") =>
+    String(value).replace(
+        /(^|\s)([a-z])/g,
+        (_, space, char) => `${space}${char.toUpperCase()}`,
+    );
 
 const formatCustomFieldValue = (value) => {
-    if (value === null || value === undefined || value === "") {
-        return "-";
-    }
-
-    if (typeof value === "boolean") {
-        return value ? "Yes" : "No";
-    }
-
-    if (Array.isArray(value)) {
-        return value.join(", ");
-    }
-
-    if (typeof value === "object") {
-        return JSON.stringify(value);
-    }
+    if (value === null || value === undefined || value === "") return "-";
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    if (Array.isArray(value)) return value.join(", ");
+    if (typeof value === "object") return JSON.stringify(value);
 
     return String(value);
 };
@@ -182,15 +179,12 @@ const getCustomFieldKeys = (items) => {
 
 // Department and staff names come from the production API
 // (departmentNames and staffNames are arrays of text).
-const getDepartmentNames = (item) =>
-    Array.isArray(item?.departmentNames) && item.departmentNames.length
-        ? item.departmentNames.join(", ")
-        : "-";
+const joinNames = (names) =>
+    Array.isArray(names) && names.length ? names.join(", ") : "-";
 
-const getStaffNames = (item) =>
-    Array.isArray(item?.staffNames) && item.staffNames.length
-        ? item.staffNames.join(", ")
-        : "-";
+const getDepartmentNames = (item) => joinNames(item?.departmentNames);
+
+const getStaffNames = (item) => joinNames(item?.staffNames);
 
 // =======================================================
 // NOTIFICATION
@@ -206,9 +200,7 @@ const createProductionNotification = async ({
     try {
         const response = await fetch("/api/notifications", {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
                 module: "production",
                 action,
@@ -249,21 +241,19 @@ const createProductionNotification = async ({
 };
 
 // =======================================================
-// HELPERS
+// GENERAL HELPERS
 // =======================================================
 
+const HTML_ESCAPES = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+};
+
 const escapeHtml = (value) =>
-    String(value ?? "").replace(
-        /[&<>"']/g,
-        (char) =>
-            ({
-                "&": "&amp;",
-                "<": "&lt;",
-                ">": "&gt;",
-                '"': "&quot;",
-                "'": "&#39;",
-            })[char],
-    );
+    String(value ?? "").replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
 
 const formatDate = (value) => {
     if (!value) return "-";
@@ -289,9 +279,6 @@ const getCopyProductionDate = (value) => {
     return Number.isNaN(date.getTime()) ? getToday() : format(date, "yyyy-MM-dd");
 };
 
-const getBooleanStatus = (value) =>
-    value === true || value === 1 || String(value).toLowerCase() === "true";
-
 const getShiftName = (item) => item?.shift?.name || item?.shiftName || "-";
 
 const getMachineName = (item) =>
@@ -306,27 +293,35 @@ const getUnitAbbreviation = (item) =>
     item?.unit?.abbreviation || item?.unitAbbreviation || "";
 
 const getDisplayUnits = (item) => {
-    if (Array.isArray(item?.displayUnits)) {
-        return item.displayUnits;
-    }
+    const units = [
+        ...(Array.isArray(item?.displayUnits) ? item.displayUnits : []),
+        ...(Array.isArray(item?.item?.displayUnits) ? item.item.displayUnits : []),
+    ];
 
-    if (Array.isArray(item?.item?.displayUnits)) {
-        return item.item.displayUnits;
-    }
+    const unitsMap = new Map();
 
-    return [];
+    units.forEach((unit) => {
+        const id = unit?.id ?? unit?.unitId;
+
+        if (id !== undefined && id !== null) {
+            unitsMap.set(String(id), { ...unit, id: String(id) });
+        }
+    });
+
+    return [...unitsMap.values()];
 };
 
-const getDisplayUnitLabel = (unit) => {
-    const name = unit?.unitName || "";
-    const abbreviation = unit?.abbreviation || "";
+const getDisplayUnitLabel = (unit) =>
+    unit?.unitName ||
+    unit?.name ||
+    "Display Quantity";
 
-    if (name && abbreviation) {
-        return `Display Quantity (${abbreviation})`;
-    }
-
-    return name || abbreviation || "Display Quantity";
-};
+const getUnitName = (item) =>
+    item?.unit?.unitName ||
+    item?.unitName ||
+    item?.item?.unit?.unitName ||
+    item?.item?.unitName ||
+    "";
 
 const getDisplayQuantity = (item, unit) => {
     const quantities = item?.displayQuantities;
@@ -335,13 +330,11 @@ const getDisplayQuantity = (item, unit) => {
         return "-";
     }
 
-    const value = quantities[String(unit?.id)];
+    const value = quantities[String(unit?.id ?? unit?.unitId ?? "")];
 
-    if (value === undefined || value === null || value === "") {
-        return "-";
-    }
+    if (value === undefined || value === null || value === "") return "-";
 
-    const abbreviation = unit?.abbreviation || "";
+    const abbreviation = unit?.abbreviation || unit?.unitAbbreviation || "";
 
     return `${value}${abbreviation ? ` ${abbreviation}` : ""}`;
 };
@@ -351,9 +344,7 @@ const getUniqueDisplayUnits = (items) => {
 
     items.forEach((item) => {
         getDisplayUnits(item).forEach((unit) => {
-            if (unit?.id !== undefined && unit?.id !== null) {
-                unitsMap.set(String(unit.id), unit);
-            }
+            unitsMap.set(String(unit.id), unit);
         });
     });
 
@@ -361,21 +352,40 @@ const getUniqueDisplayUnits = (items) => {
 };
 
 const normalizeFilterValues = (value) => {
-    if (Array.isArray(value)) {
-        return value.map(String).filter(Boolean);
-    }
+    if (Array.isArray(value)) return value.map(String).filter(Boolean);
 
-    if (
-        value === undefined ||
-        value === null ||
-        value === "" ||
-        value === "all"
-    ) {
+    if (value === undefined || value === null || value === "" || value === "all") {
         return [];
     }
 
     return [String(value)];
 };
+
+// Accepts every list shape the API may return.
+const extractList = (result) => {
+    if (Array.isArray(result)) return result;
+    if (Array.isArray(result?.data)) return result.data;
+    if (Array.isArray(result?.data?.data)) return result.data.data;
+    if (Array.isArray(result?.data?.positions)) return result.data.positions;
+    if (Array.isArray(result?.items)) return result.items;
+    if (Array.isArray(result?.results)) return result.results;
+
+    return [];
+};
+
+const getMachineLabel = (machine) =>
+    machine.machineNumber
+        ? `${machine.machineName} (${machine.machineNumber})`
+        : machine.machineName || machine.id;
+
+const getShiftFilterLabel = (shift) => shift.name || shift.shiftName || shift.id;
+
+const getDepartmentFilterLabel = (department) =>
+    department.departmentName || department.name || department.id;
+
+const getRangeLabel = (from, to) =>
+    `${from ? formatDate(from) : "Any"} - ${to ? formatDate(to) : "Any"}`;
+
 // =======================================================
 // COMPONENT
 // =======================================================
@@ -402,12 +412,9 @@ const ProductionList = () => {
     // TABLE STATE
     // ===================================================
 
-    const [pagination, setPagination] = useState({
-        pageIndex: 0,
-        pageSize: 10,
-    });
-
+    const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
     const [sorting, setSorting] = useState([{ id: "productionDate", desc: true }]);
+    const [columnVisibility, setColumnVisibility] = useState({});
 
     // ===================================================
     // SEARCH AND FILTERS
@@ -431,11 +438,53 @@ const ProductionList = () => {
     const [departmentFilters, setDepartmentFilters] = useState([]);
     const [staffFilters, setStaffFilters] = useState([]);
 
-    const [productionFrom, setProductionFrom] = useState('');
-    const [productionTo, setProductionTo] = useState('');
+    const [productionFrom, setProductionFrom] = useState("");
+    const [productionTo, setProductionTo] = useState("");
 
-    const [quantityMin, setQuantityMin] = useState('');
-    const [quantityMax, setQuantityMax] = useState('');
+    const [quantityMin, setQuantityMin] = useState("");
+    const [quantityMax, setQuantityMax] = useState("");
+
+    // One string that changes whenever any filter changes.
+    // Used for the query key and the "reset page / selection" effects.
+    const filterKey = useMemo(
+        () =>
+            JSON.stringify([
+                searchQuery,
+                createdFrom,
+                createdTo,
+                updatedFrom,
+                updatedTo,
+                createdByFilter,
+                updatedByFilter,
+                productionFrom,
+                productionTo,
+                shiftFilter,
+                itemFilter,
+                machineFilter,
+                departmentFilters,
+                staffFilters,
+                quantityMin,
+                quantityMax,
+            ]),
+        [
+            searchQuery,
+            createdFrom,
+            createdTo,
+            updatedFrom,
+            updatedTo,
+            createdByFilter,
+            updatedByFilter,
+            productionFrom,
+            productionTo,
+            shiftFilter,
+            itemFilter,
+            machineFilter,
+            departmentFilters,
+            staffFilters,
+            quantityMin,
+            quantityMax,
+        ],
+    );
 
     // ===================================================
     // SELECTION
@@ -443,8 +492,11 @@ const ProductionList = () => {
 
     const [selectedIds, setSelectedIds] = useState([]);
     const [bulkLoading, setBulkLoading] = useState(false);
-    // Right-click row context menu
-    const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
+    // Right-click row context menu: { x, y, item }
+    const [contextMenu, setContextMenu] = useState(null);
+
+    const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
     // ===================================================
     // CONNECTION
     // ===================================================
@@ -472,10 +524,12 @@ const ProductionList = () => {
     const [editDialogOpen, setEditDialogOpen] = useState(false);
     const [viewDialogOpen, setViewDialogOpen] = useState(false);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+    const [bulkAddDialogOpen, setBulkAddDialogOpen] = useState(false);
+    const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
 
     const [selectedProduction, setSelectedProduction] = useState(null);
     const [deleteLoading, setDeleteLoading] = useState(false);
-    const [bulkAddDialogOpen, setBulkAddDialogOpen] = useState(false);
+
     // ===================================================
     // REPORT TEMPLATES
     // ===================================================
@@ -485,7 +539,6 @@ const ProductionList = () => {
     const [activeReportTemplate, setActiveReportTemplate] = useState(null);
     const defaultTemplateAppliedRef = useRef(false);
 
-    const [columnVisibility, setColumnVisibility] = useState({});
     // ===================================================
     // EMAIL REPORT
     // ===================================================
@@ -503,14 +556,6 @@ const ProductionList = () => {
     const [emailSending, setEmailSending] = useState(false);
 
     // ===================================================
-    // BULK DIALOGS
-    // ===================================================
-
-    const [activeDialogOpen, setActiveDialogOpen] = useState(false);
-    const [inactiveDialogOpen, setInactiveDialogOpen] = useState(false);
-    const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
-
-    // ===================================================
     // COPY DIALOG
     // ===================================================
 
@@ -524,9 +569,7 @@ const ProductionList = () => {
     // ===================================================
 
     const refreshProductions = useCallback(async () => {
-        await queryClient.invalidateQueries({
-            queryKey: ["production"],
-        });
+        await queryClient.invalidateQueries({ queryKey: ["production"] });
     }, [queryClient]);
 
     // ===================================================
@@ -547,9 +590,7 @@ const ProductionList = () => {
 
             const response = await fetch("/api/sync/production-local", {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
+                headers: { "Content-Type": "application/json" },
                 cache: "no-store",
             });
 
@@ -572,18 +613,19 @@ const ProductionList = () => {
         }
     }, []);
 
+    // Sync with the server, then reload the list.
+    const syncAndRefresh = useCallback(async () => {
+        await syncProductions();
+        await refreshProductions();
+    }, [syncProductions, refreshProductions]);
+
     // ===================================================
     // DATABASE STATUS
     // ===================================================
 
     const checkDbStatus = useCallback(async () => {
         if (typeof navigator !== "undefined" && !navigator.onLine) {
-            setDbStatus((prev) => ({
-                ...prev,
-                online: false,
-                loading: false,
-            }));
-
+            setDbStatus((prev) => ({ ...prev, online: false, loading: false }));
             return;
         }
 
@@ -594,9 +636,7 @@ const ProductionList = () => {
                 cache: "no-store",
             });
 
-            if (!response.ok) {
-                throw new Error("Database check failed");
-            }
+            if (!response.ok) throw new Error("Database check failed");
 
             const result = await response.json();
 
@@ -608,11 +648,7 @@ const ProductionList = () => {
         } catch (error) {
             console.error("DATABASE STATUS ERROR:", error);
 
-            setDbStatus((prev) => ({
-                ...prev,
-                online: false,
-                loading: false,
-            }));
+            setDbStatus((prev) => ({ ...prev, online: false, loading: false }));
         } finally {
             setCheckingDb(false);
         }
@@ -623,8 +659,8 @@ const ProductionList = () => {
     // ===================================================
 
     const buildParams = useCallback(
-        (page, limit) => {
-            const params = new URLSearchParams({
+        (page, limit) =>
+            new URLSearchParams({
                 page: String(page),
                 limit: String(limit),
 
@@ -654,10 +690,7 @@ const ProductionList = () => {
 
                 sort: sorting?.[0]?.id || "productionDate",
                 dir: sorting?.[0]?.desc ? "desc" : "asc",
-            });
-
-            return params;
-        },
+            }),
         [
             searchQuery,
             createdFrom,
@@ -684,10 +717,7 @@ const ProductionList = () => {
     // ===================================================
 
     const fetchProductions = useCallback(async () => {
-        const params = buildParams(
-            pagination.pageIndex + 1,
-            pagination.pageSize,
-        );
+        const params = buildParams(pagination.pageIndex + 1, pagination.pageSize);
 
         const response = await apiFetch(`/api/production?${params.toString()}`);
 
@@ -706,36 +736,14 @@ const ProductionList = () => {
             pagination.pageIndex,
             pagination.pageSize,
             sorting,
-            searchQuery,
-
-            createdFrom,
-            createdTo,
-            updatedFrom,
-            updatedTo,
-
-            createdByFilter,
-            updatedByFilter,
-
-            productionFrom,
-            productionTo,
-
-            shiftFilter,
-            itemFilter,
-            machineFilter,
-
-            departmentFilters,
-            staffFilters,
-
-            quantityMin,
-            quantityMax,
+            filterKey,
         ],
         queryFn: fetchProductions,
         staleTime: 0,
     });
 
-    const productions = data?.data || [];
+    const productions = data?.data || EMPTY_ARRAY;
     const totalRecords = Number(data?.pagination?.total || 0);
-
 
     // ===================================================
     // PRODUCTION FILTER DROPDOWN DATA
@@ -757,9 +765,9 @@ const ProductionList = () => {
         staleTime: 5 * 60 * 1000,
     });
 
-    const shifts = dropdownData?.shifts || [];
-    const items = dropdownData?.items || [];
-    const machines = dropdownData?.machines || [];
+    const shifts = dropdownData?.shifts || EMPTY_ARRAY;
+    const items = dropdownData?.items || EMPTY_ARRAY;
+    const machines = dropdownData?.machines || EMPTY_ARRAY;
 
     // Departments
     const { data: departmentData } = useQuery({
@@ -772,9 +780,7 @@ const ProductionList = () => {
                 throw new Error(result.message || "Failed to load departments");
             }
 
-            return Array.isArray(result)
-                ? result
-                : result.data || [];
+            return Array.isArray(result) ? result : result.data || [];
         },
         staleTime: 5 * 60 * 1000,
     });
@@ -784,7 +790,7 @@ const ProductionList = () => {
         queryKey: ["production-filter-positions"],
         queryFn: async () => {
             const response = await apiFetch(
-                "/api/hr/Position?page=1&limit=10000&sort=createdAt&dir=desc"
+                "/api/hr/Position?page=1&limit=10000&sort=createdAt&dir=desc",
             );
 
             const result = await response.json();
@@ -793,21 +799,13 @@ const ProductionList = () => {
                 throw new Error(result.message || "Failed to load positions");
             }
 
-            if (Array.isArray(result)) return result;
-            if (Array.isArray(result.data)) return result.data;
-            if (Array.isArray(result.data?.data)) return result.data.data;
-            if (Array.isArray(result.data?.positions)) return result.data.positions;
-            if (Array.isArray(result.items)) return result.items;
-            if (Array.isArray(result.results)) return result.results;
-
-            return [];
+            return extractList(result);
         },
         staleTime: 5 * 60 * 1000,
     });
 
-    const positions = positionData || [];
-
-    const departments = departmentData || [];
+    const positions = positionData || EMPTY_ARRAY;
+    const departments = departmentData || EMPTY_ARRAY;
 
     // Staff (separate from email recipient staffList)
     const { data: filterStaffData } = useQuery({
@@ -820,7 +818,7 @@ const ProductionList = () => {
             }
 
             const response = await apiFetch(
-                `/api/production?type=staff&${params.toString()}`
+                `/api/production?type=staff&${params.toString()}`,
             );
 
             const result = await response.json();
@@ -834,52 +832,86 @@ const ProductionList = () => {
         staleTime: 5 * 60 * 1000,
     });
 
-    const staff = (filterStaffData || []).map((person) => {
-        const position = positions.find(
-            (item) =>
-                String(item.id) === String(person.positionId)
-        );
+    const staff = useMemo(
+        () =>
+            (filterStaffData || EMPTY_ARRAY).map((person) => {
+                const position = positions.find(
+                    (item) => String(item.id) === String(person.positionId),
+                );
 
-        const staffName =
-            person.name ||
-            person.fullName ||
-            [person.firstName, person.lastName]
-                .filter(Boolean)
-                .join(" ") ||
-            person.email ||
-            "Staff member";
+                const staffName =
+                    person.name ||
+                    person.fullName ||
+                    [person.firstName, person.lastName].filter(Boolean).join(" ") ||
+                    person.email ||
+                    "Staff member";
 
-        const designation =
-            position?.positionName ||
-            position?.PositionName ||
-            position?.name ||
-            "";
+                const designation =
+                    position?.positionName ||
+                    position?.PositionName ||
+                    position?.name ||
+                    "";
 
-        return {
-            id: person.id,
-            name: designation
-                ? `${staffName} (${designation})`
-                : staffName,
-        };
-    });
+                return {
+                    id: person.id,
+                    name: designation ? `${staffName} (${designation})` : staffName,
+                };
+            }),
+        [filterStaffData, positions],
+    );
+
+    // Options passed to the filters sheet (memoized so the sheet
+    // doesn't receive new arrays on every render).
+    const shiftSheetOptions = useMemo(
+        () =>
+            shifts.map((item) => ({
+                id: item.id,
+                name: item.name || item.shiftName || "-",
+                inTime: item.inTime,
+                outTime: item.outTime,
+            })),
+        [shifts],
+    );
+
+    const itemSheetOptions = useMemo(
+        () => items.map((item) => ({ id: item.id, name: item.ItemName || "-" })),
+        [items],
+    );
+
+    const machineSheetOptions = useMemo(
+        () =>
+            machines.map((item) => ({
+                id: item.id,
+                machineName: item.machineName || "-",
+                machineNumber: item.machineNumber,
+            })),
+        [machines],
+    );
+
+    const departmentSheetOptions = useMemo(
+        () =>
+            departments.map((item) => ({
+                id: item.id,
+                name: item.departmentName || item.name || "-",
+            })),
+        [departments],
+    );
 
     // ===================================================
     // REPORT TEMPLATE QUERY
     // ===================================================
 
-    const { data: reportTemplatesData = [] } = useQuery({
-        queryKey: ["report-templates", "Production"],
+    const { data: reportTemplates = EMPTY_ARRAY } = useQuery({
+        queryKey: ["report-templates", "Production Data"],
         queryFn: async () => {
             const response = await apiFetch(
-                "/api/inventory/report?moduleName=Production",
+                "/api/inventory/report?moduleName=Production%20Data",
             );
 
             const result = await response.json();
 
             if (!response.ok || !result.success) {
-                throw new Error(
-                    result.message || "Failed to load report templates.",
-                );
+                throw new Error(result.message || "Failed to load report templates.");
             }
 
             return result.data || [];
@@ -887,13 +919,11 @@ const ProductionList = () => {
         staleTime: 30000,
     });
 
-    const reportTemplates = reportTemplatesData || [];
-
     // ===================================================
     // FILTER USERS
     // ===================================================
 
-    const { data: filterUsersData = [] } = useQuery({
+    const { data: filterUsersData = EMPTY_ARRAY } = useQuery({
         queryKey: ["inventory-filter-users"],
         queryFn: async () => {
             const response = await apiFetch("/api/inventory/filter-users");
@@ -904,9 +934,7 @@ const ProductionList = () => {
             return result.data || [];
         },
         enabled: Boolean(
-            reportDialogOpen ||
-            createdByFilter.length ||
-            updatedByFilter.length,
+            reportDialogOpen || createdByFilter.length || updatedByFilter.length,
         ),
         staleTime: 60000,
     });
@@ -916,8 +944,7 @@ const ProductionList = () => {
 
         filterUsersData.forEach((user) => {
             if (user?.id) {
-                labels[String(user.id)] =
-                    user.name || user.email || String(user.id);
+                labels[String(user.id)] = user.name || user.email || String(user.id);
             }
         });
 
@@ -925,7 +952,7 @@ const ProductionList = () => {
     }, [filterUsersData]);
 
     // ===================================================
-    // DYNAMIC CUSTOM FIELD KEYS FROM PRODUCTION API
+    // DYNAMIC COLUMN DATA FROM PRODUCTION API
     // ===================================================
 
     const customFieldKeys = useMemo(
@@ -937,6 +964,7 @@ const ProductionList = () => {
         () => getUniqueDisplayUnits(productions),
         [productions],
     );
+
     // ===================================================
     // SELECTION HELPERS
     // ===================================================
@@ -948,7 +976,7 @@ const ProductionList = () => {
 
     const allCurrentPageSelected =
         currentPageIds.length > 0 &&
-        currentPageIds.every((id) => selectedIds.includes(id));
+        currentPageIds.every((id) => selectedSet.has(id));
 
     const toggleRowSelection = useCallback((id) => {
         const normalizedId = String(id);
@@ -963,7 +991,8 @@ const ProductionList = () => {
     const toggleCurrentPageSelection = useCallback(() => {
         setSelectedIds((prev) => {
             if (allCurrentPageSelected) {
-                return prev.filter((id) => !currentPageIds.includes(id));
+                const pageIds = new Set(currentPageIds);
+                return prev.filter((id) => !pageIds.has(id));
             }
 
             return [...new Set([...prev, ...currentPageIds])];
@@ -976,8 +1005,6 @@ const ProductionList = () => {
 
     const getProductionReportRows = useCallback(async () => {
         if (selectedIds.length > 0) {
-            const selectedSet = new Set(selectedIds.map(String));
-
             return productions.filter((item) => selectedSet.has(String(item.id)));
         }
 
@@ -992,7 +1019,7 @@ const ProductionList = () => {
         }
 
         return result.data || [];
-    }, [selectedIds, productions, buildParams]);
+    }, [selectedIds, selectedSet, productions, buildParams]);
 
     // ===================================================
     // SEARCH
@@ -1001,10 +1028,7 @@ const ProductionList = () => {
     const handleSearch = useCallback((value) => {
         setSearchInput(value);
 
-        setPagination((prev) => ({
-            ...prev,
-            pageIndex: 0,
-        }));
+        setPagination((prev) => ({ ...prev, pageIndex: 0 }));
 
         setSearchQuery(value.trim());
     }, []);
@@ -1017,60 +1041,11 @@ const ProductionList = () => {
         setPagination((prev) =>
             prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
         );
-    }, [
-        createdFrom,
-        createdTo,
-        updatedFrom,
-        updatedTo,
-
-        createdByFilter,
-        updatedByFilter,
-
-        productionFrom,
-        productionTo,
-
-        shiftFilter,
-        itemFilter,
-        machineFilter,
-
-        departmentFilters,
-        staffFilters,
-
-        quantityMin,
-        quantityMax,
-
-        searchQuery,
-    ]);
+    }, [filterKey]);
 
     useEffect(() => {
         setSelectedIds([]);
-    }, [
-        pagination.pageIndex,
-        pagination.pageSize,
-
-        searchQuery,
-
-        createdFrom,
-        createdTo,
-        updatedFrom,
-        updatedTo,
-
-        createdByFilter,
-        updatedByFilter,
-
-        productionFrom,
-        productionTo,
-
-        shiftFilter,
-        itemFilter,
-        machineFilter,
-
-        departmentFilters,
-        staffFilters,
-
-        quantityMin,
-        quantityMax,
-    ]);
+    }, [pagination.pageIndex, pagination.pageSize, filterKey]);
 
     // ===================================================
     // DELETE PRODUCTION
@@ -1089,12 +1064,8 @@ const ProductionList = () => {
 
             const response = await apiFetch("/api/production", {
                 method: "DELETE",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    id: selectedProduction.id,
-                }),
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: selectedProduction.id }),
             });
 
             const result = await response.json();
@@ -1121,15 +1092,14 @@ const ProductionList = () => {
 
             setSelectedProduction(null);
 
-            await syncProductions();
-            await refreshProductions();
+            await syncAndRefresh();
         } catch (error) {
             console.error("PRODUCTION DELETE ERROR:", error);
             showError(error.message || "Delete failed");
         } finally {
             setDeleteLoading(false);
         }
-    }, [selectedProduction, deleteLoading, refreshProductions, syncProductions]);
+    }, [selectedProduction, deleteLoading, syncAndRefresh]);
 
     // ===================================================
     // COPY PRODUCTION
@@ -1216,9 +1186,7 @@ const ProductionList = () => {
 
             const response = await apiFetch("/api/production", {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
+                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     productionDate: copyProductionDate,
                     shiftId: String(shiftId),
@@ -1244,11 +1212,12 @@ const ProductionList = () => {
 
             if (!response.ok || !result.success) {
                 const message = result.message || "Failed to copy production.";
+                const lowerMessage = message.toLowerCase();
 
                 if (
-                    message.toLowerCase().includes("already added") ||
-                    message.toLowerCase().includes("already exists") ||
-                    message.toLowerCase().includes("duplicate")
+                    lowerMessage.includes("already added") ||
+                    lowerMessage.includes("already exists") ||
+                    lowerMessage.includes("duplicate")
                 ) {
                     throw new Error(
                         "This item is already added for the selected production date. Please select another date.",
@@ -1270,8 +1239,7 @@ const ProductionList = () => {
 
             closeCopyDialog();
 
-            await syncProductions();
-            await refreshProductions();
+            await syncAndRefresh();
         } catch (error) {
             console.error("PRODUCTION COPY ERROR:", error);
             showError(error.message);
@@ -1283,8 +1251,7 @@ const ProductionList = () => {
         copyProductionDate,
         copyLoading,
         closeCopyDialog,
-        refreshProductions,
-        syncProductions,
+        syncAndRefresh,
     ]);
 
     // ===================================================
@@ -1299,7 +1266,6 @@ const ProductionList = () => {
 
         if (!canDelete) {
             showError("You do not have permission to delete production records");
-
             return;
         }
 
@@ -1316,12 +1282,8 @@ const ProductionList = () => {
 
             const response = await apiFetch("/api/production", {
                 method: "DELETE",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    ids: idsToDelete,
-                }),
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ ids: idsToDelete }),
             });
 
             const result = await response.json();
@@ -1338,15 +1300,14 @@ const ProductionList = () => {
             setBulkDeleteDialogOpen(false);
             setSelectedIds([]);
 
-            await syncProductions();
-            await refreshProductions();
+            await syncAndRefresh();
         } catch (error) {
             console.error("BULK PRODUCTION DELETE ERROR:", error);
             showError(error.message);
         } finally {
             setBulkLoading(false);
         }
-    }, [selectedIds, bulkLoading, refreshProductions, syncProductions]);
+    }, [selectedIds, bulkLoading, syncAndRefresh]);
 
     // ===================================================
     // EMAIL DIALOG
@@ -1377,7 +1338,7 @@ const ProductionList = () => {
     }, []);
 
     // ===================================================
-    // LOAD STAFF
+    // LOAD STAFF (EMAIL RECIPIENTS)
     // ===================================================
 
     useEffect(() => {
@@ -1397,7 +1358,7 @@ const ProductionList = () => {
                     throw new Error(result.message || "Failed to load staff");
                 }
 
-                const staff = Array.isArray(result)
+                const staffRecords = Array.isArray(result)
                     ? result
                     : Array.isArray(result.data)
                         ? result.data
@@ -1407,7 +1368,7 @@ const ProductionList = () => {
 
                 if (!cancelled) {
                     setStaffList(
-                        staff
+                        staffRecords
                             .map((person) => ({
                                 id: person.id,
 
@@ -1434,9 +1395,7 @@ const ProductionList = () => {
                     showError(error.message);
                 }
             } finally {
-                if (!cancelled) {
-                    setStaffLoading(false);
-                }
+                if (!cancelled) setStaffLoading(false);
             }
         };
 
@@ -1456,18 +1415,13 @@ const ProductionList = () => {
             setIsOnline(true);
 
             await checkDbStatus();
-            await syncProductions();
-            await refreshProductions();
+            await syncAndRefresh();
         };
 
         const handleOffline = () => {
             setIsOnline(false);
 
-            setDbStatus((prev) => ({
-                ...prev,
-                online: false,
-                loading: false,
-            }));
+            setDbStatus((prev) => ({ ...prev, online: false, loading: false }));
         };
 
         window.addEventListener("online", handleOnline);
@@ -1477,7 +1431,7 @@ const ProductionList = () => {
             window.removeEventListener("online", handleOnline);
             window.removeEventListener("offline", handleOffline);
         };
-    }, [checkDbStatus, syncProductions, refreshProductions]);
+    }, [checkDbStatus, syncAndRefresh]);
 
     useEffect(() => {
         void checkDbStatus();
@@ -1486,7 +1440,12 @@ const ProductionList = () => {
 
         return () => clearInterval(interval);
     }, [checkDbStatus]);
-    // Shared menu items: used by both the "..." button menu and the right-click menu
+
+    // ===================================================
+    // ROW ACTION MENU
+    // Shared by the "..." button menu and the right-click menu
+    // ===================================================
+
     const renderRowActionItems = useCallback(
         (item) => (
             <>
@@ -1515,9 +1474,7 @@ const ProductionList = () => {
                 )}
 
                 {(canManage || canEdit) && (
-                    <DropdownMenuItem
-                        onClick={() => handleCopyProduction(item)}
-                    >
+                    <DropdownMenuItem onClick={() => handleCopyProduction(item)}>
                         <Copy className="mr-2 size-4" />
                         Copy
                     </DropdownMenuItem>
@@ -1538,15 +1495,9 @@ const ProductionList = () => {
                 )}
             </>
         ),
-        [
-            canView,
-            canEdit,
-            canManage,
-            canDelete,
-            handleCopyProduction,
-            handleDelete,
-        ],
+        [canView, canEdit, canManage, canDelete, handleCopyProduction, handleDelete],
     );
+
     // ===================================================
     // TABLE COLUMNS
     // ===================================================
@@ -1573,7 +1524,7 @@ const ProductionList = () => {
                     return (
                         <Checkbox
                             aria-label={`Select production ${getItemName(item)}`}
-                            checked={selectedIds.includes(id)}
+                            checked={selectedSet.has(id)}
                             onClick={(event) => event.stopPropagation()}
                             onCheckedChange={() => toggleRowSelection(id)}
                             disabled={bulkLoading}
@@ -1613,9 +1564,7 @@ const ProductionList = () => {
                         visibility
                     />
                 ),
-                meta: {
-                    headerTitle: "Production Date",
-                },
+                meta: { headerTitle: "Production Date" },
 
                 cell: ({ row }) => <span>{formatDate(row.original.productionDate)}</span>,
 
@@ -1630,9 +1579,7 @@ const ProductionList = () => {
                 header: ({ column }) => (
                     <DataGridColumnHeader title="Shift" column={column} visibility />
                 ),
-                meta: {
-                    headerTitle: "Shift",
-                },
+                meta: { headerTitle: "Shift" },
 
                 cell: ({ row }) => <span>{getShiftName(row.original)}</span>,
 
@@ -1646,9 +1593,7 @@ const ProductionList = () => {
                 header: ({ column }) => (
                     <DataGridColumnHeader title="Machine" column={column} visibility />
                 ),
-                meta: {
-                    headerTitle: "Machine",
-                },
+                meta: { headerTitle: "Machine" },
 
                 cell: ({ row }) => <span>{getMachineName(row.original)}</span>,
 
@@ -1660,11 +1605,13 @@ const ProductionList = () => {
                 id: "machineNumber",
 
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="Machine Number" column={column} visibility />
+                    <DataGridColumnHeader
+                        title="Machine Number"
+                        column={column}
+                        visibility
+                    />
                 ),
-                meta: {
-                    headerTitle: "Machine Number",
-                },
+                meta: { headerTitle: "Machine Number" },
 
                 cell: ({ row }) => <span>{getMachineNumber(row.original)}</span>,
 
@@ -1678,9 +1625,7 @@ const ProductionList = () => {
                 header: ({ column }) => (
                     <DataGridColumnHeader title="Item" column={column} visibility />
                 ),
-                meta: {
-                    headerTitle: "Item",
-                },
+                meta: { headerTitle: "Item" },
 
                 cell: ({ row }) => (
                     <span className="font-medium">{getItemName(row.original)}</span>
@@ -1699,58 +1644,42 @@ const ProductionList = () => {
                         visibility
                     />
                 ),
-                meta: {
-                    headerTitle: "Quantity (Abbreviation)",
-                },
+                meta: { headerTitle: "Quantity (Abbreviation)" },
                 cell: ({ row }) => (
                     <span>
                         {row.original.productionQuantity != null
-                            ? `${row.original.productionQuantity} ${row.original.unit?.abbreviation || ""}`.trim()
+                            ? `${row.original.productionQuantity} ${getUnitAbbreviation(row.original)}`.trim()
                             : "-"}
                     </span>
                 ),
                 size: 240,
             },
+
             ...displayUnits.map((unit) => ({
                 id: `displayQuantities.${unit.id}`,
-
-                accessorFn: (row) =>
-                    getDisplayQuantity(row, unit),
-
+                accessorFn: (row) => getDisplayQuantity(row, unit),
                 header: ({ column }) => (
                     <DataGridColumnHeader
-                        title={getDisplayUnitLabel(unit)}
+                        title={capitalizeWords(getDisplayUnitLabel(unit))}
                         column={column}
                         visibility
                     />
                 ),
-
-                meta: {
-                    headerTitle: getDisplayUnitLabel(unit),
-                },
-
+                meta: { headerTitle: getDisplayUnitLabel(unit) },
                 cell: ({ row }) => (
-                    <span>
-                        {getDisplayQuantity(row.original, unit)}
-                    </span>
+                    <span>{getDisplayQuantity(row.original, unit)}</span>
                 ),
-
                 size: 180,
             })),
+
             {
                 accessorKey: "departmentNames",
                 id: "departmentNames",
 
                 header: ({ column }) => (
-                    <DataGridColumnHeader
-                        title="Department"
-                        column={column}
-                        visibility
-                    />
+                    <DataGridColumnHeader title="Department" column={column} visibility />
                 ),
-                meta: {
-                    headerTitle: "Department",
-                },
+                meta: { headerTitle: "Department" },
 
                 cell: ({ row }) => (
                     <span
@@ -1762,7 +1691,6 @@ const ProductionList = () => {
                 ),
 
                 size: 200,
-                // enableSorting: false,
             },
 
             {
@@ -1772,9 +1700,7 @@ const ProductionList = () => {
                 header: ({ column }) => (
                     <DataGridColumnHeader title="Staff" column={column} visibility />
                 ),
-                meta: {
-                    headerTitle: "Staff",
-                },
+                meta: { headerTitle: "Staff" },
 
                 cell: ({ row }) => (
                     <span
@@ -1786,8 +1712,8 @@ const ProductionList = () => {
                 ),
 
                 size: 220,
-                // enableSorting: false,
             },
+
             {
                 accessorKey: "remarks",
                 id: "remarks",
@@ -1795,25 +1721,18 @@ const ProductionList = () => {
                 header: ({ column }) => (
                     <DataGridColumnHeader title="Remarks" column={column} visibility />
                 ),
-                meta: {
-                    headerTitle: "Remarks",
-                },
+                meta: { headerTitle: "Remarks" },
 
                 cell: ({ row }) => <span>{row.original.remarks || "-"}</span>,
 
                 size: 220,
             },
 
-            // ===================================================
             // DYNAMIC CUSTOM FIELDS COLUMNS
-            // ===================================================
             ...customFieldKeys.map((key) => ({
                 id: `customFields.${key}`,
 
-                accessorFn: (row) => {
-                    const customFields = parseCustomFields(row.customFields);
-                    return customFields[key];
-                },
+                accessorFn: (row) => parseCustomFields(row.customFields)[key],
 
                 header: ({ column }) => (
                     <DataGridColumnHeader
@@ -1822,52 +1741,21 @@ const ProductionList = () => {
                         visibility
                     />
                 ),
-                meta: {
-                    headerTitle: formatCustomFieldLabel(key),
-                },
+                meta: { headerTitle: formatCustomFieldLabel(key) },
                 cell: ({ row }) => {
-                    const customFields = parseCustomFields(
-                        row.original.customFields,
+                    const value = formatCustomFieldValue(
+                        parseCustomFields(row.original.customFields)[key],
                     );
 
                     return (
-                        <span
-                            className="block max-w-[220px] truncate"
-                            title={formatCustomFieldValue(customFields[key])}
-                        >
-                            {formatCustomFieldValue(customFields[key])}
+                        <span className="block max-w-[220px] truncate" title={value}>
+                            {value}
                         </span>
                     );
                 },
                 size: 180,
                 enableSorting: true,
             })),
-
-            // {
-            //     accessorKey: "status",
-            //     id: "status",
-
-            //     header: ({ column }) => (
-            //         <DataGridColumnHeader title="Status" column={column} visibility />
-            //     ),
-            //     meta: {
-            //         headerTitle: "Status",
-            //     },
-
-            //     cell: ({ row }) => (
-            //         <span
-            //             className={
-            //                 row.original.status
-            //                     ? "font-medium text-green-600"
-            //                     : "font-medium text-red-600"
-            //             }
-            //         >
-            //             {row.original.status ? "Active" : "Inactive"}
-            //         </span>
-            //     ),
-
-            //     size: 110,
-            // },
 
             {
                 accessorKey: "createdAt",
@@ -1977,7 +1865,7 @@ const ProductionList = () => {
             allCurrentPageSelected,
             productions,
             customFieldKeys,
-            selectedIds,
+            selectedSet,
             bulkLoading,
             toggleCurrentPageSelection,
             toggleRowSelection,
@@ -1985,6 +1873,7 @@ const ProductionList = () => {
             displayUnits,
         ],
     );
+
     // ===================================================
     // REPORT TEMPLATE HELPERS
     // ===================================================
@@ -2039,9 +1928,7 @@ const ProductionList = () => {
 
         columns.forEach((column) => {
             if (column.id && column.id !== "select" && column.id !== "actions") {
-                labels[column.id] =
-                    column.meta?.headerTitle ||
-                    column.id;
+                labels[column.id] = column.meta?.headerTitle || column.id;
             }
         });
 
@@ -2087,10 +1974,13 @@ const ProductionList = () => {
                     return getMachineNumber(item);
                 case "itemName":
                     return getItemName(item);
-                case "Quantity":
-                    return item.productionQuantity != null
-                        ? `${item.productionQuantity} ${getUnitAbbreviation(item)}`.trim()
+                case "Quantity": {
+                    const quantity = item?.productionQuantity;
+
+                    return quantity != null
+                        ? `${quantity} ${getUnitAbbreviation(item)}`.trim()
                         : "-";
+                }
                 case "departmentNames":
                     return getDepartmentNames(item);
                 case "staffNames":
@@ -2107,13 +1997,15 @@ const ProductionList = () => {
                     return item.updatedByName || "-";
                 default: {
                     if (columnId.startsWith("displayQuantities.")) {
-                        const unitId = columnId.replace("displayQuantities.", "");
+                        const unitId = columnId.substring("displayQuantities.".length);
+
                         const unit =
                             displayUnits.find((u) => String(u.id) === unitId) ||
-                            getDisplayUnits(item).find((u) => String(u.id) === unitId) ||
-                            { id: unitId };
+                            getDisplayUnits(item).find((u) => String(u.id) === unitId);
 
-                        return getDisplayQuantity(item, unit);
+                        return unit
+                            ? getDisplayQuantity(item, unit)
+                            : item?.displayQuantities?.[unitId] ?? "-";
                     }
 
                     if (columnId.startsWith("customFields.")) {
@@ -2136,10 +2028,10 @@ const ProductionList = () => {
     // ===================================================
 
     const buildProductionExcel = useCallback(
-        (items) => {
+        (rowsToExport) => {
             const headers = exportColumns.map((column) => column.label);
 
-            const rows = items.map((item) =>
+            const rows = rowsToExport.map((item) =>
                 Object.fromEntries(
                     exportColumns.map(({ id, label }) => [
                         label,
@@ -2170,20 +2062,6 @@ const ProductionList = () => {
         [exportColumns, getExportCellValue],
     );
 
-    const downloadProductionExcel = useCallback(
-        (items, filename = "Production.xlsx") => {
-            if (!items.length) {
-                showError("No production records to export");
-                return false;
-            }
-
-            XLSX.writeFile(buildProductionExcel(items), filename);
-
-            return true;
-        },
-        [buildProductionExcel],
-    );
-
     // ===================================================
     // PRINT
     // ===================================================
@@ -2195,9 +2073,9 @@ const ProductionList = () => {
         }
 
         try {
-            const items = await getProductionReportRows();
+            const rowsToPrint = await getProductionReportRows();
 
-            if (!items.length) {
+            if (!rowsToPrint.length) {
                 showError("No production records to print");
                 return;
             }
@@ -2206,7 +2084,7 @@ const ProductionList = () => {
                 .map((column) => `<th>${escapeHtml(column.label)}</th>`)
                 .join("");
 
-            const rows = items
+            const rows = rowsToPrint
                 .map(
                     (item) =>
                         `<tr>${exportColumns
@@ -2244,7 +2122,7 @@ const ProductionList = () => {
                 <body>
                     <h1>Production Report</h1>
                     <p>Generated: ${escapeHtml(new Date().toLocaleString())}</p>
-                    <p>Total records: ${items.length}</p>
+                    <p>Total records: ${rowsToPrint.length}</p>
 
                     <table>
                         <thead><tr>${headers}</tr></thead>
@@ -2293,9 +2171,7 @@ const ProductionList = () => {
 
             const response = await fetch("/api/production/email-report", {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
+                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     recipients: selectedRecipientEmails,
                     subject: emailSubject.trim(),
@@ -2384,8 +2260,8 @@ const ProductionList = () => {
     ]);
 
     const handleExportFile = useCallback(
-        async (format = "xls") => {
-            if (!["pdf", "csv", "xls"].includes(format)) {
+        async (fileFormat = "xlsx") => {
+            if (!EXPORT_FORMATS.includes(fileFormat)) {
                 showError("Invalid export format.");
                 return;
             }
@@ -2395,37 +2271,31 @@ const ProductionList = () => {
                 return;
             }
 
-            if (format === "pdf") {
+            if (fileFormat === "pdf") {
                 await handlePrintProductions();
                 return;
             }
 
             try {
-                toast.loading("Preparing export...", {
-                    id: "production-export",
-                });
+                toast.loading("Preparing export...", { id: "production-export" });
 
-                const items = await getProductionReportRows();
+                const rowsToExport = await getProductionReportRows();
 
-                if (!items.length) {
+                if (!rowsToExport.length) {
                     showError("No production records to export.", "production-export");
                     return;
                 }
 
-                const workbook = buildProductionExcel(items);
+                const workbook = buildProductionExcel(rowsToExport);
 
-                if (format === "csv") {
-                    XLSX.writeFile(workbook, "Production.csv", {
-                        bookType: "csv",
-                    });
+                if (fileFormat === "csv") {
+                    XLSX.writeFile(workbook, "Production.csv", { bookType: "csv" });
                 } else {
-                    XLSX.writeFile(workbook, "Production.xls", {
-                        bookType: "biff8",
-                    });
+                    XLSX.writeFile(workbook, "Production.xlsx", { bookType: "biff8" });
                 }
 
                 showSuccess(
-                    `${items.length} production record(s) exported successfully.`,
+                    `${rowsToExport.length} production record(s) exported successfully.`,
                     "production-export",
                 );
             } catch (error) {
@@ -2440,6 +2310,7 @@ const ProductionList = () => {
             buildProductionExcel,
         ],
     );
+
     // ===================================================
     // REPORT BUTTON EVENTS
     // ===================================================
@@ -2462,7 +2333,7 @@ const ProductionList = () => {
 
                 case "Export":
                     event.preventDefault();
-                    void handleExportFile("xls");
+                    void handleExportFile("xlsx");
                     break;
 
                 case "Email":
@@ -2484,10 +2355,10 @@ const ProductionList = () => {
 
     useEffect(() => {
         const handleProductionExport = (event) => {
-            const format = event.detail?.format;
+            const fileFormat = event.detail?.format;
 
-            if (["pdf", "csv", "xls"].includes(format)) {
-                void handleExportFile(format);
+            if (EXPORT_FORMATS.includes(fileFormat)) {
+                void handleExportFile(fileFormat);
             }
         };
 
@@ -2503,14 +2374,10 @@ const ProductionList = () => {
             Object.fromEntries(list.map((entry) => [String(entry.id), getLabel(entry)]));
 
         return {
-            shift: toMap(shifts, (s) => s.name || s.shiftName || s.id),
+            shift: toMap(shifts, getShiftFilterLabel),
             item: toMap(items, (i) => i.ItemName || i.id),
-            machine: toMap(machines, (m) =>
-                m.machineNumber
-                    ? `${m.machineName} (${m.machineNumber})`
-                    : m.machineName || m.id,
-            ),
-            departments: toMap(departments, (d) => d.departmentName || d.name || d.id),
+            machine: toMap(machines, getMachineLabel),
+            departments: toMap(departments, getDepartmentFilterLabel),
             staff: toMap(staff, (s) => s.name || s.id),
         };
     }, [shifts, items, machines, departments, staff]);
@@ -2531,42 +2398,26 @@ const ProductionList = () => {
             setItemFilter(normalizeFilterValues(filters.item));
             setMachineFilter(normalizeFilterValues(filters.machine));
 
-            setDepartmentFilters(
-                normalizeFilterValues(filters.departments),
-            );
-
-            setStaffFilters(
-                normalizeFilterValues(filters.staff),
-            );
+            setDepartmentFilters(normalizeFilterValues(filters.departments));
+            setStaffFilters(normalizeFilterValues(filters.staff));
 
             setQuantityMin(filters.quantityMin ?? "");
             setQuantityMax(filters.quantityMax ?? "");
 
             setCreatedFrom(filters.createdFrom || "");
             setCreatedTo(filters.createdTo || "");
-
-            setCreatedByFilter(
-                normalizeFilterValues(filters.createdBy),
-            );
+            setCreatedByFilter(normalizeFilterValues(filters.createdBy));
 
             setUpdatedFrom(filters.updatedFrom || "");
             setUpdatedTo(filters.updatedTo || "");
-
-            setUpdatedByFilter(
-                normalizeFilterValues(filters.updatedBy),
-            );
+            setUpdatedByFilter(normalizeFilterValues(filters.updatedBy));
 
             if (Array.isArray(template.columns)) {
                 const visibility = {};
 
                 columns.forEach((column) => {
-                    if (
-                        column.id &&
-                        column.id !== "select" &&
-                        column.id !== "actions"
-                    ) {
-                        visibility[column.id] =
-                            template.columns.includes(column.id);
+                    if (column.id && column.id !== "select" && column.id !== "actions") {
+                        visibility[column.id] = template.columns.includes(column.id);
                     }
                 });
 
@@ -2581,19 +2432,13 @@ const ProductionList = () => {
                 setSorting(
                     savedSorting
                         .filter((item) => item?.id)
-                        .map((item) => ({
-                            id: item.id,
-                            desc: Boolean(item.desc),
-                        })),
+                        .map((item) => ({ id: item.id, desc: Boolean(item.desc) })),
                 );
             }
 
             setActiveReportTemplate(template);
 
-            setPagination((prev) => ({
-                ...prev,
-                pageIndex: 0,
-            }));
+            setPagination((prev) => ({ ...prev, pageIndex: 0 }));
 
             if (!options.silent) {
                 showSuccess(`Report template "${template.name}" applied.`);
@@ -2601,15 +2446,13 @@ const ProductionList = () => {
         },
         [columns],
     );
+
     // ===================================================
     // ACTIVE FILTER BADGES
     // ===================================================
 
     const activeFilterBadges = useMemo(() => {
         const badges = [];
-
-        const rangeLabel = (from, to) =>
-            `${from ? formatDate(from) : "Any"} - ${to ? formatDate(to) : "Any"}`;
 
         const idsToLabel = (ids, list, getLabel) =>
             ids
@@ -2626,7 +2469,7 @@ const ProductionList = () => {
         if (productionFrom || productionTo) {
             badges.push({
                 key: "production",
-                label: `Production Date: ${rangeLabel(productionFrom, productionTo)}`,
+                label: `Production Date: ${getRangeLabel(productionFrom, productionTo)}`,
             });
         }
 
@@ -2640,7 +2483,7 @@ const ProductionList = () => {
         if (shiftFilter.length) {
             badges.push({
                 key: "shift",
-                label: `Shift: ${idsToLabel(shiftFilter, shifts, (s) => s.name || s.shiftName || s.id)}`,
+                label: `Shift: ${idsToLabel(shiftFilter, shifts, getShiftFilterLabel)}`,
             });
         }
 
@@ -2654,18 +2497,14 @@ const ProductionList = () => {
         if (machineFilter.length) {
             badges.push({
                 key: "machine",
-                label: `Machine: ${idsToLabel(machineFilter, machines, (m) =>
-                    m.machineNumber
-                        ? `${m.machineName} (${m.machineNumber})`
-                        : m.machineName || m.id,
-                )}`,
+                label: `Machine: ${idsToLabel(machineFilter, machines, getMachineLabel)}`,
             });
         }
 
         if (departmentFilters.length) {
             badges.push({
                 key: "departments",
-                label: `Department: ${idsToLabel(departmentFilters, departments, (d) => d.departmentName || d.name || d.id)}`,
+                label: `Department: ${idsToLabel(departmentFilters, departments, getDepartmentFilterLabel)}`,
             });
         }
 
@@ -2679,14 +2518,14 @@ const ProductionList = () => {
         if (createdFrom || createdTo) {
             badges.push({
                 key: "created",
-                label: `Created: ${rangeLabel(createdFrom, createdTo)}`,
+                label: `Created: ${getRangeLabel(createdFrom, createdTo)}`,
             });
         }
 
         if (updatedFrom || updatedTo) {
             badges.push({
                 key: "updated",
-                label: `Updated: ${rangeLabel(updatedFrom, updatedTo)}`,
+                label: `Updated: ${getRangeLabel(updatedFrom, updatedTo)}`,
             });
         }
 
@@ -2816,17 +2655,13 @@ const ProductionList = () => {
             prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
         );
     }, []);
+
     // ===================================================
     // APPLY DEFAULT REPORT TEMPLATE
     // ===================================================
 
     useEffect(() => {
-        if (
-            defaultTemplateAppliedRef.current ||
-            !reportTemplates.length
-        ) {
-            return;
-        }
+        if (defaultTemplateAppliedRef.current || !reportTemplates.length) return;
 
         const defaultTemplate = reportTemplates.find(
             (template) => template.isDefault,
@@ -2838,6 +2673,7 @@ const ProductionList = () => {
             applyReportTemplate(defaultTemplate, { silent: true });
         }
     }, [reportTemplates, applyReportTemplate]);
+
     // ===================================================
     // TABLE
     // ===================================================
@@ -2863,6 +2699,7 @@ const ProductionList = () => {
         manualSorting: true,
         manualFiltering: true,
     });
+
     // Right-click on a body row -> open the same actions menu at the cursor
     const hasRowActions = canView || canEdit || canManage || canDelete;
 
@@ -2883,6 +2720,7 @@ const ProductionList = () => {
         },
         [hasRowActions, productions],
     );
+
     // ===================================================
     // TOOLBAR
     // ===================================================
@@ -2930,15 +2768,16 @@ const ProductionList = () => {
                     </TooltipTrigger>
 
                     <TooltipContent>
-                        <p>Search by shift, item, machine, machine number, department,
-                            <br />staff, quantity, remarks or custom fields.</p>
+                        <p>
+                            Search by shift, item, machine, machine number, department,
+                            <br />
+                            staff, quantity, remarks or custom fields.
+                        </p>
                     </TooltipContent>
                 </Tooltip>
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
-
-
                 <div
                     className="flex h-9 items-center gap-2 rounded-md border bg-background px-3"
                     role="status"
@@ -2981,19 +2820,12 @@ const ProductionList = () => {
 
                 {canManage && (
                     <>
-                        <Button
-                            type="button"
-                            // variant="outline"
-                            onClick={() => setBulkAddDialogOpen(true)}
-                        >
+                        <Button type="button" onClick={() => setBulkAddDialogOpen(true)}>
                             <Plus className="mr-2 size-4" />
                             Bulk Entry
                         </Button>
 
-                        <Button
-                            type="button"
-                            onClick={() => setAddDialogOpen(true)}
-                        >
+                        <Button type="button" onClick={() => setAddDialogOpen(true)}>
                             <Plus className="mr-2 size-4" />
                             Add Production
                         </Button>
@@ -3042,55 +2874,27 @@ const ProductionList = () => {
                     searchInput={searchInput}
                     setSearchInput={setSearchInput}
                     handleSearch={handleSearch}
-
-                    shifts={shifts.map((item) => ({
-                        id: item.id,
-                        name: item.name || item.shiftName || "-",
-                        inTime: item.inTime,
-                        outTime: item.outTime,
-                    }))}
-
-                    items={items.map((item) => ({
-                        id: item.id,
-                        name: item.ItemName || "-",
-                    }))}
-
-                    machines={machines.map((item) => ({
-                        id: item.id,
-                        machineName: item.machineName || "-",
-                        machineNumber: item.machineNumber,
-                    }))}
-
-                    departments={departments.map((item) => ({
-                        id: item.id,
-                        name: item.departmentName || item.name || "-",
-                    }))}
-
+                    shifts={shiftSheetOptions}
+                    items={itemSheetOptions}
+                    machines={machineSheetOptions}
+                    departments={departmentSheetOptions}
                     staff={staff}
                     shiftFilter={shiftFilter}
                     setShiftFilter={setShiftFilter}
-
                     itemFilter={itemFilter}
                     setItemFilter={setItemFilter}
-
                     machineFilter={machineFilter}
                     setMachineFilter={setMachineFilter}
-
                     departmentFilters={departmentFilters}
                     setDepartmentFilters={setDepartmentFilters}
-
                     staffFilters={staffFilters}
                     setStaffFilters={setStaffFilters}
-
                     productionFrom={productionFrom}
                     setProductionFrom={setProductionFrom}
-
                     productionTo={productionTo}
                     setProductionTo={setProductionTo}
-
                     quantityMin={quantityMin}
                     setQuantityMin={setQuantityMin}
-
                     quantityMax={quantityMax}
                     setQuantityMax={setQuantityMax}
                     onSaveReportTemplate={(draftFilters) => {
@@ -3098,8 +2902,8 @@ const ProductionList = () => {
                         setReportDialogOpen(true);
                     }}
                 />
-
             </div>
+
             {(activeReportTemplate || activeFilterBadges.length > 0) && (
                 <div className="w-full space-y-1.5 rounded-md border border-border/80 bg-muted/30 px-3 py-2">
                     <div className="flex items-center justify-between gap-3">
@@ -3156,6 +2960,7 @@ const ProductionList = () => {
                     )}
                 </div>
             )}
+
             <div className="w-full">
                 {selectedIds.length > 0 && (
                     <div className="flex flex-wrap gap-2">
@@ -3177,7 +2982,7 @@ const ProductionList = () => {
     );
 
     // ===================================================
-    // ACCESS DENIED 
+    // ACCESS DENIED
     // ===================================================
 
     if (!canView) {
@@ -3212,18 +3017,25 @@ const ProductionList = () => {
                     columnsMovable: true,
                     columnsVisibility: true,
                 }}
-                tableClassNames={{
-                    edgeCell: "px-5",
-                }}
+                tableClassNames={{ edgeCell: "px-5" }}
             >
                 <Card>
                     {renderToolbar()}
 
                     <CardTable>
-                        <ScrollArea className="w-full whitespace-nowrap rounded-md" onContextMenu={handleRowContextMenu}>
+                        <ScrollArea
+                            className="w-full whitespace-nowrap rounded-md"
+                            onContextMenu={handleRowContextMenu}
+                        >
                             <DataGridTable />
-                            <ScrollBar orientation="horizontal" className="h-2.5 bg-muted [&>div]:bg-gray-400" />
-                            <ScrollBar orientation="vertical" className="w-2.5 [&>div]:bg-gray-400" />
+                            <ScrollBar
+                                orientation="horizontal"
+                                className="h-2.5 bg-muted [&>div]:bg-gray-400"
+                            />
+                            <ScrollBar
+                                orientation="vertical"
+                                className="w-2.5 [&>div]:bg-gray-400"
+                            />
                         </ScrollArea>
                     </CardTable>
 
@@ -3232,6 +3044,7 @@ const ProductionList = () => {
                     </CardFooter>
                 </Card>
             </DataGrid>
+
             {/* Right-click row menu */}
             {contextMenu && (
                 <DropdownMenu
@@ -3260,13 +3073,14 @@ const ProductionList = () => {
                     </DropdownMenuContent>
                 </DropdownMenu>
             )}
+
             {/* ADD PRODUCTION */}
             <ProductionAddDialog
                 open={addDialogOpen}
                 closeDialog={() => setAddDialogOpen(false)}
                 productions={productions}
                 onSuccess={async (newProduction) => {
-                    setAddDialogOpen(false);
+                    // setAddDialogOpen(false);
 
                     const itemName = getItemName(newProduction);
 
@@ -3277,8 +3091,8 @@ const ProductionList = () => {
                         productionId: newProduction?.id,
                         entityName: itemName,
                     });
-                    await syncProductions();
-                    await refreshProductions();
+
+                    await syncAndRefresh();
                 }}
             />
 
@@ -3287,11 +3101,7 @@ const ProductionList = () => {
                 open={bulkAddDialogOpen}
                 closeDialog={() => setBulkAddDialogOpen(false)}
                 onSuccess={async (newProductions) => {
-                    // setBulkAddDialogOpen(false);
-
-                    const records = Array.isArray(newProductions)
-                        ? newProductions
-                        : [];
+                    const records = Array.isArray(newProductions) ? newProductions : [];
 
                     for (const production of records) {
                         const itemName = getItemName(production);
@@ -3305,8 +3115,7 @@ const ProductionList = () => {
                         });
                     }
 
-                    await syncProductions();
-                    await refreshProductions();
+                    await syncAndRefresh();
                 }}
             />
 
@@ -3330,20 +3139,17 @@ const ProductionList = () => {
                     setSelectedProduction(null);
                 }}
                 onSuccess={async (updatedProduction) => {
-                    const itemName = getItemName(
-                        updatedProduction || selectedProduction,
-                    );
+                    const itemName = getItemName(updatedProduction || selectedProduction);
 
                     await createProductionNotification({
                         action: "updated",
                         title: "Production Updated",
                         message: `Production record for ${itemName} has been updated.`,
-                        productionId:
-                            updatedProduction?.id || selectedProduction?.id,
+                        productionId: updatedProduction?.id || selectedProduction?.id,
                         entityName: itemName,
                     });
-                    await syncProductions();
-                    await refreshProductions();
+
+                    await syncAndRefresh();
                 }}
             />
 
@@ -3527,7 +3333,7 @@ const ProductionList = () => {
                                         <div className="flex flex-wrap gap-2">
                                             {selectedRecipientEmails.map((email) => {
                                                 const person = staffList.find(
-                                                    (staff) => staff.email === email,
+                                                    (staffMember) => staffMember.email === email,
                                                 );
 
                                                 return (
@@ -3741,16 +3547,14 @@ const ProductionList = () => {
                     </form>
                 </DialogContent>
             </Dialog>
-            {/* REPORT TEMPLATE DIALOG */}
 
+            {/* REPORT TEMPLATE DIALOG */}
             <ReportTemplateDialog
                 open={reportDialogOpen}
                 onOpenChange={(open) => {
                     setReportDialogOpen(open);
 
-                    if (!open) {
-                        setReportDraftFilters(null);
-                    }
+                    if (!open) setReportDraftFilters(null);
                 }}
                 moduleName="Production Data"
                 isProduction={true}

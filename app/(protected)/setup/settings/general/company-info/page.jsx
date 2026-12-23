@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef } from "react";
 import { RiCheckboxCircleFill, RiErrorWarningFill } from "@remixicon/react";
-import { LoaderCircleIcon, Plus, Minus } from "lucide-react";
+import { LoaderCircleIcon, Plus, Minus, X } from "lucide-react";
 import { toast } from "sonner";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Alert, AlertIcon, AlertTitle } from "@/components/ui/alert";
@@ -868,7 +868,7 @@ export default function CompanyInfoPage() {
                         })
                       }
                     >
-                      <Minus className="size-4" />
+                      <X className="size-4" />
                     </Button>
 
                     <Button
@@ -1033,7 +1033,7 @@ export default function CompanyInfoPage() {
                           title="Remove Email"
                           onClick={() => removeEmailRow(index)}
                         >
-                          <Minus className="size-4" />
+                          <X className="size-4" />
                         </Button>
 
                         {/* Add */}
@@ -1133,20 +1133,14 @@ export default function CompanyInfoPage() {
             <CompanyField label="Mobile Number">
               <div className="space-y-3">
                 <RadioGroup
-                  value={String(
-                    mobileNumbers.findIndex((item) => item.isDefault),
-                  )}
+                  value={String(mobileNumbers.findIndex((item) => item.isDefault))}
                   onValueChange={(value) =>
-                    setDefaultRow(
-                      setMobileNumbers,
-                      mobileNumbers,
-                      Number(value),
-                    )
+                    setDefaultRow(setMobileNumbers, mobileNumbers, Number(value))
                   }
                   className="space-y-2"
                 >
                   {mobileNumbers.map((item, index) => (
-                    <div key={index} className="flex items-center gap-2">
+                    <div key={index} className="flex items-center gap-2 w-full">
                       <SelectSearch
                         className="w-[200px] shrink-0"
                         value={item.countryCode}
@@ -1172,6 +1166,7 @@ export default function CompanyInfoPage() {
                         type="tel"
                         inputMode="numeric"
                         pattern="[0-9]*"
+                        className="min-w-0 flex-1"
                         value={item.number}
                         placeholder="Mobile Number"
                         onChange={(e) =>
@@ -1180,17 +1175,24 @@ export default function CompanyInfoPage() {
                             mobileNumbers,
                             index,
                             "number",
-                            e.target.value.replace(/\D/g, ""),
+                            e.target.value.replace(/\D/g, "")
                           )
                         }
                       />
 
-                      <RadioGroupItem
-                        value={String(index)}
-                        id={`company-mobile-${index}`}
-                      />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <RadioGroupItem
+                          value={String(index)}
+                          id={`company-mobile-${index}`}
+                        />
+                        <Label
+                          htmlFor={`company-mobile-${index}`}
+                          className="cursor-pointer text-xs font-medium whitespace-nowrap"
+                        >
+                          Default
+                        </Label>
+                      </div>
 
-                      {/* Remove Mobile */}
                       <Button
                         type="button"
                         variant="destructive"
@@ -1202,14 +1204,13 @@ export default function CompanyInfoPage() {
                             setMobileNumbers,
                             mobileNumbers,
                             index,
-                            { countryCode: "+91", number: "", isDefault: true },
+                            { countryCode: "+91", number: "", isDefault: true }
                           )
                         }
                       >
-                        <Minus className="size-4" />
+                        <X className="size-4" />
                       </Button>
 
-                      {/* Add Mobile */}
                       <Button
                         type="button"
                         variant="outline"
@@ -1233,111 +1234,119 @@ export default function CompanyInfoPage() {
             </CompanyField>
 
             {/* WhatsApp Numbers */}
-            <CompanyField label="WhatsApp Number" >
-              <div className="flex gap-2 space-y-3 w-full">
+            <CompanyField label="WhatsApp Number">
+              <div className="flex flex-col gap-3 w-full">
+                  <RadioGroup
+                    value={String(
+                      whatsappNumbers.findIndex((item) => item.isDefault)
+                    )}
+                    onValueChange={(value) =>
+                      setDefaultRow(
+                        setWhatsappNumbers,
+                        whatsappNumbers,
+                        Number(value)
+                      )
+                    }
+                    className="space-y-2 w-full"
+                  >
+                    {whatsappNumbers.map((item, index) => (
+                      <div key={index} className="flex items-center gap-2 w-full">
+                        <SelectSearch
+                          className="w-[200px] shrink-0"
+                          value={item.countryCode}
+                          onValueChange={(value) =>
+                            updateRow(
+                              setWhatsappNumbers,
+                              whatsappNumbers,
+                              index,
+                              "countryCode",
+                              value
+                            )
+                          }
+                          options={countries
+                            .filter((country) => country.phoneCode)
+                            .map((country) => ({
+                              label: `${country.phoneCode} (${country.name})`,
+                              value: String(country.phoneCode),
+                            }))}
+                          placeholder="Select Code"
+                        />
 
-                <RadioGroup
-                  value={String(
-                    whatsappNumbers.findIndex((item) => item.isDefault),
-                  )}
-                  onValueChange={(value) =>
-                    setDefaultRow(
-                      setWhatsappNumbers,
-                      whatsappNumbers,
-                      Number(value),
-                    )
-                  }
-                  className="space-y-2"
-                >
-                  {whatsappNumbers.map((item, index) => (
-                    <div key={index} className="flex items-center gap-2 w-full">
-                      <SelectSearch
-                        className="w-[200px] shrink-0"
-                        value={item.countryCode}
-                        onValueChange={(value) =>
-                          updateRow(
-                            setWhatsappNumbers,
-                            whatsappNumbers,
-                            index,
-                            "countryCode",
-                            value
-                          )
-                        }
-                        options={countries
-                          .filter((country) => country.phoneCode)
-                          .map((country) => ({
-                            label: `${country.phoneCode} (${country.name})`,
-                            value: String(country.phoneCode),
-                          }))}
-                        placeholder="Select Code"
-                      />
+                        <Input
+                          type="tel"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          className="min-w-0 flex-1"
+                          value={item.number}
+                          placeholder="WhatsApp Number"
+                          onChange={(e) =>
+                            updateRow(
+                              setWhatsappNumbers,
+                              whatsappNumbers,
+                              index,
+                              "number",
+                              e.target.value.replace(/\D/g, "")
+                            )
+                          }
+                        />
 
-                      <Input
-                        type="tel"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        className="min-w-0 flex-1"
-                        value={item.number}
-                        placeholder="WhatsApp Number"
-                        onChange={(e) =>
-                          updateRow(
-                            setWhatsappNumbers,
-                            whatsappNumbers,
-                            index,
-                            "number",
-                            e.target.value.replace(/\D/g, ""),
-                          )
-                        }
-                      />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <RadioGroupItem
+                            value={String(index)}
+                            id={`company-whatsapp-${index}`}
+                          />
+                          <Label
+                            htmlFor={`company-whatsapp-${index}`}
+                            className="cursor-pointer text-xs font-medium whitespace-nowrap"
+                          >
+                            Default
+                          </Label>
+                        </div>
 
-                      <RadioGroupItem
-                        value={String(index)}
-                        id={`company-whatsapp-${index}`}
-                        className="shrink-0"
-                      />
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="icon"
+                          className="size-9 shrink-0"
+                          title="Remove WhatsApp Number"
+                          onClick={() =>
+                            removeDefaultRow(
+                              setWhatsappNumbers,
+                              whatsappNumbers,
+                              index,
+                              {
+                                countryCode: "+91",
+                                number: "",
+                                isDefault: true,
+                              }
+                            )
+                          }
+                        >
+                          <X className="size-4" />
+                        </Button>
 
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="icon"
-                        className="size-9 shrink-0"
-                        title="Remove WhatsApp Number"
-                        onClick={() =>
-                          removeDefaultRow(
-                            setWhatsappNumbers,
-                            whatsappNumbers,
-                            index,
-                            {
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="size-9 shrink-0"
+                          title="Add WhatsApp Number"
+                          onClick={() =>
+                            addRow(setWhatsappNumbers, whatsappNumbers, {
                               countryCode: "+91",
                               number: "",
-                              isDefault: true,
-                            },
-                          )
-                        }
-                      >
-                        <Minus className="size-4" />
-                      </Button>
+                              isDefault: false,
+                            })
+                          }
+                        >
+                          <Plus className="size-4" />
+                        </Button>
+                      </div>
+                    ))}
+                  </RadioGroup>
 
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        className="size-9 shrink-0"
-                        title="Add WhatsApp Number"
-                        onClick={() =>
-                          addRow(setWhatsappNumbers, whatsappNumbers, {
-                            countryCode: "+91",
-                            number: "",
-                            isDefault: false,
-                          })
-                        }
-                      >
-                        <Plus className="size-4" />
-                      </Button>
-                    </div>
-                  ))}
-                </RadioGroup>
-                <div className="flex items-center gap-2 whitespace-nowrap">
+                {/* Same as Mobile - Next Row */}
+                <div className="flex items-center gap-2">
                   <Checkbox
                     id="whatsapp-same-as-mobile"
                     checked={whatsappSameAsMobile}
@@ -1349,12 +1358,13 @@ export default function CompanyInfoPage() {
                         setWhatsappNumbers(
                           mobileNumbers.map((item) => ({
                             ...item,
-                            isDefault: item.isDefault,
+                            isDefault: Boolean(item.isDefault),
                           }))
                         );
                       }
                     }}
                   />
+
                   <Label
                     htmlFor="whatsapp-same-as-mobile"
                     className="cursor-pointer text-sm"

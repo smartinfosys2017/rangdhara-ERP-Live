@@ -15,7 +15,7 @@ const MegaMenuFooter = () => {
       </div>
       <Button variant="mono" asChild>
         <a
-          href="https://keenthemes.com/metronic"
+          href="/"
           target="_blank"
           rel="noopener noreferrer">
 

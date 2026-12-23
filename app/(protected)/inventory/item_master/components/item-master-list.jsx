@@ -7,8 +7,6 @@ import * as XLSX from "xlsx";
 import {
   Bookmark,
   BookmarkPlus,
-  Check,
-  Star,
   CheckCircle,
   Copy,
   Ellipsis,
@@ -215,6 +213,41 @@ const formatCustomFieldValue = (value) => {
 
   return String(value);
 };
+
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter((item) => item && item !== "all");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "all") return [];
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "all");
+  }
+  return [];
+};
+
+const appendMultiParam = (params, key, values) => {
+  normalizeMultiValues(values).forEach((value) => {
+    params.append(key, value);
+  });
+};
+
+const escapeHtmlValue = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (char) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[char],
+  );
+
 export default function ItemMasterList() {
   const queryClient = useQueryClient();
   const { data: session } = useSession();
@@ -238,6 +271,8 @@ export default function ItemMasterList() {
 
   // SEARCH AND FILTERS
   const [columnVisibility, setColumnVisibility] = useState({});
+  const visibleColumnIdsRef = useRef([]);
+  const columnLabelsRef = useRef({});
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -246,8 +281,8 @@ export default function ItemMasterList() {
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
 
-  const [createdBy, setCreatedBy] = useState("");
-  const [updatedBy, setUpdatedBy] = useState("");
+  const [createdBy, setCreatedBy] = useState([]);
+  const [updatedBy, setUpdatedBy] = useState([]);
   const [restockLevelMin, setRestockLevelMin] = useState("");
   const [restockLevelMax, setRestockLevelMax] = useState("");
 
@@ -428,7 +463,7 @@ export default function ItemMasterList() {
   useEffect(() => {
     const loadUnits = async () => {
       try {
-        const response = await apiFetch("/api/inventory/unit?limit=10000");
+        const response = await apiFetch("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active");
         const result = await response.json();
 
         if (!response.ok || !result.success) {
@@ -468,13 +503,8 @@ export default function ItemMasterList() {
       }
 
       // Created By / Updated By
-      if (createdBy.trim()) {
-        params.set("createdBy", createdBy.trim());
-      }
-
-      if (updatedBy.trim()) {
-        params.set("updatedBy", updatedBy.trim());
-      }
+      appendMultiParam(params, "createdBy", createdBy);
+      appendMultiParam(params, "updatedBy", updatedBy);
 
       // Restock Level Range
       if (restockLevelMin !== "") {
@@ -597,7 +627,9 @@ export default function ItemMasterList() {
 
       return result.data || [];
     },
-    enabled: Boolean(reportDialogOpen || createdBy || updatedBy),
+    enabled: Boolean(
+      reportDialogOpen || createdBy.length > 0 || updatedBy.length > 0,
+    ),
     staleTime: 60000,
   });
 
@@ -687,111 +719,102 @@ export default function ItemMasterList() {
     [getUnitName],
   );
 
-  const buildItemMasterExcel = useCallback((items) => {
-    const rows = items.map((item) => ({
-      ID: item.id || "",
-      "Item Name": item.ItemName || "-",
-      SKU: item.SKU || "-",
-      Barcode: item.Barcode || "-",
-      "Unit":
-        item.UnitName || item.unitName || "-",
-      "Display Unit": getDisplayUnitName(item.DisplayUnitids),
-      "Item Group": item.GroupName || "-",
-      "Opening Balance": item.openingBalance ?? 0,
-      Warehouse: item.WarehouseName || "-",
-      Machine: item.MachineName || "-",
-      "Item Condition": item.ItemConditionName || "-",
-      "Brand / Manufacturer": getBrandNames(item),
-      "Brand Wise Restock Level": getBrandRestockLevels(item),
-      "Restock Level Type": item.RestockLevelType || "-",
-      "Applicable for Restock": getYesNo(
-        item.ApplicableForRelocateLevel,
-      ),
-      "Item Restock Level": item.ApplicableForRelocateLevel
-        ? item.RelocateLevel || "-"
-        : "-",
-      "Rate (₹)": item.rather ?? "-",
-      "Tax 1": item.Tax1 ?? "-",
-      "Tax 2": item.Tax2 ?? "-",
-      Description: item.Description || "-",
-      "Is Default": getYesNo(item.isDefault),
-      Status: item.status ? "Active" : "Inactive",
-      "Created By": item.createdByName || item.createby || "-",
-      "Created Date": formatDate(item.createdAt),
-      "Updated By": item.updatedByName || item.updateby || "-",
-      "Updated Date": formatDate(item.updatedAt),
-    }));
-
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-
-    worksheet["!cols"] = [
-      { wch: 15 }, // ID
-      { wch: 28 }, // Item Name
-      { wch: 18 }, // SKU
-      { wch: 18 }, // Barcode
-      { wch: 22 }, // Unit
-      { wch: 30 }, // Display Unit
-      { wch: 24 }, // Item Group
-      { wch: 18 }, // Opening Balance
-      { wch: 22 }, // Warehouse
-      { wch: 22 }, // Machine
-      { wch: 22 }, // Item Condition
-      { wch: 30 }, // Brand
-      { wch: 35 }, // Brand Restock
-      { wch: 22 }, // Restock Type
-      { wch: 22 }, // Applicable
-      { wch: 20 }, // Restock Level
-      { wch: 15 }, // Rate
-      { wch: 12 }, // Tax 1
-      { wch: 12 }, // Tax 2
-      { wch: 40 }, // Description
-      { wch: 14 }, // Default
-      { wch: 14 }, // Status
-      { wch: 24 }, // Created By
-      { wch: 22 }, // Created Date
-      { wch: 24 }, // Updated By
-      { wch: 22 }, // Updated Date
-    ];
-
-    const workbook = XLSX.utils.book_new();
-
-    XLSX.utils.book_append_sheet(
-      workbook,
-      worksheet,
-      "Item Masters",
-    );
-
-    return workbook;
-  }, [getDisplayUnitName]);
-
-
-  const handleExportExcel = useCallback(async () => {
-    if (!unitsLoaded) {
-      showErrorToast("Please wait. Units are still loading.");
-      return;
-    }
-    try {
-      toast.loading("Preparing Excel export...", { id: "item-master-export" });
-
-      const items = await getItemMasterReportRows();
-
-      if (!items.length) {
-        toast.dismiss("item-master-export");
-        showErrorToast("No items to export");
-        return;
+  const getItemMasterColumnValue = useCallback(
+    (item, columnId) => {
+      if (columnId.startsWith("customFields.")) {
+        const key = columnId.slice("customFields.".length);
+        const customFields = parseCustomFields(item.customFields);
+        return formatCustomFieldValue(customFields[key]);
       }
 
-      XLSX.writeFile(buildItemMasterExcel(items), "item-master.xlsx");
+      switch (columnId) {
+        case "id":
+          return item.id || "";
+        case "ItemName":
+          return item.ItemName || "-";
+        case "SKU":
+          return item.SKU || "-";
+        case "Barcode":
+          return item.Barcode || "-";
+        case "UnitName":
+          return item.UnitName || item.unitName || "-";
+        case "DisplayUnitids":
+          return getDisplayUnitName(item.DisplayUnitids);
+        case "GroupName":
+          return item.GroupName || "-";
+        case "openingBalance":
+          return item.openingBalance ?? 0;
+        case "WarehouseName":
+          return item.WarehouseName || "-";
+        case "MachineName":
+          return item.MachineName || "-";
+        case "ItemConditionName":
+          return item.ItemConditionName || "-";
+        case "brands":
+          return getBrandNames(item);
+        case "brandRestockLevels":
+          return getBrandRestockLevels(item);
+        case "RestockLevelType":
+          return item.RestockLevelType || "-";
+        case "ApplicableForRelocateLevel":
+          return getYesNo(item.ApplicableForRelocateLevel);
+        case "RelocateLevel":
+          return item.ApplicableForRelocateLevel
+            ? item.RelocateLevel || "-"
+            : "-";
+        case "rather":
+          return item.rather ?? "-";
+        case "Tax1":
+          return item.Tax1 ?? "-";
+        case "Tax2":
+          return item.Tax2 ?? "-";
+        case "Description":
+          return item.Description || "-";
+        case "isDefault":
+          return getYesNo(item.isDefault);
+        case "status":
+          return item.status ? "Active" : "Inactive";
+        case "createby":
+        case "createdByName":
+          return item.createdByName || item.createby || "-";
+        case "createdAt":
+          return formatDate(item.createdAt);
+        case "updateby":
+        case "updatedByName":
+          return item.updatedByName || item.updateby || "-";
+        case "updatedAt":
+          return formatDate(item.updatedAt);
+        default:
+          return item?.[columnId] ?? "-";
+      }
+    },
+    [getDisplayUnitName],
+  );
 
-      toast.dismiss("item-master-export");
-      showSuccessToast(`${items.length} item(s) exported`);
-    } catch (error) {
-      console.error("ITEM EXPORT ERROR", error);
-      toast.dismiss("item-master-export");
-      showErrorToast(error.message || "Excel export failed");
-    }
-  }, [getItemMasterReportRows, buildItemMasterExcel]);
+  const buildItemMasterExcel = useCallback(
+    (items) => {
+      const reportColumns = visibleColumnIdsRef.current.map((id) => ({
+        id,
+        label: columnLabelsRef.current[id] || id,
+      }));
 
+      const headers = reportColumns.map((col) => col.label);
+      const rows = items.map((item) =>
+        reportColumns.map((col) => getItemMasterColumnValue(item, col.id)),
+      );
+
+      const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+      worksheet["!cols"] = reportColumns.map((col) => ({
+        wch: Math.min(Math.max(String(col.label).length + 4, 16), 45),
+      }));
+
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Item Masters");
+
+      return workbook;
+    },
+    [getItemMasterColumnValue],
+  );
 
   const handlePrintItemMasters = useCallback(async () => {
     if (!unitsLoaded) {
@@ -818,89 +841,34 @@ export default function ItemMasterList() {
         return;
       }
 
-      const escapeHtml = (value) =>
-        String(value ?? "").replace(
-          /[&<>"']/g,
-          (char) =>
-            ({
-              "&": "&amp;",
-              "<": "&lt;",
-              ">": "&gt;",
-              '"': "&quot;",
-              "'": "&#39;",
-            })[char],
-        );
+      const reportColumns = visibleColumnIdsRef.current.map((id) => ({
+        id,
+        label: columnLabelsRef.current[id] || id,
+      }));
+
+      if (!reportColumns.length) {
+        printWindow.close();
+        showErrorToast("Please select at least one visible column to print");
+        return;
+      }
+
+      const headerHtml = reportColumns
+        .map((col) => `<th>${escapeHtmlValue(col.label)}</th>`)
+        .join("");
 
       const rows = items
         .map(
           (item) => `
           <tr>
-            <td>${escapeHtml(item.id)}</td>
-            <td>${escapeHtml(item.ItemName || "-")}</td>
-            <td>${escapeHtml(item.SKU || "-")}</td>
-            <td>${escapeHtml(item.Barcode || "-")}</td>
-            <td>${escapeHtml(item.UnitName || item.unitName || "-")}</td>
-            <td>${escapeHtml(getDisplayUnitName(item.DisplayUnitids))}</td>
-            <td>${escapeHtml(item.GroupName || "-")}</td>
-            <td>${escapeHtml(item.openingBalance ?? 0)}</td>
-            <td>${escapeHtml(item.WarehouseName || "-")}</td>
-            <td>${escapeHtml(item.MachineName || "-")}</td>
-            <td>${escapeHtml(item.ItemConditionName || "-")}</td>
-            <td>${escapeHtml(getBrandNames(item))}</td>
-            <td>${escapeHtml(getBrandRestockLevels(item))}</td>
-            <td>${escapeHtml(item.RestockLevelType || "-")}</td>
-            <td>${escapeHtml(getYesNo(item.ApplicableForRelocateLevel))}</td>
-            <td>${escapeHtml(
-            item.ApplicableForRelocateLevel
-              ? item.RelocateLevel || "-"
-              : "-",
-          )}</td>
-            <td>${escapeHtml(item.rather ?? "-")}</td>
-            <td>${escapeHtml(item.Tax1 ?? "-")}</td>
-            <td>${escapeHtml(item.Tax2 ?? "-")}</td>
-            <td>${escapeHtml(item.Description || "-")}</td>
-            <td>${escapeHtml(getYesNo(item.isDefault))}</td>
-            <td>${item.status ? "Active" : "Inactive"}</td>
-            <td>${escapeHtml(item.createdByName || item.createby || "-")}</td>
-            <td>${escapeHtml(formatDate(item.createdAt))}</td>
-            <td>${escapeHtml(item.updatedByName || item.updateby || "-")}</td>
-            <td>${escapeHtml(formatDate(item.updatedAt))}</td>
+            ${reportColumns
+              .map(
+                (col) =>
+                  `<td>${escapeHtmlValue(getItemMasterColumnValue(item, col.id))}</td>`,
+              )
+              .join("")}
           </tr>
         `,
         )
-        .join("");
-
-      const headers = [
-        "ID",
-        "Item Name",
-        "SKU",
-        "Barcode",
-        "Unit",
-        "Display Unit",
-        "Item Group",
-        "Opening Balance",
-        "Warehouse",
-        "Machine",
-        "Item Condition",
-        "Brand / Manufacturer",
-        "Brand Wise Restock Level",
-        "Restock Level Type",
-        "Applicable for Restock",
-        "Item Restock Level",
-        "Rate (₹)",
-        "Tax 1",
-        "Tax 2",
-        "Description",
-        "Is Default",
-        "Status",
-        "Created By",
-        "Created Date",
-        "Updated By",
-        "Updated Date",
-      ];
-
-      const headerHtml = headers
-        .map((header) => `<th>${escapeHtml(header)}</th>`)
         .join("");
 
       printWindow.document.open();
@@ -941,6 +909,7 @@ export default function ItemMasterList() {
               text-align: left;
               font-size: 10px;
               vertical-align: top;
+              overflow-wrap: anywhere;
             }
 
             th {
@@ -977,7 +946,7 @@ export default function ItemMasterList() {
           <h1>Item Master Report</h1>
 
           <p>
-            Generated: ${escapeHtml(new Date().toLocaleString())}
+            Generated: ${escapeHtmlValue(new Date().toLocaleString())}
           </p>
 
           <p>Total records: ${items.length}</p>
@@ -1008,7 +977,73 @@ export default function ItemMasterList() {
       console.error("ITEM PRINT ERROR", error);
       showErrorToast(error.message || "Unable to prepare print report");
     }
-  }, [getItemMasterReportRows, getDisplayUnitName]);
+  }, [getItemMasterReportRows, unitsLoaded, getItemMasterColumnValue]);
+
+  const handleExportFile = useCallback(
+    async (format = "xlsx") => {
+      const normalizedFormat = String(format || "xlsx").toLowerCase();
+
+      if (normalizedFormat === "pdf") {
+        await handlePrintItemMasters();
+        return;
+      }
+
+      if (!["csv", "xls", "xlsx"].includes(normalizedFormat)) {
+        showErrorToast("Unsupported export format");
+        return;
+      }
+
+      if (!unitsLoaded) {
+        showErrorToast("Please wait. Units are still loading.");
+        return;
+      }
+
+      try {
+        toast.loading("Preparing export...", { id: "item-master-export" });
+
+        const items = await getItemMasterReportRows();
+
+        if (!items.length) {
+          toast.dismiss("item-master-export");
+          showErrorToast("No items to export");
+          return;
+        }
+
+        if (!visibleColumnIdsRef.current.length) {
+          toast.dismiss("item-master-export");
+          showErrorToast("Please select at least one visible column to export");
+          return;
+        }
+
+        const date = new Date().toISOString().slice(0, 10);
+        XLSX.writeFile(
+          buildItemMasterExcel(items),
+          `item-master-${date}.${normalizedFormat}`,
+          {
+            bookType: normalizedFormat === "xls" ? "biff8" : normalizedFormat,
+          },
+        );
+
+        toast.dismiss("item-master-export");
+        showSuccessToast(`${items.length} item(s) exported`);
+      } catch (error) {
+        console.error("ITEM EXPORT ERROR", error);
+        toast.dismiss("item-master-export");
+        showErrorToast(error.message || "Export failed");
+      }
+    },
+    [
+      getItemMasterReportRows,
+      buildItemMasterExcel,
+      handlePrintItemMasters,
+      unitsLoaded,
+    ],
+  );
+
+  const handleExportExcel = useCallback(
+    () => handleExportFile("xlsx"),
+    [handleExportFile],
+  );
 
   // Clear selected rows when the result set or page changes.
   useEffect(() => {
@@ -1130,7 +1165,7 @@ export default function ItemMasterList() {
   const loadGroupNames = useCallback(async () => {
     try {
       const response = await apiFetch(
-        "/api/inventory/item-groups?limit=10000",
+        "/api/inventory/item-groups?limit=10000&sort=GroupName&dir=asc&status=active",
       );
 
       const result = await response.json().catch(() => ({}));
@@ -1543,26 +1578,52 @@ export default function ItemMasterList() {
     setEmailDialogOpen(true);
   }, []);
   useEffect(() => {
+    const handleItemMasterExport = (event) => {
+      const format = String(event.detail?.format || "").toLowerCase();
+      if (["pdf", "csv", "xls", "xlsx"].includes(format)) {
+        void handleExportFile(format);
+      }
+    };
+
+    window.addEventListener("export", handleItemMasterExport);
+
+    return () => {
+      window.removeEventListener("export", handleItemMasterExport);
+    };
+  }, [handleExportFile]);
+
+  useEffect(() => {
     const handleHeaderButtonClick = (event) => {
-      const button = event.target.closest("#Print, #Email, #Export");
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest(
+        "#Print, #Email, #Export, #ExportExcel, #ExportCSV, #ExportXLS, #ExportPDF",
+      );
 
       if (!button) return;
+      if (!window.location.pathname.includes("/item_master")) return;
 
       event.preventDefault();
 
       switch (button.id) {
         case "Print":
-          handlePrintItemMasters();
+          void handlePrintItemMasters();
           break;
-
         case "Email":
           handleOpenEmailDialog();
           break;
-
         case "Export":
-          handleExportExcel();
+        case "ExportExcel":
+          void handleExportExcel();
           break;
-
+        case "ExportCSV":
+          void handleExportFile("csv");
+          break;
+        case "ExportXLS":
+          void handleExportFile("xls");
+          break;
+        case "ExportPDF":
+          void handleExportFile("pdf");
+          break;
         default:
           break;
       }
@@ -1573,7 +1634,12 @@ export default function ItemMasterList() {
     return () => {
       document.removeEventListener("click", handleHeaderButtonClick);
     };
-  }, [handlePrintItemMasters, handleOpenEmailDialog, handleExportExcel]);
+  }, [
+    handlePrintItemMasters,
+    handleOpenEmailDialog,
+    handleExportExcel,
+    handleExportFile,
+  ]);
   const handleSendEmail = async () => {
     if (selectedRecipientEmails.length === 0) {
       showErrorToast("Please select at least one recipient.");
@@ -1597,6 +1663,8 @@ export default function ItemMasterList() {
           message: emailMessage.trim(),
           attachExcel,
           selectedIds,
+          visibleColumns: visibleColumnIdsRef.current,
+          columnLabels: columnLabelsRef.current,
           filters: {
             query: searchQuery,
             status: statusFilter,
@@ -1604,14 +1672,24 @@ export default function ItemMasterList() {
             createdTo,
             updatedFrom,
             updatedTo,
+            createdBy: normalizeMultiValues(createdBy),
+            updatedBy: normalizeMultiValues(updatedBy),
+            groupIds: selectedGroupIds,
+            applicableForRestockLevel: restockFilter,
+            restockLevelMin,
+            restockLevelMax,
+            closingBalanceFrom,
+            closingBalanceTo,
           },
         }),
       });
 
       const result = await response.json().catch(() => ({}));
 
-      if (!response.ok) {
-        throw new Error(result.error || "Failed to send email.");
+      if (!response.ok || result.success === false) {
+        throw new Error(
+          result.message || result.error || "Failed to send email.",
+        );
       }
 
       showSuccessToast(
@@ -1921,27 +1999,33 @@ export default function ItemMasterList() {
       },
       {
         accessorKey: "WarehouseName",
+        id: "WarehouseName",
         header: ({ column }) => (
-          <DataGridColumnHeader column={column} title="Warehouse" />
+          <DataGridColumnHeader column={column} title="Warehouse" visibility />
         ),
+        meta: { headerTitle: "Warehouse" },
         cell: ({ row }) => (
           <span>{row.original.WarehouseName || "-"}</span>
         ),
       },
       {
         accessorKey: "MachineName",
+        id: "MachineName",
         header: ({ column }) => (
-          <DataGridColumnHeader column={column} title="Machine" />
+          <DataGridColumnHeader column={column} title="Machine" visibility />
         ),
+        meta: { headerTitle: "Machine" },
         cell: ({ row }) => (
           <span>{row.original.MachineName || "-"}</span>
         ),
       },
       {
         accessorKey: "ItemConditionName",
+        id: "ItemConditionName",
         header: ({ column }) => (
-          <DataGridColumnHeader column={column} title="Item Condition" />
+          <DataGridColumnHeader column={column} title="Item Condition" visibility />
         ),
+        meta: { headerTitle: "Item Condition" },
         cell: ({ row }) => (
           <span>{row.original.ItemConditionName || "-"}</span>
         ),
@@ -1971,11 +2055,19 @@ export default function ItemMasterList() {
         header: ({ column }) => (
           <DataGridColumnHeader title="Brand Wise Restock Level" column={column} visibility />
         ),
-        cell: ({ row }) => (
-          <span className="block max-w-[360px] whitespace-normal">
-            {getBrandRestockLevels(row.original)}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const item = row.original;
+
+          const isBrandRestock =
+            item.ApplicableForRelocateLevel &&
+            getDisplayValue(item.RestockLevelType) === "BRAND";
+
+          return (
+            <span className="block max-w-[300px] whitespace-normal">
+              {isBrandRestock ? getBrandRestockLevels(item) : "-"}
+            </span>
+          );
+        },
         size: 320,
         enableSorting: false,
         enableHiding: true,
@@ -2196,7 +2288,7 @@ export default function ItemMasterList() {
         accessorKey: "createby",
         id: "createby",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Created By ID" column={column} visibility />
+          <DataGridColumnHeader title="Created By" column={column} visibility />
         ),
         cell: ({ row }) => (
           <span>{getDisplayValue(row.original.createdByName || row.original.createby)}</span>
@@ -2228,7 +2320,7 @@ export default function ItemMasterList() {
         accessorKey: "updateby",
         id: "updateby",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Updated By ID" column={column} visibility />
+          <DataGridColumnHeader title="Updated By" column={column} visibility />
         ),
         cell: ({ row }) => (
           <span>{getDisplayValue(row.original.updatedByName || row.original.updateby)}</span>
@@ -2310,6 +2402,11 @@ export default function ItemMasterList() {
       );
   }, [columns, columnVisibility]);
 
+  useEffect(() => {
+    visibleColumnIdsRef.current = visibleColumnIds;
+    columnLabelsRef.current = columnLabels;
+  }, [visibleColumnIds, columnLabels]);
+
   const applyReportTemplate = useCallback(
     (template, { silent = false } = {}) => {
       if (!template) return;
@@ -2324,8 +2421,8 @@ export default function ItemMasterList() {
       setCreatedTo(filters.createdTo || "");
       setUpdatedFrom(filters.updatedFrom || "");
       setUpdatedTo(filters.updatedTo || "");
-      setCreatedBy(filters.createdBy || "");
-      setUpdatedBy(filters.updatedBy || "");
+      setCreatedBy(normalizeMultiValues(filters.createdBy));
+      setUpdatedBy(normalizeMultiValues(filters.updatedBy));
       setSelectedGroupIds(
         Array.isArray(filters.groupIds) ? filters.groupIds : [],
       );
@@ -2406,10 +2503,10 @@ export default function ItemMasterList() {
         setUpdatedTo("");
         break;
       case "createdBy":
-        setCreatedBy("");
+        setCreatedBy([]);
         break;
       case "updatedBy":
-        setUpdatedBy("");
+        setUpdatedBy([]);
         break;
       case "groups":
         setSelectedGroupIds([]);
@@ -2498,17 +2595,19 @@ export default function ItemMasterList() {
       });
     }
 
-    if (createdBy) {
+    if (createdBy.length > 0) {
+      const names = createdBy.map((id) => filterUserLabels[String(id)] || id);
       badges.push({
         key: "createdBy",
-        label: `Created By: ${filterUserLabels[String(createdBy)] || createdBy}`,
+        label: `Created By: ${names.join(", ")}`,
       });
     }
 
-    if (updatedBy) {
+    if (updatedBy.length > 0) {
+      const names = updatedBy.map((id) => filterUserLabels[String(id)] || id);
       badges.push({
         key: "updatedBy",
-        label: `Updated By: ${filterUserLabels[String(updatedBy)] || updatedBy}`,
+        label: `Updated By: ${names.join(", ")}`,
       });
     }
 
@@ -2540,8 +2639,8 @@ export default function ItemMasterList() {
     setCreatedTo("");
     setUpdatedFrom("");
     setUpdatedTo("");
-    setCreatedBy("");
-    setUpdatedBy("");
+    setCreatedBy([]);
+    setUpdatedBy([]);
     setSelectedGroupIds([]);
     setRestockFilter("all");
     setRestockLevelMin("");
@@ -2617,8 +2716,8 @@ export default function ItemMasterList() {
       createdTo: createdTo || "",
       updatedFrom: updatedFrom || "",
       updatedTo: updatedTo || "",
-      createdBy: createdBy || "",
-      updatedBy: updatedBy || "",
+      createdBy: normalizeMultiValues(createdBy),
+      updatedBy: normalizeMultiValues(updatedBy),
       groupIds: selectedGroupIds,
       restockFilter: restockFilter || "all",
       restockLevelMin,
@@ -2649,9 +2748,10 @@ export default function ItemMasterList() {
     data: itemMasters,
     pageCount: Math.ceil(totalRecords / pagination.pageSize),
     getRowId: (row) => String(row.id),
-    state: { pagination, sorting },
+    state: { pagination, sorting, columnVisibility },
     onPaginationChange: setPagination,
     onSortingChange: setSorting,
+    onColumnVisibilityChange: setColumnVisibility,
     getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
     manualSorting: true,
@@ -2686,13 +2786,13 @@ export default function ItemMasterList() {
       !!createdTo ||
       !!updatedFrom ||
       !!updatedTo ||
-      !!createdBy ||
-      !!updatedBy ||
+      createdBy.length > 0 ||
+      updatedBy.length > 0 ||
       restockLevelMin !== "" ||
       restockLevelMax !== "" ||
       closingBalanceFrom !== "" ||
-      closingBalanceTo !== ""
-    selectedGroupIds.length > 0 ||
+      closingBalanceTo !== "" ||
+      selectedGroupIds.length > 0 ||
       restockFilter !== "all";
 
     return (

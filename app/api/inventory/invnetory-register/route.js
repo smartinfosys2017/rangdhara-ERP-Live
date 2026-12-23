@@ -364,26 +364,56 @@ export async function GET(request) {
       );
 
       // ===============================================
-      // STAFF
+      // USERS / STAFF
       // ===============================================
 
-      const [addedBy, lastUpdatedBy] = await Promise.all([
-        latestIssueReceipt?.Issue_by
-          ? prisma.StaffUser.findFirst({
-            where: {
-              id: latestIssueReceipt.Issue_by,
-            },
-          })
-          : null,
+      const [createdByUser, updatedByUser, addedByStaff, lastUpdatedByStaff] =
+        await Promise.all([
+          itemMaster.createby
+            ? prisma.user.findFirst({
+                where: { id: String(itemMaster.createby).trim() },
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  name: true,
+                  email: true,
+                },
+              })
+            : null,
 
-        latestIssueReceipt?.RecivedBy
-          ? prisma.StaffUser.findFirst({
-            where: {
-              id: latestIssueReceipt.RecivedBy,
-            },
-          })
-          : null,
-      ]);
+          itemMaster.updateby
+            ? prisma.user.findFirst({
+                where: { id: String(itemMaster.updateby).trim() },
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  name: true,
+                  email: true,
+                },
+              })
+            : null,
+
+          latestIssueReceipt?.Issue_by
+            ? prisma.StaffUser.findFirst({
+                where: {
+                  id: latestIssueReceipt.Issue_by,
+                },
+              })
+            : null,
+
+          latestIssueReceipt?.RecivedBy
+            ? prisma.StaffUser.findFirst({
+                where: {
+                  id: latestIssueReceipt.RecivedBy,
+                },
+              })
+            : null,
+        ]);
+
+      const addedBy = createdByUser || addedByStaff;
+      const lastUpdatedBy = updatedByUser || lastUpdatedByStaff;
 
       // ===============================================
       // LOCATION / MACHINE LOOKUPS
@@ -607,10 +637,25 @@ export async function GET(request) {
       "itemId",
     );
 
+    const unitIds = getRegisterParamList(
+      searchParams,
+      "unitId",
+    );
+
     const itemTypeIds = getRegisterParamList(
       searchParams,
       "itemTypeId",
     );
+
+    const createdByIds = getRegisterParamList(
+      searchParams,
+      "createdBy",
+    ).filter((value) => value.toLowerCase() !== "all");
+
+    const updatedByIds = getRegisterParamList(
+      searchParams,
+      "updatedBy",
+    ).filter((value) => value.toLowerCase() !== "all");
 
     const addedRange = buildRegisterDateRange(
       searchParams.get("addedFrom"),
@@ -659,11 +704,31 @@ export async function GET(request) {
           }
           : {}),
 
+        ...(unitIds.length
+          ? {
+            Unitid: {
+              in: unitIds,
+            },
+          }
+          : {}),
+
         ...(addedRange.range
           ? {
             createdAt: addedRange.range,
           }
           : {}),
+
+        ...(createdByIds.length === 1
+          ? { createby: createdByIds[0] }
+          : createdByIds.length > 1
+            ? { createby: { in: createdByIds } }
+            : {}),
+
+        ...(updatedByIds.length === 1
+          ? { updateby: updatedByIds[0] }
+          : updatedByIds.length > 1
+            ? { updateby: { in: updatedByIds } }
+            : {}),
       },
 
       orderBy: {
@@ -690,11 +755,21 @@ export async function GET(request) {
     // RELATED DATA
     // =================================================
 
+    const itemUserIds = [
+      ...new Set(
+        itemMasters
+          .flatMap((item) => [item.createby, item.updateby])
+          .filter(Boolean)
+          .map((id) => String(id).trim()),
+      ),
+    ];
+
     const [
       itemGroups,
       units,
       issueReceipts,
       staffUsers,
+      itemUsers,
       stockBalances,
     ] = await Promise.all([
       prisma.itemGroup.findMany({
@@ -722,6 +797,23 @@ export async function GET(request) {
       }),
 
       prisma.StaffUser.findMany(),
+
+      itemUserIds.length
+        ? prisma.user.findMany({
+            where: {
+              id: {
+                in: itemUserIds,
+              },
+            },
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              name: true,
+              email: true,
+            },
+          })
+        : [],
 
       prisma.inventoryStockBalance.findMany({
         where: {
@@ -774,10 +866,33 @@ export async function GET(request) {
 
     const staffMap = new Map(
       staffUsers.map((user) => [
-        String(user.id),
+        String(user.id).trim(),
         getStaffName(user),
       ]),
     );
+
+    const userMap = new Map(
+      itemUsers.map((user) => [
+        String(user.id).trim(),
+        getStaffName(user),
+      ]),
+    );
+
+    const resolveActorName = (primaryId, fallbackId) => {
+      if (primaryId) {
+        const key = String(primaryId).trim();
+        const found = userMap.get(key) || staffMap.get(key);
+        if (found && found !== "-") return found;
+      }
+
+      if (fallbackId) {
+        const key = String(fallbackId).trim();
+        const found = staffMap.get(key) || userMap.get(key);
+        if (found && found !== "-") return found;
+      }
+
+      return "-";
+    };
 
     // =================================================
     // LATEST RECEIPT + ITEM TYPES
@@ -924,13 +1039,15 @@ export async function GET(request) {
           item.updatedAt ??
           null,
 
-        AddedBy: latestReceipt?.Issue_by
-          ? staffMap.get(String(latestReceipt.Issue_by)) || "-"
-          : "-",
+        AddedBy: resolveActorName(
+          item.createby,
+          latestReceipt?.Issue_by,
+        ),
 
-        LastUpdatedBy: latestReceipt?.RecivedBy
-          ? staffMap.get(String(latestReceipt.RecivedBy)) || "-"
-          : "-",
+        LastUpdatedBy: resolveActorName(
+          item.updateby,
+          latestReceipt?.RecivedBy,
+        ),
 
         latestIssueReceipt: latestReceipt || null,
       };

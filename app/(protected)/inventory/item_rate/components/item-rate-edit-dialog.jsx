@@ -371,10 +371,10 @@ export default function ItemRateEditDialog({
       setDropdownLoading(true);
 
       const endpoints = [
-        "/api/inventory/item-groups?limit=100&status=active",
-        "/api/inventory/item-master?limit=100&status=active",
-        "/api/inventory/unit?limit=100",
-        "/api/inventory/product-type?limit=100&status=active",
+        "/api/inventory/item-groups?limit=1000&sort=GroupName&dir=asc&status=active",
+        "/api/inventory/item-master?limit=1000&sort=ItemName&dir=asc",
+        "/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active",
+        "/api/inventory/product-type?limit=10000&sort=ProductType&dir=asc&status=active",
       ];
 
       const responses = await Promise.all(

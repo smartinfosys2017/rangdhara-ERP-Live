@@ -213,6 +213,41 @@ const formatCustomFieldValue = (value) => {
 
   return String(value);
 };
+
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter((item) => item && item !== "all");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "all") return [];
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "all");
+  }
+  return [];
+};
+
+const appendMultiParam = (params, key, values) => {
+  normalizeMultiValues(values).forEach((value) => {
+    params.append(key, value);
+  });
+};
+
+const escapeHtmlValue = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (char) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[char],
+  );
+
 const TransactionTypeList = () => {
   const queryClient = useQueryClient();
   const { data: session } = useSession();
@@ -233,6 +268,8 @@ const TransactionTypeList = () => {
 
   const [sorting, setSorting] = useState([{ id: "TransactionType", asc: true }]);
   const [columnVisibility, setColumnVisibility] = useState({});
+  const visibleColumnIdsRef = useRef([]);
+  const columnLabelsRef = useRef({});
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -240,8 +277,8 @@ const TransactionTypeList = () => {
   const [createdTo, setCreatedTo] = useState("");
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
-  const [createdByFilter, setCreatedByFilter] = useState("");
-  const [updatedByFilter, setUpdatedByFilter] = useState("");
+  const [createdByFilter, setCreatedByFilter] = useState([]);
+  const [updatedByFilter, setUpdatedByFilter] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkLoading, setBulkLoading] = useState(false);
   // Right-click row context menu
@@ -399,11 +436,12 @@ const TransactionTypeList = () => {
       createdTo: createdTo || "",
       updatedFrom: updatedFrom || "",
       updatedTo: updatedTo || "",
-      createdBy: createdByFilter || "",
-      updatedBy: updatedByFilter || "",
       sort: sorting?.[0]?.id || "createdAt",
       dir: sorting?.[0]?.desc ? "desc" : "asc",
     });
+
+    appendMultiParam(params, "createdBy", createdByFilter);
+    appendMultiParam(params, "updatedBy", updatedByFilter);
 
     const response = await apiFetch(
       `/api/inventory/transaction-type?${params.toString()}`,
@@ -457,10 +495,10 @@ const TransactionTypeList = () => {
 
   const { data: reportTemplatesData, isLoading: reportTemplatesLoading } =
     useQuery({
-      queryKey: ["report-templates", "Warehouse"],
+      queryKey: ["report-templates", "Transaction Type"],
       queryFn: async () => {
         const response = await apiFetch(
-          "/api/inventory/report?moduleName=Warehouse",
+          "/api/inventory/report?moduleName=Transaction Type",
         );
         const result = await response.json();
 
@@ -493,7 +531,9 @@ const TransactionTypeList = () => {
       return result.data || [];
     },
     enabled: Boolean(
-      reportDialogOpen || createdByFilter || updatedByFilter,
+      reportDialogOpen ||
+        createdByFilter.length > 0 ||
+        updatedByFilter.length > 0,
     ),
     staleTime: 60000,
   });
@@ -784,85 +824,86 @@ const TransactionTypeList = () => {
     syncInventoryTransactionType,
   ]);
 
-  const exportToExcel = useCallback(async () => {
-    try {
-      const params = new URLSearchParams({
-        query: searchQuery,
-        status: statusFilter,
-        createdFrom,
-        createdTo,
-        updatedFrom,
-        updatedTo,
-        createdBy: createdByFilter,
-        updatedBy: updatedByFilter,
-        sort: sorting?.[0]?.id || "createdAt",
-        dir: sorting?.[0]?.desc ? "desc" : "asc",
-        export: "1",
-      });
-
-      const response = await apiFetch(
-        `/api/inventory/transaction-type?${params.toString()}`,
-      );
-
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.message || "Export failed");
-      }
-
-      const rows = result.data || [];
-
-      const headers = [
-        "ID",
-        "Transaction Type",
-        "Description",
-        "Effect",
-        "Status",
-        "Default",
-        "Created Date",
-        "Created By",
-        "Updated Date",
-        "Updated By",
-      ];
-
-      const escapeCsv = (value) =>
-        `"${String(value ?? "").replace(/"/g, '""')}"`;
-
-      const csv = [
-        headers,
-        ...rows.map((item) => [
-          item.id,
-          item.TransactionType,
-          item.Description,
-          item.EffectOnTransaction,
-          item.status ? "Active" : "Inactive",
-          item.isDefault ? "Yes" : "No",
-          item.createdAt,
-          item.createdByName || "-",
-          item.updatedAt,
-          item.updatedByName || "-",
-        ]),
-      ]
-        .map((row) => row.map(escapeCsv).join(","))
-        .join("\r\n");
-
-      const blob = new Blob(["\uFEFF", csv], {
-        type: "text/csv;charset=utf-8;",
-      });
-
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-
-      anchor.href = url;
-      anchor.download = "transaction-types.csv";
-      anchor.click();
-
-      URL.revokeObjectURL(url);
-
-      showSuccessToast(`Exported ${rows.length} transaction type(s)`);
-    } catch (error) {
-      showErrorToast(error.message || "Export failed");
+  const getTransactionTypeColumnValue = useCallback((item, columnId) => {
+    if (columnId.startsWith("customFields.")) {
+      const key = columnId.slice("customFields.".length);
+      const customFields = parseCustomFields(item.customFields);
+      return formatCustomFieldValue(customFields[key]);
     }
+
+    const isActive =
+      item?.status === true ||
+      item?.status === 1 ||
+      item?.status === "1" ||
+      item?.status === "true";
+
+    const isDefaultVal =
+      item?.isDefault === true ||
+      item?.isDefault === 1 ||
+      item?.isDefault === "1" ||
+      item?.isDefault === "true";
+
+    const formatReportDate = (value) => {
+      if (!value) return "-";
+      const date = new Date(value);
+      return Number.isNaN(date.getTime())
+        ? "-"
+        : date.toLocaleDateString("en-IN");
+    };
+
+    switch (columnId) {
+      case "id":
+        return item.id || "-";
+      case "TransactionType":
+        return item.TransactionType || "-";
+      case "Description":
+        return item.Description || "-";
+      case "EffectOnTransaction":
+        return item.EffectOnTransaction || "-";
+      case "status":
+        return isActive ? "Active" : "Inactive";
+      case "isDefault":
+        return isDefaultVal ? "Yes" : "No";
+      case "createdAt":
+        return formatReportDate(item.createdAt);
+      case "createdByName":
+        return item.createdByName || "-";
+      case "updatedAt":
+        return formatReportDate(item.updatedAt);
+      case "updatedByName":
+        return item.updatedByName || "-";
+      default:
+        return item?.[columnId] ?? "-";
+    }
+  }, []);
+
+  const fetchTransactionTypeReportRows = useCallback(async () => {
+    const params = new URLSearchParams({
+      query: searchQuery || "",
+      status: statusFilter || "all",
+      createdFrom: createdFrom || "",
+      createdTo: createdTo || "",
+      updatedFrom: updatedFrom || "",
+      updatedTo: updatedTo || "",
+      sort: sorting?.[0]?.id || "createdAt",
+      dir: sorting?.[0]?.desc ? "desc" : "asc",
+      export: "1",
+    });
+
+    appendMultiParam(params, "createdBy", createdByFilter);
+    appendMultiParam(params, "updatedBy", updatedByFilter);
+
+    const response = await apiFetch(
+      `/api/inventory/transaction-type?${params.toString()}`,
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.message || "Export failed");
+    }
+
+    return result.data || [];
   }, [
     searchQuery,
     statusFilter,
@@ -876,7 +917,6 @@ const TransactionTypeList = () => {
   ]);
 
   const printToReport = useCallback(async () => {
-    // Open the print window before awaiting the API request.
     const printWindow = window.open("", "_blank", "width=1200,height=800");
 
     if (!printWindow) {
@@ -889,31 +929,7 @@ const TransactionTypeList = () => {
     );
 
     try {
-      const params = new URLSearchParams({
-        query: searchQuery || "",
-        status: statusFilter || "all",
-        createdFrom: createdFrom || "",
-        createdTo: createdTo || "",
-        updatedFrom: updatedFrom || "",
-        updatedTo: updatedTo || "",
-        createdBy: createdByFilter || "",
-        updatedBy: updatedByFilter || "",
-        sort: sorting?.[0]?.id || "createdAt",
-        dir: sorting?.[0]?.desc ? "desc" : "asc",
-        export: "1",
-      });
-
-      const response = await apiFetch(
-        `/api/inventory/transaction-type?${params.toString()}`,
-      );
-
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.message || "Failed to prepare print report");
-      }
-
-      const rows = result.data || [];
+      const rows = await fetchTransactionTypeReportRows();
 
       if (!rows.length) {
         printWindow.close();
@@ -921,85 +937,34 @@ const TransactionTypeList = () => {
         return;
       }
 
-      const escapeHtml = (value) =>
-        String(value ?? "").replace(
-          /[&<>"']/g,
-          (char) =>
-            ({
-              "&": "&amp;",
-              "<": "&lt;",
-              ">": "&gt;",
-              '"': "&quot;",
-              "'": "&#39;",
-            })[char],
-        );
+      const reportColumns = visibleColumnIdsRef.current.map((id) => ({
+        id,
+        label: columnLabelsRef.current[id] || id,
+      }));
 
-      const formatReportDate = (value) => {
-        if (!value) return "-";
+      if (!reportColumns.length) {
+        printWindow.close();
+        showErrorToast("Please select at least one visible column to print");
+        return;
+      }
 
-        const date = new Date(value);
-
-        return Number.isNaN(date.getTime())
-          ? "-"
-          : date.toLocaleDateString("en-IN");
-      };
-
-      const getStatus = (status) => {
-        return (
-          status === true ||
-          status === 1 ||
-          status === "1" ||
-          status === "true"
-        )
-          ? "Active"
-          : "Inactive";
-      };
-
-      const getDefault = (value) => {
-        return (
-          value === true ||
-          value === 1 ||
-          value === "1" ||
-          value === "true"
-        )
-          ? "Yes"
-          : "No";
-      };
-
-      const headers = [
-        "ID",
-        "Transaction Type",
-        "Description",
-        "Effect",
-        "Status",
-        "Default",
-        "Created Date",
-        "Created By",
-        "Updated Date",
-        "Updated By",
-      ];
+      const tableHeaders = reportColumns
+        .map((col) => `<th>${escapeHtmlValue(col.label)}</th>`)
+        .join("");
 
       const tableRows = rows
         .map(
           (item) => `
           <tr>
-            <td>${escapeHtml(item.id)}</td>
-            <td>${escapeHtml(item.TransactionType || "-")}</td>
-            <td>${escapeHtml(item.Description || "-")}</td>
-            <td>${escapeHtml(item.EffectOnTransaction || "-")}</td>
-            <td>${getStatus(item.status)}</td>
-            <td>${getDefault(item.isDefault)}</td>
-            <td>${escapeHtml(formatReportDate(item.createdAt))}</td>
-            <td>${escapeHtml(item.createdByName || "-")}</td>
-            <td>${escapeHtml(formatReportDate(item.updatedAt))}</td>
-            <td>${escapeHtml(item.updatedByName || "-")}</td>
+            ${reportColumns
+              .map(
+                (col) =>
+                  `<td>${escapeHtmlValue(getTransactionTypeColumnValue(item, col.id))}</td>`,
+              )
+              .join("")}
           </tr>
         `,
         )
-        .join("");
-
-      const tableHeaders = headers
-        .map((header) => `<th>${escapeHtml(header)}</th>`)
         .join("");
 
       printWindow.document.open();
@@ -1046,6 +1011,7 @@ const TransactionTypeList = () => {
               text-align: left;
               font-size: 11px;
               vertical-align: top;
+              overflow-wrap: anywhere;
             }
 
             th {
@@ -1079,7 +1045,7 @@ const TransactionTypeList = () => {
           <h1>Transaction Types Report</h1>
 
           <p class="report-info">
-            Generated: ${escapeHtml(new Date().toLocaleString("en-IN"))}
+            Generated: ${escapeHtmlValue(new Date().toLocaleString("en-IN"))}
           </p>
 
           <p class="report-info">
@@ -1115,16 +1081,84 @@ const TransactionTypeList = () => {
       showErrorToast(error.message || "Unable to prepare print report");
     }
   }, [
-    searchQuery,
-    statusFilter,
-    createdFrom,
-    createdTo,
-    updatedFrom,
-    updatedTo,
-    createdByFilter,
-    updatedByFilter,
-    sorting,
+    fetchTransactionTypeReportRows,
+    getTransactionTypeColumnValue,
   ]);
+
+  const handleExportFile = useCallback(
+    async (format = "xlsx") => {
+      const normalizedFormat = String(format || "xlsx").toLowerCase();
+
+      if (normalizedFormat === "pdf") {
+        await printToReport();
+        return;
+      }
+
+      if (!["csv", "xls", "xlsx"].includes(normalizedFormat)) {
+        showErrorToast("Unsupported export format");
+        return;
+      }
+
+      try {
+        toast.loading("Preparing export...", { id: "transaction-type-export" });
+
+        const rows = await fetchTransactionTypeReportRows();
+
+        if (!rows.length) {
+          toast.dismiss("transaction-type-export");
+          showErrorToast("No transaction types to export");
+          return;
+        }
+
+        const reportColumns = visibleColumnIdsRef.current.map((id) => ({
+          id,
+          label: columnLabelsRef.current[id] || id,
+        }));
+
+        if (!reportColumns.length) {
+          toast.dismiss("transaction-type-export");
+          showErrorToast("Please select at least one visible column to export");
+          return;
+        }
+
+        const headers = reportColumns.map((col) => col.label);
+        const dataRows = rows.map((item) =>
+          reportColumns.map((col) =>
+            getTransactionTypeColumnValue(item, col.id),
+          ),
+        );
+
+        const worksheet = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+        worksheet["!cols"] = reportColumns.map((col) => ({
+          wch: Math.min(Math.max(String(col.label).length + 4, 16), 45),
+        }));
+
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Transaction Types");
+
+        const date = new Date().toISOString().slice(0, 10);
+        XLSX.writeFile(workbook, `transaction-types-${date}.${normalizedFormat}`, {
+          bookType: normalizedFormat === "xls" ? "biff8" : normalizedFormat,
+        });
+
+        toast.dismiss("transaction-type-export");
+        showSuccessToast(`Exported ${rows.length} transaction type(s)`);
+      } catch (error) {
+        toast.dismiss("transaction-type-export");
+        showErrorToast(error.message || "Export failed");
+      }
+    },
+    [
+      fetchTransactionTypeReportRows,
+      getTransactionTypeColumnValue,
+      printToReport,
+    ],
+  );
+
+  const exportToExcel = useCallback(
+    () => handleExportFile("xlsx"),
+    [handleExportFile],
+  );
 
   const clearFilters = useCallback(() => {
     setSearchInput("");
@@ -1134,8 +1168,8 @@ const TransactionTypeList = () => {
     setCreatedTo("");
     setUpdatedFrom("");
     setUpdatedTo("");
-    setCreatedByFilter("");
-    setUpdatedByFilter("");
+    setCreatedByFilter([]);
+    setUpdatedByFilter([]);
     setSelectedIds([]);
 
     setPagination((prev) => ({
@@ -1365,12 +1399,30 @@ const TransactionTypeList = () => {
 
     setEmailDialogOpen(true);
   }, []);
+  // Handle global export event from toolbar dropdown
+  useEffect(() => {
+    const handleTransactionTypeExport = (event) => {
+      const format = String(event.detail?.format || "").toLowerCase();
+      if (["pdf", "csv", "xls", "xlsx"].includes(format)) {
+        void handleExportFile(format);
+      }
+    };
+
+    window.addEventListener("export", handleTransactionTypeExport);
+
+    return () => {
+      window.removeEventListener("export", handleTransactionTypeExport);
+    };
+  }, [handleExportFile]);
+
   // Handle shared header buttons by ID
   useEffect(() => {
     const handleReportButtonClick = (event) => {
       if (!(event.target instanceof Element)) return;
 
-      const button = event.target.closest("#Print, #Export, #Email");
+      const button = event.target.closest(
+        "#Print, #Export, #ExportExcel, #ExportCSV, #ExportXLS, #ExportPDF, #Email",
+      );
       if (!button) return;
 
       if (!window.location.pathname.includes("/transaction_type")) return;
@@ -1381,15 +1433,26 @@ const TransactionTypeList = () => {
           void printToReport();
           break;
         case "Export":
+        case "ExportExcel":
           event.preventDefault();
           void exportToExcel();
           break;
-
+        case "ExportCSV":
+          event.preventDefault();
+          void handleExportFile("csv");
+          break;
+        case "ExportXLS":
+          event.preventDefault();
+          void handleExportFile("xls");
+          break;
+        case "ExportPDF":
+          event.preventDefault();
+          void handleExportFile("pdf");
+          break;
         case "Email":
           event.preventDefault();
           handleOpenEmailDialog();
           break;
-
         default:
           break;
       }
@@ -1400,7 +1463,7 @@ const TransactionTypeList = () => {
     return () => {
       document.removeEventListener("click", handleReportButtonClick);
     };
-  }, [printToReport, exportToExcel, handleOpenEmailDialog]);
+  }, [printToReport, exportToExcel, handleExportFile, handleOpenEmailDialog]);
   const handleSendEmail = async () => {
     if (selectedRecipientEmails.length === 0) {
       showErrorToast("Please select at least one recipient.");
@@ -1428,6 +1491,8 @@ const TransactionTypeList = () => {
             message: emailMessage.trim(),
             attachExcel,
             selectedIds,
+            visibleColumns: visibleColumnIdsRef.current,
+            columnLabels: columnLabelsRef.current,
             filters: {
               query: searchQuery,
               status: statusFilter,
@@ -1435,8 +1500,8 @@ const TransactionTypeList = () => {
               createdTo,
               updatedFrom,
               updatedTo,
-              createdBy: createdByFilter,
-              updatedBy: updatedByFilter,
+              createdBy: normalizeMultiValues(createdByFilter),
+              updatedBy: normalizeMultiValues(updatedByFilter),
             },
           }),
         },
@@ -1444,8 +1509,10 @@ const TransactionTypeList = () => {
 
       const result = await response.json();
 
-      if (!response.ok) {
-        throw new Error(result.error || "Failed to send email.");
+      if (!response.ok || result.success === false) {
+        throw new Error(
+          result.message || result.error || "Failed to send email.",
+        );
       }
 
       showSuccessToast(
@@ -1972,6 +2039,11 @@ const TransactionTypeList = () => {
       );
   }, [columns, columnVisibility]);
 
+  useEffect(() => {
+    visibleColumnIdsRef.current = visibleColumnIds;
+    columnLabelsRef.current = columnLabels;
+  }, [visibleColumnIds, columnLabels]);
+
   const applyReportTemplate = useCallback(
     (template, { silent = false } = {}) => {
       if (!template) return;
@@ -1988,8 +2060,8 @@ const TransactionTypeList = () => {
       setCreatedTo(filters.createdTo || "");
       setUpdatedFrom(filters.updatedFrom || "");
       setUpdatedTo(filters.updatedTo || "");
-      setCreatedByFilter(filters.createdBy || "");
-      setUpdatedByFilter(filters.updatedBy || "");
+      setCreatedByFilter(normalizeMultiValues(filters.createdBy));
+      setUpdatedByFilter(normalizeMultiValues(filters.updatedBy));
 
       if (Array.isArray(template.columns) && template.columns.length > 0) {
         const visibleSet = new Set(template.columns);
@@ -2043,7 +2115,7 @@ const TransactionTypeList = () => {
       if (!silent) {
         showSuccess(
           `Applied template "${template.name}".`,
-          "warehouse-report-template",
+          "transaction-type-report-template",
         );
       }
     },
@@ -2084,17 +2156,23 @@ const TransactionTypeList = () => {
       });
     }
 
-    if (createdByFilter) {
+    if (createdByFilter.length > 0) {
+      const names = createdByFilter.map(
+        (id) => filterUserLabels[String(id)] || id,
+      );
       badges.push({
         key: "createdBy",
-        label: `Created By: ${filterUserLabels[String(createdByFilter)] || createdByFilter}`,
+        label: `Created By: ${names.join(", ")}`,
       });
     }
 
-    if (updatedByFilter) {
+    if (updatedByFilter.length > 0) {
+      const names = updatedByFilter.map(
+        (id) => filterUserLabels[String(id)] || id,
+      );
       badges.push({
         key: "updatedBy",
-        label: `Updated By: ${filterUserLabels[String(updatedByFilter)] || updatedByFilter}`,
+        label: `Updated By: ${names.join(", ")}`,
       });
     }
 
@@ -2128,10 +2206,10 @@ const TransactionTypeList = () => {
         setUpdatedTo("");
         break;
       case "createdBy":
-        setCreatedByFilter("");
+        setCreatedByFilter([]);
         break;
       case "updatedBy":
-        setUpdatedByFilter("");
+        setUpdatedByFilter([]);
         break;
       default:
         break;
@@ -2148,8 +2226,8 @@ const TransactionTypeList = () => {
     setCreatedTo("");
     setUpdatedFrom("");
     setUpdatedTo("");
-    setCreatedByFilter("");
-    setUpdatedByFilter("");
+    setCreatedByFilter([]);
+    setUpdatedByFilter([]);
     setColumnVisibility({});
     setActiveReportTemplate(null);
     setPagination((prev) =>
@@ -2188,18 +2266,18 @@ const TransactionTypeList = () => {
         }
 
         await queryClient.invalidateQueries({
-          queryKey: ["report-templates", "Warehouse"],
+          queryKey: ["report-templates", "Transaction Type"],
         });
 
         showSuccess(
           "Report template deleted successfully.",
-          "warehouse-report-template",
+          "transaction-type-report-template",
         );
       } catch (error) {
         console.error("DELETE REPORT TEMPLATE ERROR:", error);
         showError(
           error.message || "Failed to delete report template.",
-          "warehouse-report-template",
+          "transaction-type-report-template",
         );
       } finally {
         setDeletingReportId(null);
@@ -2227,8 +2305,8 @@ const TransactionTypeList = () => {
     if (statusFilter && statusFilter !== "all") count++;
     if (createdFrom || createdTo) count++;
     if (updatedFrom || updatedTo) count++;
-    if (createdByFilter) count++;
-    if (updatedByFilter) count++;
+    if (createdByFilter.length > 0) count++;
+    if (updatedByFilter.length > 0) count++;
     return count;
   }, [
     searchQuery,
@@ -2250,8 +2328,8 @@ const TransactionTypeList = () => {
       createdTo: createdTo || "",
       updatedFrom: updatedFrom || "",
       updatedTo: updatedTo || "",
-      createdBy: createdByFilter || "",
-      updatedBy: updatedByFilter || "",
+      createdBy: normalizeMultiValues(createdByFilter),
+      updatedBy: normalizeMultiValues(updatedByFilter),
     }),
     [
       searchQuery,
@@ -2273,9 +2351,11 @@ const TransactionTypeList = () => {
     state: {
       pagination,
       sorting,
+      columnVisibility,
     },
     onPaginationChange: setPagination,
     onSortingChange: setSorting,
+    onColumnVisibilityChange: setColumnVisibility,
     getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
     manualSorting: true,
@@ -2310,8 +2390,8 @@ const TransactionTypeList = () => {
       !!createdTo ||
       !!updatedFrom ||
       !!updatedTo ||
-      !!createdByFilter ||
-      !!updatedByFilter;
+      createdByFilter.length > 0 ||
+      updatedByFilter.length > 0;
 
     const resetPage = () => {
       setPagination((prev) => ({ ...prev, pageIndex: 0 }));

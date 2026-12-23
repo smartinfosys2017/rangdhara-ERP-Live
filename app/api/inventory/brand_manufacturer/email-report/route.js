@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 
@@ -67,6 +66,180 @@ function normalizeRecipients(input) {
     ];
 }
 
+function parseCustomFields(value) {
+    if (!value) return {};
+
+    if (typeof value === "string") {
+        try {
+            const parsed = JSON.parse(value);
+
+            return parsed &&
+                typeof parsed === "object" &&
+                !Array.isArray(parsed)
+                ? parsed
+                : {};
+        } catch {
+            return {};
+        }
+    }
+
+    return typeof value === "object" && !Array.isArray(value)
+        ? value
+        : {};
+}
+
+function formatCustomFieldLabel(key) {
+    return String(key)
+        .replace(/([A-Z])/g, " $1")
+        .replace(/[_-]/g, " ")
+        .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function formatCellValue(value) {
+    if (value === null || value === undefined || value === "") {
+        return "-";
+    }
+
+    if (typeof value === "boolean") {
+        return value ? "Yes" : "No";
+    }
+
+    if (Array.isArray(value)) {
+        return value.join(", ");
+    }
+
+    if (typeof value === "object") {
+        return JSON.stringify(value);
+    }
+
+    return String(value);
+}
+
+const DEFAULT_VISIBLE_COLUMNS = [
+    "id",
+    "brandName",
+    "manufacturerName",
+    "websiteURL",
+    "description",
+    "status",
+    "createdAt",
+    "createdByName",
+    "updatedAt",
+    "updatedByName",
+];
+
+const DEFAULT_COLUMN_LABELS = {
+    id: "ID",
+    brandName: "Brand Name",
+    manufacturerName: "Manufacturer Name",
+    websiteURL: "Website URL",
+    description: "Description",
+    status: "Status",
+    createdAt: "Created Date",
+    createdByName: "Created By",
+    createby: "Created By",
+    createdBy: "Created By",
+    updatedAt: "Updated Date",
+    updatedByName: "Updated By",
+    updateby: "Updated By",
+    updatedBy: "Updated By",
+};
+
+const SUPPORTED_STANDARD_COLUMNS = new Set(Object.keys(DEFAULT_COLUMN_LABELS));
+
+function getBrandManufacturerColumnValue(item, columnId) {
+    switch (columnId) {
+        case "id":
+            return item?.id || "-";
+
+        case "brandName":
+            return item?.brandName || "-";
+
+        case "manufacturerName":
+            return item?.manufacturerName || "-";
+
+        case "websiteURL":
+            return item?.websiteURL || "-";
+
+        case "description":
+            return item?.description || "-";
+
+        case "status":
+            return item?.status ? "Active" : "Inactive";
+
+        case "createdAt":
+            return formatDate(item?.createdAt) || "-";
+
+        case "createby":
+        case "createdBy":
+        case "createdByName":
+            return item?.createdByName || "-";
+
+        case "updatedAt":
+            return formatDate(item?.updatedAt) || "-";
+
+        case "updateby":
+        case "updatedBy":
+        case "updatedByName":
+            return item?.updatedByName || "-";
+
+        default:
+            if (columnId?.startsWith("customFields.")) {
+                const key = columnId.slice("customFields.".length);
+
+                return formatCellValue(
+                    parseCustomFields(item?.customFields)[key]
+                );
+            }
+
+            return "-";
+    }
+}
+
+function getVisibleExportColumns(
+    visibleColumns,
+    columnLabels,
+    brandManufacturers
+) {
+    const customKeys = new Set();
+
+    brandManufacturers.forEach((item) => {
+        Object.keys(parseCustomFields(item?.customFields)).forEach((key) => {
+            customKeys.add(key);
+        });
+    });
+
+    const requestedColumns = Array.isArray(visibleColumns)
+        ? visibleColumns
+        : [
+            ...DEFAULT_VISIBLE_COLUMNS,
+            ...[...customKeys]
+                .sort((a, b) => a.localeCompare(b))
+                .map((key) => `customFields.${key}`),
+        ];
+
+    const uniqueColumns = [
+        ...new Set(requestedColumns.map((id) => String(id).trim())),
+    ].filter(
+        (id) =>
+            id &&
+            id !== "select" &&
+            id !== "actions" &&
+            (SUPPORTED_STANDARD_COLUMNS.has(id) ||
+                id.startsWith("customFields."))
+    );
+
+    return uniqueColumns.map((id) => ({
+        id,
+        label:
+            String(columnLabels?.[id] ?? "").trim() ||
+            DEFAULT_COLUMN_LABELS[id] ||
+            (id.startsWith("customFields.")
+                ? formatCustomFieldLabel(id.slice("customFields.".length))
+                : formatCustomFieldLabel(id)),
+    }));
+}
+
 // =======================================================
 // POST - EMAIL BRAND / MANUFACTURER REPORT
 // =======================================================
@@ -99,12 +272,41 @@ export async function POST(request) {
             attachExcel = true,
             selectedIds = [],
             filters = {},
+            sorting = [],
+            sort,
+            dir,
+            visibleColumns,
+            columnLabels = {},
         } = body;
 
+        const allowedSortFields = [
+            "id",
+            "brandName",
+            "manufacturerName",
+            "websiteURL",
+            "description",
+            "status",
+            "createdAt",
+            "updatedAt",
+        ];
+
+        const requestedSort = Array.isArray(sorting) ? sorting[0] : null;
+        const requestedSortField = requestedSort?.id || sort;
+
+        const sortField = allowedSortFields.includes(requestedSortField)
+            ? requestedSortField
+            : "createdAt";
+
+        const sortDirection = requestedSort?.id
+            ? requestedSort.desc
+                ? "desc"
+                : "asc"
+            : dir === "asc"
+                ? "asc"
+                : "desc";
+
         // Support both recipients and to.
-        const recipientEmails = normalizeRecipients(
-            recipients ?? to
-        );
+        const recipientEmails = normalizeRecipients(recipients ?? to);
 
         if (recipientEmails.length === 0) {
             return NextResponse.json(
@@ -118,8 +320,7 @@ export async function POST(request) {
 
         // Validate email addresses.
         const invalidEmails = recipientEmails.filter(
-            (email) =>
-                !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+            (email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
         );
 
         if (invalidEmails.length > 0) {
@@ -147,15 +348,14 @@ export async function POST(request) {
         if (
             !Array.isArray(selectedIds) ||
             selectedIds.some(
-                (id) =>
-                    typeof id !== "string" ||
-                    !id.trim()
+                (id) => typeof id !== "string" || !id.trim()
             )
         ) {
             return NextResponse.json(
                 {
                     success: false,
-                    message: "selectedIds must be an array of valid brand/manufacturer IDs.",
+                    message:
+                        "selectedIds must be an array of valid brand/manufacturer IDs.",
                 },
                 { status: 400 }
             );
@@ -171,33 +371,64 @@ export async function POST(request) {
             );
         }
 
+        if (
+            visibleColumns !== undefined &&
+            (!Array.isArray(visibleColumns) ||
+                visibleColumns.some((column) => typeof column !== "string"))
+        ) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "visibleColumns must be an array of column IDs.",
+                },
+                { status: 400 }
+            );
+        }
+
+        if (
+            columnLabels === null ||
+            typeof columnLabels !== "object" ||
+            Array.isArray(columnLabels)
+        ) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "columnLabels must be an object.",
+                },
+                { status: 400 }
+            );
+        }
+
         // 3. READ FILTERS
 
-        const query = String(filters?.query ?? "").trim();
+        const query = String(filters?.query ?? filters?.search ?? "").trim();
 
         const status = String(filters?.status ?? "all")
             .trim()
             .toLowerCase();
 
-        const createdFrom = parseDate(
-            filters?.createdFrom,
-            "createdFrom"
-        );
+        const createdBy = String(filters?.createdBy ?? "").trim();
+        const updatedBy = String(filters?.updatedBy ?? "").trim();
 
-        const createdTo = endOfDateExclusive(
-            filters?.createdTo,
-            "createdTo"
-        );
+        let createdFrom;
+        let createdTo;
+        let updatedFrom;
+        let updatedTo;
 
-        const updatedFrom = parseDate(
-            filters?.updatedFrom,
-            "updatedFrom"
-        );
-
-        const updatedTo = endOfDateExclusive(
-            filters?.updatedTo,
-            "updatedTo"
-        );
+        try {
+            createdFrom = parseDate(filters?.createdFrom, "createdFrom");
+            createdTo = endOfDateExclusive(filters?.createdTo, "createdTo");
+            updatedFrom = parseDate(filters?.updatedFrom, "updatedFrom");
+            updatedTo = endOfDateExclusive(filters?.updatedTo, "updatedTo");
+        } catch (error) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: error.message,
+                },
+                { status: 400 }
+            );
+        }
 
         if (createdFrom && createdTo && createdFrom >= createdTo) {
             return NextResponse.json(
@@ -235,8 +466,30 @@ export async function POST(request) {
             deletedAt: null,
         };
 
-        // Search brand, manufacturer and description.
+        // Search brand, manufacturer, website, description, and custom fields.
         if (query) {
+            const customFieldMatches = await prisma.$queryRaw`
+                SELECT DISTINCT
+                    bm."id"::text AS "id"
+                FROM public."BrandManufacturer" AS bm
+                CROSS JOIN LATERAL jsonb_path_query(
+                    bm."customFields"::jsonb,
+                    '$.**'
+                ) AS json_value(value)
+                WHERE
+                    bm."deletedAt" IS NULL
+                    AND bm."customFields" IS NOT NULL
+                    AND jsonb_typeof(json_value.value) IN (
+                        'string',
+                        'number',
+                        'boolean'
+                    )
+                    AND (json_value.value #>> '{}')
+                        ILIKE ${`%${query}%`}
+            `;
+
+            const customFieldIds = customFieldMatches.map((item) => item.id);
+
             where.OR = [
                 {
                     brandName: {
@@ -262,6 +515,15 @@ export async function POST(request) {
                         mode: "insensitive",
                     },
                 },
+                ...(customFieldIds.length > 0
+                    ? [
+                        {
+                            id: {
+                                in: customFieldIds,
+                            },
+                        },
+                    ]
+                    : []),
             ];
         }
 
@@ -277,6 +539,15 @@ export async function POST(request) {
             where.id = {
                 in: selectedIds,
             };
+        }
+
+        // Created / Updated by filters.
+        if (createdBy) {
+            where.createby = createdBy;
+        }
+
+        if (updatedBy) {
+            where.updateby = updatedBy;
         }
 
         // Created date filter.
@@ -307,69 +578,125 @@ export async function POST(request) {
 
         // 5. FETCH BRAND / MANUFACTURER RECORDS
 
-        const brandManufacturers =
-            await prisma.brandManufacturer.findMany({
-                where,
-                orderBy: {
-                    createdAt: "desc",
-                },
-                select: {
-                    id: true,
-                    brandName: true,
-                    manufacturerName: true,
-                    websiteURL: true,
-                    description: true,
-                    status: true,
-                    createby: true,
-                    updateby: true,
-                    createdAt: true,
-                    updatedAt: true,
-                },
-            });
+        const records = await prisma.brandManufacturer.findMany({
+            where,
+            orderBy: {
+                [sortField]: sortDirection,
+            },
+            select: {
+                id: true,
+                brandName: true,
+                manufacturerName: true,
+                websiteURL: true,
+                description: true,
+                status: true,
+                customFields: true,
+                createby: true,
+                updateby: true,
+                createdAt: true,
+                updatedAt: true,
+            },
+        });
 
-        if (brandManufacturers.length === 0) {
+        if (records.length === 0) {
             return NextResponse.json(
                 {
                     success: false,
-                    message: "No brand/manufacturer records match the selected IDs and filters.",
+                    message:
+                        "No brand/manufacturer records match the selected IDs and filters.",
                 },
                 { status: 404 }
             );
         }
 
+        // Resolve user display names for Created By / Updated By.
+        const userIds = [
+            ...new Set(
+                records
+                    .flatMap((item) => [item.createby, item.updateby])
+                    .filter(Boolean)
+                    .map(String)
+            ),
+        ];
+
+        const users = userIds.length
+            ? await prisma.user.findMany({
+                where: {
+                    id: {
+                        in: userIds,
+                    },
+                },
+                select: {
+                    id: true,
+                    name: true,
+                    firstName: true,
+                    lastName: true,
+                    email: true,
+                },
+            })
+            : [];
+
+        const userNameById = new Map(
+            users.map((u) => [
+                String(u.id),
+                u.name ||
+                    [u.firstName, u.lastName].filter(Boolean).join(" ") ||
+                    u.email ||
+                    "-",
+            ])
+        );
+
+        const brandManufacturers = records.map((item) => ({
+            ...item,
+            createdByName: item.createby
+                ? userNameById.get(String(item.createby)) || String(item.createby)
+                : "-",
+            updatedByName: item.updateby
+                ? userNameById.get(String(item.updateby)) || String(item.updateby)
+                : "-",
+        }));
+
         // 6. GENERATE EXCEL ATTACHMENT
 
         let attachments = [];
         let fileName = null;
+        let exportedColumns = [];
 
         if (attachExcel) {
-            const rows = brandManufacturers.map((item) => ({
-                ID: item.id,
-                "Brand Name": item.brandName ?? "",
-                "Manufacturer Name": item.manufacturerName ?? "",
-                "Website URL": item.websiteURL ?? "",
-                Description: item.description ?? "",
-                Status: item.status ? "Active" : "Inactive",
-                "Created By": item.createby ?? "",
-                "Updated By": item.updateby ?? "",
-                "Created Date": formatDate(item.createdAt),
-                "Updated Date": formatDate(item.updatedAt),
+            const exportColumns = getVisibleExportColumns(
+                visibleColumns,
+                columnLabels,
+                brandManufacturers
+            );
+
+            if (exportColumns.length === 0) {
+                return NextResponse.json(
+                    {
+                        success: false,
+                        message: "Please select at least one column to export.",
+                    },
+                    { status: 400 }
+                );
+            }
+
+            exportedColumns = exportColumns.map((column) => column.id);
+
+            const headers = exportColumns.map((column) => column.label);
+
+            const rows = brandManufacturers.map((item) =>
+                exportColumns.map((column) =>
+                    getBrandManufacturerColumnValue(item, column.id)
+                )
+            );
+
+            const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+
+            worksheet["!cols"] = exportColumns.map((column) => ({
+                wch: Math.min(
+                    Math.max(String(column.label).length + 4, 18),
+                    45
+                ),
             }));
-
-            const worksheet = XLSX.utils.json_to_sheet(rows);
-
-            worksheet["!cols"] = [
-                { wch: 38 },
-                { wch: 28 },
-                { wch: 30 },
-                { wch: 35 },
-                { wch: 45 },
-                { wch: 16 },
-                { wch: 25 },
-                { wch: 25 },
-                { wch: 24 },
-                { wch: 24 },
-            ];
 
             const workbook = XLSX.utils.book_new();
 
@@ -384,7 +711,9 @@ export async function POST(request) {
                 bookType: "xlsx",
             });
 
-            fileName = `inventory-brand-manufacturers-${new Date()
+            const scope = selectedIds.length > 0 ? "selected" : "all";
+
+            fileName = `inventory-brand-manufacturers-${scope}-${new Date()
                 .toISOString()
                 .slice(0, 10)}.xlsx`;
 
@@ -474,6 +803,11 @@ export async function POST(request) {
             brandManufacturerCount: brandManufacturers.length,
             attachmentIncluded: attachments.length > 0,
             fileName,
+            exportedColumns,
+            sorting: {
+                sort: sortField,
+                dir: sortDirection,
+            },
             filters: {
                 query,
                 status,
@@ -481,13 +815,12 @@ export async function POST(request) {
                 createdTo: filters?.createdTo || "",
                 updatedFrom: filters?.updatedFrom || "",
                 updatedTo: filters?.updatedTo || "",
+                createdBy,
+                updatedBy,
             },
         });
     } catch (error) {
-        console.error(
-            "[BRAND_MANUFACTURER_EMAIL_REPORT]",
-            error
-        );
+        console.error("[BRAND_MANUFACTURER_EMAIL_REPORT]", error);
 
         return NextResponse.json(
             {

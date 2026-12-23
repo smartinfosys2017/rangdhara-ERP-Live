@@ -96,11 +96,11 @@ export default function ItemRateViewDialog({
         unitResponse,
         conditionResponse,
       ] = await Promise.all([
-        apiFetch("/api/inventory/item-groups?limit=100"),
-        apiFetch("/api/inventory/item-master?limit=100"),
-        apiFetch("/api/inventory/brand_manufacturer?limit=100"),
-        apiFetch("/api/inventory/unit?limit=100"),
-        apiFetch("/api/inventory/product-type?limit=100"),
+        apiFetch("/api/inventory/item-groups?limit=1000&sort=GroupName&dir=asc"),
+        apiFetch("/api/inventory/item-master?limit=10000&sort=ItemName&dir=asc"),
+        apiFetch("/api/inventory/brand_manufacturer?limit=100&sort=brandName&dir=asc"),
+        apiFetch("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active"),
+        apiFetch("/api/inventory/product-type?limit=10000&sort=ProductType&dir=asc"),
       ]);
 
       const [

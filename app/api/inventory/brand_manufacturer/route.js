@@ -332,6 +332,12 @@ export async function GET(request) {
           },
         },
         {
+          description: {
+            contains: query,
+            mode: "insensitive",
+          },
+        },
+        {
           id: {
             in: customFieldIds,
           },

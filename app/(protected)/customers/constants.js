@@ -10,12 +10,12 @@ export const CURRENCY_OPTIONS = [
 ];
 
 export const LANGUAGE_OPTIONS = [
-  { value: 'en', label: 'English' },
-  { value: 'hi', label: 'Hindi' },
-  { value: 'gu', label: 'Gujarati' },
-  { value: 'mr', label: 'Marathi' },
   { value: 'ar', label: 'Arabic' },
+  { value: 'en', label: 'English' },
   { value: 'fr', label: 'French' },
+  { value: 'gu', label: 'Gujarati' },
+  { value: 'hi', label: 'Hindi' },
+  { value: 'mr', label: 'Marathi' },
   { value: 'es', label: 'Spanish' },
 ];
 
@@ -37,8 +37,8 @@ export const SOURCE_OPTIONS = [
 ];
 
 export const ADDRESS_TYPE_OPTIONS = [
-  { value: 'BUY', label: 'Buy' },
-  { value: 'SUPPLY', label: 'Supply' },
+  { value: 'Billing', label: 'Billing' },
+  { value: 'Shipping', label: 'Shipping' },
 ];
 
 export const ADDRESS_FILTER_OPTIONS = [

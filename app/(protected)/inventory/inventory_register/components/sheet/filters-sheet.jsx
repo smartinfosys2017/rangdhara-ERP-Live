@@ -47,11 +47,19 @@ import { SelectSearch } from "@/components/ui/select-search";
 // Works with the common API response shapes.
 const getRows = (result) => {
   if (Array.isArray(result)) return result;
-  if (Array.isArray(result?.data)) return result.data;
-  if (Array.isArray(result?.data?.items)) return result.data.items;
-  if (Array.isArray(result?.items)) return result.items;
-  if (Array.isArray(result?.results)) return result.results;
-  return [];
+
+  const candidates = [
+    result?.data,
+    result?.items,
+    result?.results,
+    result?.records,
+    result?.data?.items,
+    result?.data?.results,
+    result?.data?.records,
+    result?.data?.data,
+  ];
+
+  return candidates.find(Array.isArray) || [];
 };
 
 async function fetchJson(url, fallbackMessage) {
@@ -204,7 +212,7 @@ const NumberRangeFilter = ({
           min="0"
           step="any"
           placeholder={minPlaceholder}
-          value={minValue}
+          value={minValue ?? ""}
           onKeyDown={blockInvalidKeys}
           onChange={(event) => setMinValue(event.target.value)}
           className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
@@ -216,7 +224,7 @@ const NumberRangeFilter = ({
           min={minValue !== "" ? minValue : "0"}
           step="any"
           placeholder={maxPlaceholder}
-          value={maxValue}
+          value={maxValue ?? ""}
           onKeyDown={blockInvalidKeys}
           onChange={(event) => setMaxValue(event.target.value)}
           className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
@@ -357,9 +365,85 @@ const DateRangeFilter = ({ label, date, setDate }) => {
 // USER FILTER
 // ======================================================
 
+const normalizeMultiValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(String).filter((item) => item && item !== "all");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "all") return [];
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "all");
+  }
+  return [];
+};
+
+const MultiSelectFilter = ({
+  label,
+  placeholder,
+  searchPlaceholder,
+  emptyMessage,
+  options = [],
+  selectedIds = [],
+  setSelectedIds,
+  getId,
+  getLabel,
+  disabled = false,
+}) => {
+  const mappedOptions = options
+    .map((item) => {
+      const rawId = getId ? getId(item) : item?.value ?? item?.id;
+      const value = rawId !== undefined && rawId !== null ? String(rawId) : "";
+      const optionLabel = getLabel
+        ? getLabel(item)
+        : item?.label ?? item?.name ?? "";
+
+      return {
+        value,
+        label: String(optionLabel || "").trim(),
+      };
+    })
+    .filter((option) => option.value !== "" && option.label !== "");
+
+  const normalized = normalizeMultiValues(selectedIds);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <label className="text-sm font-medium">{label}</label>
+
+        {normalized.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setSelectedIds?.([])}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
+      <MultiSelect
+        options={mappedOptions}
+        value={normalized}
+        onValueChange={(next) =>
+          setSelectedIds?.(Array.isArray(next) ? next.map(String) : [])
+        }
+        placeholder={placeholder}
+        searchPlaceholder={searchPlaceholder || `Search ${label.toLowerCase()}...`}
+        emptyMessage={emptyMessage || `No ${label.toLowerCase()} found.`}
+        className="w-full"
+        disabled={disabled}
+      />
+    </div>
+  );
+};
+
 const UserFilter = ({
   label,
-  value,
+  value = [],
   onChange,
   users = [],
   loading = false,
@@ -369,15 +453,17 @@ const UserFilter = ({
     label: user.name || user.username || "Unknown user",
   }));
 
+  const normalized = normalizeMultiValues(value);
+
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <label className="text-sm font-medium">{label}</label>
 
-        {value && (
+        {normalized.length > 0 && (
           <button
             type="button"
-            onClick={() => onChange("")}
+            onClick={() => onChange([])}
             className="text-xs text-muted-foreground hover:text-foreground"
           >
             Clear
@@ -385,15 +471,18 @@ const UserFilter = ({
         )}
       </div>
 
-      <SelectSearch
+      <MultiSelect
         options={options}
-        value={value || ""}
-        onValueChange={(next) => onChange(next || "")}
+        value={normalized}
+        onValueChange={(next) =>
+          onChange?.(Array.isArray(next) ? next.map(String) : [])
+        }
         placeholder={
-          loading ? "Loading users..." : `All ${label.toLowerCase()}`
+          loading ? "Loading users..." : `Select ${label}`
         }
         searchPlaceholder="Search users..."
         emptyMessage="No users found."
+        className="w-full"
         disabled={loading}
       />
     </div>
@@ -494,8 +583,12 @@ export function StoreClientFiltersSheet({
     restockLevelMax ?? "",
   );
 
-  const [draftCreatedBy, setDraftCreatedBy] = useState(createdBy || "");
-  const [draftUpdatedBy, setDraftUpdatedBy] = useState(updatedBy || "");
+  const [draftCreatedBy, setDraftCreatedBy] = useState(() =>
+    normalizeMultiValues(createdBy),
+  );
+  const [draftUpdatedBy, setDraftUpdatedBy] = useState(() =>
+    normalizeMultiValues(updatedBy),
+  );
 
   // ======================================================
   // LOAD DROPDOWN DATA
@@ -512,15 +605,15 @@ export function StoreClientFiltersSheet({
 
         const [groupResult, itemResult, unitResult] = await Promise.all([
           fetchJson(
-            "/api/inventory/item-groups?limit=10000&status=active",
+            "/api/inventory/item-groups?limit=10000&sort=groupName&dir=asc",
             "Failed to load item groups.",
           ),
           fetchJson(
-            "/api/inventory/item-master?limit=10000&status=active",
+            "/api/inventory/item-master?limit=10000&sort=ItemName&dir=asc",
             "Failed to load items.",
           ),
           fetchJson(
-            "/api/inventory/unit?limit=10000&status=active",
+            "/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=all",
             "Failed to load units.",
           ),
         ]);
@@ -532,6 +625,7 @@ export function StoreClientFiltersSheet({
         setUnits(getRows(unitResult));
       } catch (error) {
         console.error("STOCK REGISTER DROPDOWN ERROR:", error);
+        toast.error(error.message || "Failed to load dropdowns.");
       } finally {
         if (active) setDropdownLoading(false);
       }
@@ -599,8 +693,8 @@ export function StoreClientFiltersSheet({
     setDraftRestockLevelMin(restockLevelMin ?? "");
     setDraftRestockLevelMax(restockLevelMax ?? "");
 
-    setDraftCreatedBy(createdBy || "");
-    setDraftUpdatedBy(updatedBy || "");
+    setDraftCreatedBy(normalizeMultiValues(createdBy));
+    setDraftUpdatedBy(normalizeMultiValues(updatedBy));
     // Only re-sync when the sheet opens, so typing is never overwritten.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -688,8 +782,8 @@ export function StoreClientFiltersSheet({
       restockLevelMin: draftRestockLevelMin,
       restockLevelMax: draftRestockLevelMax,
 
-      createdBy: draftCreatedBy,
-      updatedBy: draftUpdatedBy,
+      createdBy: normalizeMultiValues(draftCreatedBy),
+      updatedBy: normalizeMultiValues(draftUpdatedBy),
     };
   };
 
@@ -731,8 +825,8 @@ export function StoreClientFiltersSheet({
     setDraftRestockLevelMin("");
     setDraftRestockLevelMax("");
 
-    setDraftCreatedBy("");
-    setDraftUpdatedBy("");
+    setDraftCreatedBy([]);
+    setDraftUpdatedBy([]);
 
     setSelectedGroupIds?.([]);
     setItemNameFilter?.([]);
@@ -750,8 +844,8 @@ export function StoreClientFiltersSheet({
     setUpdatedFrom?.("");
     setUpdatedTo?.("");
 
-    setCreatedBy?.("");
-    setUpdatedBy?.("");
+    setCreatedBy?.([]);
+    setUpdatedBy?.([]);
 
     setSearchInput?.("");
 
@@ -787,8 +881,8 @@ export function StoreClientFiltersSheet({
     setUpdatedFrom?.(toDateString(draftUpdatedDate?.from));
     setUpdatedTo?.(toDateString(draftUpdatedDate?.to));
 
-    setCreatedBy?.(draftCreatedBy);
-    setUpdatedBy?.(draftUpdatedBy);
+    setCreatedBy?.(normalizeMultiValues(draftCreatedBy));
+    setUpdatedBy?.(normalizeMultiValues(draftUpdatedBy));
 
     // Apply the search text typed in the sheet as well.
     if (typeof handleSearch === "function") {
@@ -871,29 +965,29 @@ export function StoreClientFiltersSheet({
               />
 
               {/* GROUP NAME */}
-              <MultiSelect
+              <MultiSelectFilter
                 label="Group Name"
                 placeholder={
                   dropdownLoading ? "Loading groups..." : "All groups"
                 }
+                searchPlaceholder="Search groups..."
+                emptyMessage="No groups found."
                 options={groups}
                 selectedIds={draftGroupIds}
                 setSelectedIds={setDraftGroupIds}
-                getId={(item) => item.id ?? item._id ?? item.groupId}
-                getLabel={(item) =>
-                  item.groupName ??
-                  item.GroupName ??
-                  item.name ??
-                  "Unnamed group"
-                }
+                getId={(item) => String(item.id)}
+                getLabel={(item) => item.groupName || "Unnamed group"}
+                disabled={dropdownLoading}
               />
 
               {/* ITEM NAME */}
-              <MultiSelect
+              <MultiSelectFilter
                 label="Item Name"
                 placeholder={
                   dropdownLoading ? "Loading items..." : "All items"
                 }
+                searchPlaceholder="Search items..."
+                emptyMessage="No items found."
                 options={itemMasterList}
                 selectedIds={draftItemNames}
                 setSelectedIds={setDraftItemNames}
@@ -905,14 +999,17 @@ export function StoreClientFiltersSheet({
                   item.name ??
                   "Unnamed item"
                 }
+                disabled={dropdownLoading}
               />
 
               {/* UNIT */}
-              <MultiSelect
+              <MultiSelectFilter
                 label="Unit"
                 placeholder={
                   dropdownLoading ? "Loading units..." : "All units"
                 }
+                searchPlaceholder="Search units..."
+                emptyMessage="No units found."
                 options={units}
                 selectedIds={draftUnitIds}
                 setSelectedIds={setDraftUnitIds}
@@ -920,6 +1017,7 @@ export function StoreClientFiltersSheet({
                 getLabel={(item) =>
                   item.UnitName ?? item.unitName ?? item.name ?? "Unnamed unit"
                 }
+                disabled={dropdownLoading}
               />
 
               <div className="border-b border-border" />

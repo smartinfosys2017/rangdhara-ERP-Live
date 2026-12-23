@@ -9,10 +9,12 @@ import { useFormOptions } from '../use-form-options';
 import { FormRow } from './form-row';
 
 const CompanyAddress = () => {
-  const { values, bind, setField } = useCustomerForm();
-  const { countryOptions, loading } = useFormOptions();
+  const { values, bind, setField, setCompanyCountry } = useCustomerForm();
+  const { countryOptions, getStateOptions, isStatesLoading, loading } = useFormOptions();
 
   const resolvedCountries = countryOptions.length > 0 ? countryOptions : COUNTRY_OPTIONS;
+  const stateOptions = getStateOptions(values.country);
+  const statesLoading = isStatesLoading(values.country);
 
   return (
     <Card>
@@ -23,16 +25,10 @@ const CompanyAddress = () => {
         <FormRow label="Address">
           <Input type="text" placeholder="Street, building, area" {...bind('address')} />
         </FormRow>
-        <FormRow label="City">
-          <Input type="text" placeholder="City" {...bind('city')} />
-        </FormRow>
-        <FormRow label="State">
-          <Input type="text" placeholder="State" {...bind('state')} />
-        </FormRow>
         <FormRow label="Country">
           <SelectSearch
             value={values.country}
-            onValueChange={(v) => setField('country', v)}
+            onValueChange={(v) => setCompanyCountry(v)}
             options={resolvedCountries}
             disabled={loading && countryOptions.length === 0}
             placeholder={
@@ -40,6 +36,28 @@ const CompanyAddress = () => {
             }
             searchPlaceholder="Search country..."
           />
+        </FormRow>
+        <FormRow label="State">
+          <SelectSearch
+            value={values.state}
+            onValueChange={(v) => setField('state', v)}
+            options={stateOptions}
+            disabled={!values.country || statesLoading}
+            placeholder={
+              !values.country
+                ? 'Select country first'
+                : statesLoading
+                  ? 'Loading states...'
+                  : stateOptions.length === 0
+                    ? 'No states found'
+                    : 'Select state'
+            }
+            searchPlaceholder="Search state..."
+            emptyMessage="No state found for selected country."
+          />
+        </FormRow>
+        <FormRow label="City">
+          <Input type="text" placeholder="City" {...bind('city')} />
         </FormRow>
         <FormRow label="Zip Code">
           <Input type="text" placeholder="380001" {...bind('zip')} />

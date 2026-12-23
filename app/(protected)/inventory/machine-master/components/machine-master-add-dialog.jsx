@@ -332,7 +332,7 @@ export default function MachineMasterAddDialog({
     try {
       setLoadingUnits(true);
 
-      const res = await apiFetch("/api/inventory/unit?limit=100");
+      const res = await apiFetch("/api/inventory/unit?limit=10000&sort=unitName&dir=asc&status=active");
       const json = await res.json();
 
       if (!res.ok) {
@@ -491,7 +491,7 @@ export default function MachineMasterAddDialog({
       setLoadingItems(true);
 
       const res = await apiFetch(
-        "/api/inventory/item-master?limit=100&status=active"
+        "/api/inventory/item-master?limit=10000&sort=ItemName&dir=asc"
       );
 
       const json = await res.json();
