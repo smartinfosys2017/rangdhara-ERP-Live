@@ -118,9 +118,19 @@ export function RequisitionSlipFormFields({
   items = [],
   units = [],
   brands = [],
+  statusOptions = [],
   loadingOptions = false,
   isEdit = false,
 }) {
+  const effectiveStatusOptions =
+    Array.isArray(statusOptions) && statusOptions.length > 0
+      ? statusOptions
+      : [
+          { value: "PENDING", label: "Pending" },
+          { value: "APPROVED", label: "Approved" },
+          { value: "REJECTED", label: "Rejected" },
+          { value: "CLOSED", label: "Closed" },
+        ];
   const unitMap = new Map(units.map((u) => [String(u.id), u]));
   const brandMap = new Map(brands.map((b) => [String(b.id), b]));
 
@@ -415,19 +425,20 @@ export function RequisitionSlipFormFields({
         <div className="space-y-1.5">
           <Label>Requisition Status</Label>
           <Select
-            value={form.approvalStatus || "PENDING"}
+            value={form.approvalStatus || effectiveStatusOptions[0]?.value || "PENDING"}
             onValueChange={(v) =>
               setForm((prev) => ({ ...prev, approvalStatus: v }))
             }
           >
             <SelectTrigger className="w-full">
-              <SelectValue placeholder="Select requisition  status" />
+              <SelectValue placeholder="Select requisition status" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="PENDING">Pending</SelectItem>
-              <SelectItem value="APPROVED">Approved</SelectItem>
-              <SelectItem value="REJECTED">Rejected</SelectItem>
-              <SelectItem value="CLOSED">Closed</SelectItem>
+              {effectiveStatusOptions.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -482,7 +493,7 @@ export function RequisitionSlipFormFields({
                 </div>
                 <div className="w-[180px] shrink-0 text-xs font-semibold">
                   Quantity <span className="text-destructive">*</span>  <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                    Primary
+                    Primary Unit
                   </span>
                 </div>
 
@@ -493,7 +504,7 @@ export function RequisitionSlipFormFields({
                     title={`${du.unitName}${du.abbreviation ? ` (${du.abbreviation})` : ""}`}
                   >
                     {du.unitName ? ` ${du.unitName}` : ""} <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                      Display
+                      Display Unit
                     </span>
                   </div>
                 ))}

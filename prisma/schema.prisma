@@ -1380,18 +1380,21 @@ model ContactCategory {
 }
 
 model EmployeeCandidateStatus {
-  id           String    @id @default(uuid())
-  StatusName   String    @db.VarChar(255)
-  CategoryName String    @db.VarChar(255)
-  description  String?
-  mode         String    @db.VarChar(255)
-  isDefault    Boolean   @default(false)
-  createby     String?
-  updateby     String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  deletedAt    DateTime?
-  lastSyncAt   DateTime?
+  id          String    @id @default(uuid())
+  StatusName  String    @db.VarChar(255)
+  roleId      String?
+  RoleName    String?   @db.VarChar(255)
+  module      String?   @db.VarChar(150)
+  moduleName  String?   @db.VarChar(255)
+  description String?
+  mode        String    @db.VarChar(255)
+  isDefault   Boolean   @default(false)
+  createby    String?
+  updateby    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+  lastSyncAt  DateTime?
 
   @@map("employee_candidate_status")
 }
@@ -1518,6 +1521,7 @@ model ChecklistDetail {
 model QuestionnaireCategory {
   id           String    @id @default(uuid())
   categoryName String    @db.VarChar(255)
+  parentId     String?
   description  String?
   status       Boolean   @default(true)
   createby     String?
@@ -1530,6 +1534,7 @@ model QuestionnaireCategory {
   questionnaireTypes QuestionnaireType[]
   candidates         Candidate[]
 
+  @@index([parentId])
   @@map("questionnaire_category")
 }
 
@@ -2136,7 +2141,7 @@ model RequisitionSlip {
   deliveryWithinDays Int                   @default(0)
   remarks            String?               @db.Text
   status             Boolean               @default(true)
-  approvalStatus     String                @default("PENDING") @db.VarChar(30)
+  approvalStatus     String                @default("PENDING") @db.VarChar(255)
   createby           String?
   updateby           String?
   createdAt          DateTime              @default(now())

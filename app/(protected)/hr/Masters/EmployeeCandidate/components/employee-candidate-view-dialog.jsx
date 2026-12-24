@@ -105,17 +105,32 @@ export default function EmployeeCandidateViewDialog({
                 </p>
               </div>
 
-              {/* CATEGORY */}
+              {/* ROLE AND MODULE */}
 
-              <div className="rounded-lg border p-4">
-                <div className="mb-2 flex items-center gap-2 font-semibold">
-                  <Tag className="h-4 w-4" />
-                  Category
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="rounded-lg border p-4">
+                  <div className="mb-2 flex items-center gap-2 font-semibold">
+                    <Tag className="h-4 w-4" />
+                    Role
+                  </div>
+
+                  <p className="text-sm">
+                    {EmployeeCandidate.RoleName || "-"}
+                  </p>
                 </div>
 
-                <p className="text-sm">
-                  {categoryName}
-                </p>
+                <div className="rounded-lg border p-4">
+                  <div className="mb-2 flex items-center gap-2 font-semibold">
+                    <Settings className="h-4 w-4" />
+                    Module
+                  </div>
+
+                  <p className="text-sm">
+                    {EmployeeCandidate.moduleName ||
+                      EmployeeCandidate.module ||
+                      "-"}
+                  </p>
+                </div>
               </div>
 
               {/* MODE AND DEFAULT */}

@@ -375,7 +375,7 @@ export default function RequisitionSlipList() {
         }
       };
 
-      const [departments, groups, items, units, brands, users] =
+      const [departments, groups, items, units, brands, users, masterStatuses] =
         await Promise.all([
           safeLoad("/api/hr/departments?limit=10000&status=active"),
           safeLoad(
@@ -387,9 +387,20 @@ export default function RequisitionSlipList() {
           safeLoad("/api/inventory/unit?limit=10000&status=all"),
           safeLoad("/api/inventory/brand_manufacturer?limit=10000&status=active"),
           safeLoad("/api/inventory/filter-users"),
+          safeLoad(
+            "/api/hr/EmployeeCandidate?module=requisition_slip&status=Active&limit=1000&sort=StatusName&dir=asc"
+          ),
         ]);
 
-      return { departments, groups, items, units, brands, users };
+      return {
+        departments,
+        groups,
+        items,
+        units,
+        brands,
+        users,
+        masterStatuses,
+      };
     },
     staleTime: 5 * 60 * 1000,
   });
@@ -400,6 +411,31 @@ export default function RequisitionSlipList() {
   const units = lookupData.units || [];
   const brands = lookupData.brands || [];
   const users = lookupData.users || [];
+  const masterStatuses = lookupData.masterStatuses || [];
+
+  const statusOptions = useMemo(() => {
+    if (Array.isArray(masterStatuses) && masterStatuses.length > 0) {
+      return masterStatuses
+        .filter((s) => s?.StatusName)
+        .map((s) => ({
+          value: String(s.StatusName).trim(),
+          label: String(s.StatusName).trim(),
+          isDefault: Boolean(s.isDefault),
+        }));
+    }
+
+    return [
+      { value: "PENDING", label: "Pending", isDefault: true },
+      { value: "APPROVED", label: "Approved", isDefault: false },
+      { value: "REJECTED", label: "Rejected", isDefault: false },
+      { value: "CLOSED", label: "Closed", isDefault: false },
+    ];
+  }, [masterStatuses]);
+
+  const defaultApprovalStatus = useMemo(() => {
+    const def = statusOptions.find((s) => s.isDefault);
+    return def?.value || statusOptions[0]?.value || "PENDING";
+  }, [statusOptions]);
 
   const buildListParams = useCallback(
     ({ page, limit }) => {
@@ -780,13 +816,18 @@ export default function RequisitionSlipList() {
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
-                {["PENDING", "APPROVED", "REJECTED", "CLOSED"].map((opt) => (
+                {statusOptions.map((opt) => (
                   <DropdownMenuItem
-                    key={opt}
-                    disabled={opt === current || bulkLoading}
-                    onClick={() => updateApprovalStatus([row.original.id], opt)}
+                    key={opt.value}
+                    disabled={
+                      opt.value.toLowerCase() === current.toLowerCase() ||
+                      bulkLoading
+                    }
+                    onClick={() =>
+                      updateApprovalStatus([row.original.id], opt.value)
+                    }
                   >
-                    {opt}
+                    {opt.label}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -1522,6 +1563,7 @@ export default function RequisitionSlipList() {
             groups={groups}
             items={items}
             users={users}
+            statusOptions={statusOptions}
             optionsLoading={optionsLoading}
           />
         </div>
@@ -1703,6 +1745,8 @@ export default function RequisitionSlipList() {
         items={items}
         units={units}
         brands={brands}
+        statusOptions={statusOptions}
+        defaultApprovalStatus={defaultApprovalStatus}
         loadingOptions={optionsLoading}
       />
 
@@ -1716,6 +1760,7 @@ export default function RequisitionSlipList() {
         items={items}
         units={units}
         brands={brands}
+        statusOptions={statusOptions}
         loadingOptions={optionsLoading}
       />
 

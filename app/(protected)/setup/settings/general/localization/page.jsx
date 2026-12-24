@@ -35,7 +35,10 @@ import {
   AlertIcon,
   AlertTitle,
 } from '@/components/ui/alert';
-
+import {
+  StorageEngineSettings,
+  DEFAULT_STORAGE_SETTINGS,
+} from "./storage/storage-engine-settings";
 /*
 |--------------------------------------------------------------------------
 | Localization Settings Page
@@ -64,6 +67,10 @@ export default function LocalizationSettingsPage() {
     setOutputClientPdfInClientLanguage,
   ] = useState(true);
 
+  const [storageSettings, setStorageSettings] = useState(
+    DEFAULT_STORAGE_SETTINGS
+  );
+
   /*
   |--------------------------------------------------------------------------
   | Loading / Saving
@@ -80,12 +87,24 @@ export default function LocalizationSettingsPage() {
   */
 
   useEffect(() => {
-    loadLocalizationSettings();
+    const loadSettings = async () => {
+      setLoading(true);
+
+      try {
+        await Promise.all([
+          loadLocalizationSettings(),
+          loadStorageSettings(),
+        ]);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadSettings();
   }, []);
 
   const loadLocalizationSettings = async () => {
     try {
-      setLoading(true);
 
       const response = await fetch(
         '/api/settings/general/localization',
@@ -166,8 +185,38 @@ export default function LocalizationSettingsPage() {
         error
       );
       showErrorToast('Unable to load localization settings.');
-    } finally {
-      setLoading(false);
+    }
+  };
+
+  const loadStorageSettings = async () => {
+    try {
+      const response = await fetch(
+        '/api/settings/general/storage',
+        {
+          method: 'GET',
+          cache: 'no-store',
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.message || 'Failed to load storage settings.'
+        );
+      }
+
+      setStorageSettings({
+        ...DEFAULT_STORAGE_SETTINGS,
+        ...result.data,
+        providers: {
+          ...DEFAULT_STORAGE_SETTINGS.providers,
+          ...result.data?.providers,
+        },
+      });
+    } catch (error) {
+      console.error('Failed to load storage settings:', error);
+      showErrorToast('Unable to load storage settings.');
     }
   };
 
@@ -261,6 +310,26 @@ export default function LocalizationSettingsPage() {
         );
       }
 
+      const storageResponse = await fetch(
+        '/api/settings/general/storage',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            storageSettings,
+          }),
+        }
+      );
+
+      const storageResult = await storageResponse.json();
+
+      if (!storageResponse.ok || !storageResult.success) {
+        throw new Error(
+          storageResult.message || 'Failed to save storage settings.'
+        );
+      }
       /*
       |--------------------------------------------------------------------------
       | Success Toast
@@ -269,19 +338,23 @@ export default function LocalizationSettingsPage() {
       showSuccessToast(
         'Localization settings saved successfully.'
       );
+
       /*
       |--------------------------------------------------------------------------
       | Reload Saved Settings
       |--------------------------------------------------------------------------
       */
 
-      await loadLocalizationSettings();
+      await Promise.all([
+        loadLocalizationSettings(),
+        loadStorageSettings(),
+      ]);
     } catch (error) {
       console.error(
         'Localization save error:',
         error
       );
-      showErrorToast(`Something went wrong while saving settings`);
+      showErrorToast(error.message || 'Something went wrong while saving settings');
     } finally {
       setSaving(false);
     }
@@ -681,6 +754,11 @@ export default function LocalizationSettingsPage() {
             </div>
           </SettingsField>
 
+          <StorageEngineSettings
+            value={storageSettings}
+            onChange={setStorageSettings}
+            disabled={saving}
+          />
           {/*
         |--------------------------------------------------------------------------
         | SETTINGS DIVIDER

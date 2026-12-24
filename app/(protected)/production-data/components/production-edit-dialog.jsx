@@ -1131,10 +1131,9 @@ export default function ProductionEditDialog({
                 <div>
                   <label className="mb-2 block text-sm font-medium">
                     {capitalizeWords(unitLabel.unitName) || "Quantity"}{" "}
-                    <Badge variant="secondary">
-                      Primary
-                    </Badge>
-                    <span className="text-destructive"> *</span>
+                    <span className="text-destructive">*</span>  <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                      Primary Unit
+                    </span>
                   </label>
 
                   <div className="relative">
@@ -1172,9 +1171,9 @@ export default function ProductionEditDialog({
                     <div key={unit.id}>
                       <label className="mb-2 block text-sm font-medium">
                         {capitalizeWords(label.unitName) || "Display Quantity"}{" "}
-                        <Badge variant="secondary">
-                          Display
-                        </Badge>
+                        <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                          Display Unit
+                        </span>
                       </label>
 
                       <div className="relative">

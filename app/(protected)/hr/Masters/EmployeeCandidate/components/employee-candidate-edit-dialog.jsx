@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -27,6 +26,44 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { SelectSearch } from "@/components/ui/select-search";
+
+// =======================================================
+// HELPERS
+// =======================================================
+
+const flattenMenus = (menus = [], parentTitle = "") => {
+  const result = [];
+  const seen = new Set();
+
+  const walk = (items, prefix) => {
+    if (!Array.isArray(items)) return;
+
+    for (const menu of items) {
+      const title = String(menu?.title || "").trim();
+      const label = prefix ? `${prefix} / ${title}` : title;
+      const slug = String(menu?.slug || "").trim();
+      const path = String(menu?.path || "").trim();
+      const key = slug || (path ? path.replace(/^\//, "").replace(/\//g, "_") : "");
+
+      if (key && title && menu?.menuType !== "separator" && !seen.has(key)) {
+        seen.add(key);
+        result.push({
+          value: key,
+          label,
+          name: title,
+        });
+      }
+
+      if (Array.isArray(menu?.children) && menu.children.length > 0) {
+        walk(menu.children, label);
+      }
+    }
+  };
+
+  walk(menus, parentTitle);
+  return result.sort((a, b) => a.label.localeCompare(b.label));
+};
 
 // =======================================================
 // EMPTY FORM
@@ -35,29 +72,23 @@ import {
 const EMPTY_FORM = {
   id: null,
   StatusName: "",
-  CategoryId: "",
+  roleId: "",
+  module: "",
+  moduleName: "",
   mode: "Active",
   description: "",
   isDefault: "false",
 };
 
 // =======================================================
-// CATEGORY HELPERS
+// ROLE HELPERS
 // =======================================================
 
-const getCategoryId = (category) =>
-  String(
-    category?.id ??
-    category?.CategoryId ??
-    category?.categoryId ??
-    ""
-  );
+const getRoleId = (role) =>
+  String(role?.id ?? role?.roleId ?? role?.RoleId ?? "");
 
-const getCategoryName = (category) =>
-  category?.CategoryName ||
-  category?.categoryName ||
-  category?.name ||
-  "";
+const getRoleName = (role) =>
+  role?.name || role?.roleName || role?.RoleName || "";
 
 // =======================================================
 // COMPONENT
@@ -71,57 +102,99 @@ export default function EmployeeCandidateEditDialog({
 }) {
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [errors, setErrors] = useState({});
-  const [categories, setCategories] = useState([]);
-  const [loadingCategories, setLoadingCategories] = useState(false);
+  const [roles, setRoles] = useState([]);
+  const [loadingRoles, setLoadingRoles] = useState(false);
+  const [modules, setModules] = useState([]);
+  const [loadingModules, setLoadingModules] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // =======================================================
-  // LOAD CATEGORIES
+  // LOAD ROLES
   // =======================================================
 
   useEffect(() => {
-    const fetchCategories = async () => {
+    if (!open) return;
+
+    const fetchRoles = async () => {
       try {
-        const response = await fetch("/api/hr/ContactCategory?limit=100");
-        const result = await response.json();
+        setLoadingRoles(true);
 
-        const categoryList = Array.isArray(result)
-          ? result
-          : result.data?.items ||
-          result.data?.categories ||
-          result.data ||
-          [];
-
-        setCategories(categoryList);
-
-        const savedCategoryName =
-          EmployeeCandidate?.CategoryName || "";
-
-        const matchedCategory = categoryList.find(
-          (category) =>
-            getCategoryName(category).trim().toLowerCase() ===
-            savedCategoryName.trim().toLowerCase()
+        const response = await fetch(
+          "/api/user-management/roles/select"
         );
 
-        setForm({
-          id: EmployeeCandidate?.id || "",
-          StatusName: EmployeeCandidate?.StatusName || "",
-          CategoryId: matchedCategory
-            ? String(getCategoryId(matchedCategory))
-            : "",
-          mode: EmployeeCandidate?.mode || "Active",
-          description: EmployeeCandidate?.description || "",
-          isDefault: EmployeeCandidate?.isDefault ? "true" : "false",
-        });
+        const result = await response.json();
+
+        if (!response.ok || result.success === false) {
+          throw new Error(
+            result.message || "Failed to load roles."
+          );
+        }
+
+        const roleList = Array.isArray(result)
+          ? result
+          : Array.isArray(result.data)
+            ? result.data
+            : Array.isArray(result.data?.items)
+              ? result.data.items
+              : [];
+
+        setRoles(roleList);
       } catch (error) {
-        console.error("Error fetching categories:", error);
+        console.error("ROLE FETCH ERROR:", error);
+        toast.error(error.message || "Failed to load roles.");
+        setRoles([]);
+      } finally {
+        setLoadingRoles(false);
       }
     };
 
-    if (open && EmployeeCandidate) {
-      fetchCategories();
+    fetchRoles();
+  }, [open]);
+
+  // =======================================================
+// LOAD MODULES (MENUS) - REQUISITION SLIP ONLY
+// =======================================================
+
+useEffect(() => {
+  if (!open) return;
+
+  const fetchModules = async () => {
+    try {
+      setLoadingModules(true);
+
+      const response = await fetch("/api/menu");
+      const result = await response.json();
+
+      if (!response.ok || result.success === false) {
+        throw new Error(result.message || "Failed to load modules.");
+      }
+
+      const menuTree = Array.isArray(result?.menus)
+        ? result.menus
+        : Array.isArray(result?.data)
+          ? result.data
+          : [];
+
+      const flattenedModules = flattenMenus(menuTree);
+
+      setModules(
+        flattenedModules.filter(
+          (module) =>
+            module.name?.trim().toLowerCase() === "requisition slip"
+        )
+      );
+    } catch (error) {
+      console.error("MODULE FETCH ERROR:", error);
+      toast.error(error.message || "Failed to load modules.");
+      setModules([]);
+    } finally {
+      setLoadingModules(false);
     }
-  }, [open, EmployeeCandidate]);
+  };
+
+  fetchModules();
+}, [open]);
 
   // =======================================================
   // LOAD EXISTING DATA
@@ -136,12 +209,16 @@ export default function EmployeeCandidateEditDialog({
 
         StatusName: EmployeeCandidate.StatusName || "",
 
-        CategoryId: String(
-          EmployeeCandidate.CategoryId ??
-          EmployeeCandidate.categoryId ??
-          EmployeeCandidate.category?.id ??
+        roleId: String(
+          EmployeeCandidate.roleId ??
+          EmployeeCandidate.RoleId ??
+          EmployeeCandidate.role?.id ??
           ""
         ),
+
+        module: EmployeeCandidate.module || "",
+
+        moduleName: EmployeeCandidate.moduleName || "",
 
         mode: EmployeeCandidate.mode || "Active",
 
@@ -190,8 +267,8 @@ export default function EmployeeCandidateEditDialog({
         "Status name must not exceed 255 characters.";
     }
 
-    if (!form.CategoryId) {
-      newErrors.CategoryId = "Please select a category.";
+    if (!form.roleId) {
+      newErrors.roleId = "Please select a role.";
     }
 
     if (!["Active", "Inactive", "Hold"].includes(form.mode)) {
@@ -217,15 +294,12 @@ export default function EmployeeCandidateEditDialog({
 
     const EmployeeCandidateData = {
       id: form.id,
-
       StatusName: form.StatusName.trim(),
-
-      CategoryId: form.CategoryId || null,
-
+      roleId: form.roleId,
+      module: form.module || null,
+      moduleName: form.moduleName || null,
       mode: form.mode,
-
       description: form.description.trim() || null,
-
       isDefault: form.isDefault === "true",
     };
 
@@ -298,7 +372,7 @@ export default function EmployeeCandidateEditDialog({
       }}
     >
       <DialogContent>
-        <div className="flex flex-col h-full max-h-[90vh] overflow-hidden">
+        <div className="flex h-full max-h-[90vh] flex-col overflow-hidden">
 
           <DialogHeader>
             <DialogTitle>
@@ -310,8 +384,8 @@ export default function EmployeeCandidateEditDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
-            <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
+          <ScrollArea className="min-h-0 grow">
+            <DialogBody className="space-y-6 px-0 pt-0">
 
               {/* STATUS NAME */}
 
@@ -336,44 +410,88 @@ export default function EmployeeCandidateEditDialog({
                 )}
               </div>
 
-              {/* CATEGORY */}
+              {/* ROLE */}
 
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Category{" "}
+                  Role{" "}
                   <span className="text-destructive">*</span>
                 </label>
 
                 <Select
-                  value={form.CategoryId}
+                  value={form.roleId}
                   onValueChange={(value) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      CategoryId: value,
-                    }))
+                    handleChange("roleId", value)
                   }
+                  disabled={loadingRoles}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder="Select Category" />
+                    <SelectValue
+                      placeholder={
+                        loadingRoles
+                          ? "Loading roles..."
+                          : "Select role"
+                      }
+                    />
                   </SelectTrigger>
 
                   <SelectContent>
-                    {categories.map((category) => (
-                      <SelectItem
-                        key={getCategoryId(category)}
-                        value={String(getCategoryId(category))}
-                      >
-                        {getCategoryName(category)}
-                      </SelectItem>
-                    ))}
+                    {roles.map((role) => {
+                      const roleId = getRoleId(role);
+                      const roleName = getRoleName(role);
+
+                      if (!roleId || !roleName) return null;
+
+                      return (
+                        <SelectItem
+                          key={roleId}
+                          value={roleId}
+                        >
+                          {roleName}
+                        </SelectItem>
+                      );
+                    })}
                   </SelectContent>
                 </Select>
 
-                {errors.CategoryId && (
+                {errors.roleId && (
                   <p className="mt-1 text-xs text-destructive">
-                    {errors.CategoryId}
+                    {errors.roleId}
                   </p>
                 )}
+              </div>
+
+              {/* MODULE */}
+
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Module
+                </label>
+
+                <SelectSearch
+                  value={form.module}
+                  onValueChange={(value) => {
+                    const selected = modules.find(
+                      (m) => m.value === value
+                    );
+                    setForm((prev) => ({
+                      ...prev,
+                      module: value || "",
+                      moduleName:
+                        selected?.name ||
+                        selected?.label ||
+                        "",
+                    }));
+                  }}
+                  options={modules}
+                  disabled={loadingModules}
+                  placeholder={
+                    loadingModules
+                      ? "Loading modules..."
+                      : "Select module"
+                  }
+                  searchPlaceholder="Search module..."
+                />
               </div>
 
               {/* MODE */}
@@ -478,7 +596,7 @@ export default function EmployeeCandidateEditDialog({
             <Button
               type="button"
               onClick={handleSave}
-              disabled={saving || loadingCategories}
+              disabled={saving || loadingRoles}
             >
               {saving ? "Updating..." : "Update"}
             </Button>

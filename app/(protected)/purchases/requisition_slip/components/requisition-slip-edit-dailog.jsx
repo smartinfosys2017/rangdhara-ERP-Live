@@ -122,6 +122,7 @@ export default function RequisitionSlipEditDialog({
   items = [],
   units = [],
   brands = [],
+  statusOptions = [],
   loadingOptions = false,
 }) {
   const [form, setForm] = useState(() => buildFormFromRecord(record));
@@ -262,6 +263,7 @@ export default function RequisitionSlipEditDialog({
                 items={items}
                 units={units}
                 brands={brands}
+                statusOptions={statusOptions}
                 loadingOptions={loadingOptions}
                 isEdit={true}
               />

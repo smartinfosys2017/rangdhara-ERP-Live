@@ -1283,6 +1283,38 @@ const EmployeeCandidateList = () => {
                 size: 220,
             },
             {
+                accessorKey: "RoleName",
+                id: "RoleName",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Role"
+                        column={column}
+                        visibility
+                    />
+                ),
+                cell: ({ row }) => (
+                    <span>{row.original.RoleName || "-"}</span>
+                ),
+                size: 160,
+            },
+            {
+                accessorKey: "moduleName",
+                id: "moduleName",
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Module"
+                        column={column}
+                        visibility
+                    />
+                ),
+                cell: ({ row }) => (
+                    <span>
+                        {row.original.moduleName || row.original.module || "-"}
+                    </span>
+                ),
+                size: 180,
+            },
+            {
                 accessorKey: "description",
                 id: "description",
                 header: ({ column }) => (

@@ -26,6 +26,44 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
+import { SelectSearch } from "@/components/ui/select-search";
+
+// =======================================================
+// HELPERS
+// =======================================================
+
+const flattenMenus = (menus = [], parentTitle = "") => {
+    const result = [];
+    const seen = new Set();
+
+    const walk = (items, prefix) => {
+        if (!Array.isArray(items)) return;
+
+        for (const menu of items) {
+            const title = String(menu?.title || "").trim();
+            const label = prefix ? `${prefix} / ${title}` : title;
+            const slug = String(menu?.slug || "").trim();
+            const path = String(menu?.path || "").trim();
+            const key = slug || (path ? path.replace(/^\//, "").replace(/\//g, "_") : "");
+
+            if (key && title && menu?.menuType !== "separator" && !seen.has(key)) {
+                seen.add(key);
+                result.push({
+                    value: key,
+                    label,
+                    name: title,
+                });
+            }
+
+            if (Array.isArray(menu?.children) && menu.children.length > 0) {
+                walk(menu.children, label);
+            }
+        }
+    };
+
+    walk(menus, parentTitle);
+    return result.sort((a, b) => a.label.localeCompare(b.label));
+};
 
 // =======================================================
 // DEFAULT FORM
@@ -33,32 +71,12 @@ import {
 
 const DEFAULT_FORM = {
     StatusName: "",
-    CategoryId: "",
+    roleId: "",
+    module: "",
+    moduleName: "",
     mode: "Active",
     description: "",
     isDefault: "false",
-};
-
-// =======================================================
-// CATEGORY HELPERS
-// =======================================================
-
-const getCategoryId = (category) => {
-    return (
-        category?.CategoryId ??
-        category?.categoryId ??
-        category?.id ??
-        ""
-    );
-};
-
-const getCategoryName = (category) => {
-    return (
-        category?.CategoryName ||
-        category?.categoryName ||
-        category?.name ||
-        ""
-    );
 };
 
 // =======================================================
@@ -73,54 +91,96 @@ export default function AddDialog({
 }) {
     const [form, setForm] = useState(DEFAULT_FORM);
     const [errors, setErrors] = useState({});
-    const [categories, setCategories] = useState([]);
-    const [loadingCategories, setLoadingCategories] = useState(false);
+    const [roles, setRoles] = useState([]);
+    const [loadingRoles, setLoadingRoles] = useState(false);
+    const [modules, setModules] = useState([]);
+    const [loadingModules, setLoadingModules] = useState(false);
     const [saving, setSaving] = useState(false);
 
     // =======================================================
-    // FETCH CATEGORIES
+    // FETCH ROLES
     // =======================================================
 
     useEffect(() => {
         if (!open) return;
 
-        const fetchCategories = async () => {
+        const fetchRoles = async () => {
             try {
-                setLoadingCategories(true);
+                setLoadingRoles(true);
 
                 const response = await fetch(
-                    "/api/hr/ContactCategory?limit=100&status=active"
+                    "/api/user-management/roles/select"
                 );
 
                 const result = await response.json();
 
                 if (!response.ok || result.success === false) {
                     throw new Error(
-                        result.message || "Failed to load categories."
+                        result.message || "Failed to load roles."
                     );
                 }
 
-                const categoryList = Array.isArray(result)
+                const roleList = Array.isArray(result)
                     ? result
                     : Array.isArray(result.data)
                         ? result.data
-                        : Array.isArray(result.data?.items)
-                            ? result.data.items
-                            : Array.isArray(result.data?.categories)
-                                ? result.data.categories
-                                : [];
+                        : [];
 
-                setCategories(categoryList);
+                setRoles(roleList);
             } catch (error) {
-                console.error("CATEGORY FETCH ERROR:", error);
-                toast.error(error.message || "Failed to load categories.");
-                setCategories([]);
+                console.error("ROLE FETCH ERROR:", error);
+                toast.error(error.message || "Failed to load roles.");
+                setRoles([]);
             } finally {
-                setLoadingCategories(false);
+                setLoadingRoles(false);
             }
         };
 
-        fetchCategories();
+        fetchRoles();
+    }, [open]);
+
+    // =======================================================
+    // LOAD MODULES (MENUS) - REQUISITION SLIP ONLY
+    // =======================================================
+
+    useEffect(() => {
+        if (!open) return;
+
+        const fetchModules = async () => {
+            try {
+                setLoadingModules(true);
+
+                const response = await fetch("/api/menu");
+                const result = await response.json();
+
+                if (!response.ok || result.success === false) {
+                    throw new Error(result.message || "Failed to load modules.");
+                }
+
+                const menuTree = Array.isArray(result?.menus)
+                    ? result.menus
+                    : Array.isArray(result?.data)
+                        ? result.data
+                        : [];
+
+                const flattenedModules = flattenMenus(menuTree);
+
+                setModules(
+                    flattenedModules.filter(
+                        (module) =>
+                            module.name?.trim().toLowerCase() === "requisition slip"
+                    )
+                );
+            } catch (error) {
+                console.error("MODULE FETCH ERROR:", error);
+                toast.error(error.message || "Failed to load modules.");
+                setModules([]);
+            } finally {
+                setLoadingModules(false);
+            }
+        };
+
+        fetchModules();
     }, [open]);
 
     // =======================================================
@@ -133,13 +193,14 @@ export default function AddDialog({
         if (item) {
             setForm({
                 StatusName: item.StatusName || "",
-                CategoryId: String(
-                    item.CategoryId ??
-                    item.categoryId ??
-                    item.category?.CategoryId ??
-                    item.category?.id ??
+                roleId: String(
+                    item.roleId ??
+                    item.RoleId ??
+                    item.role?.id ??
                     ""
                 ),
+                module: item.module || "",
+                moduleName: item.moduleName || "",
                 mode: item.mode || "Active",
                 description: item.description || "",
                 isDefault: item.isDefault ? "true" : "false",
@@ -150,28 +211,6 @@ export default function AddDialog({
 
         setErrors({});
     }, [open, item]);
-
-    // =======================================================
-    // SELECT DEFAULT CATEGORY
-    // =======================================================
-
-    useEffect(() => {
-        if (!open || item || !categories.length) return;
-
-        const defaultCategory = categories.find(
-            (category) =>
-                category.isDefault === true ||
-                category.isDefault === 1 ||
-                category.isDefault === "true"
-        );
-
-        if (defaultCategory) {
-            setForm((prev) => ({
-                ...prev,
-                CategoryId: String(getCategoryId(defaultCategory)),
-            }));
-        }
-    }, [open, item, categories]);
 
     // =======================================================
     // UPDATE FIELD
@@ -205,9 +244,9 @@ export default function AddDialog({
                 "Status name must not exceed 255 characters.";
         }
 
-        if (!form.CategoryId) {
-            newErrors.CategoryId = "Please select a category.";
-        }
+        // if (!form.roleId) {
+        //     newErrors.roleId = "Please select a role.";
+        // }
 
         if (!["Active", "Inactive", "Hold"].includes(form.mode)) {
             newErrors.mode = "Please select a valid mode.";
@@ -230,9 +269,11 @@ export default function AddDialog({
     const handleSave = async () => {
         if (!validate()) return;
 
-        const categoryData = {
+        const statusData = {
             StatusName: form.StatusName.trim(),
-            CategoryId: form.CategoryId,
+            roleId: form.roleId,
+            module: form.module || null,
+            moduleName: form.moduleName || null,
             mode: form.mode,
             description: form.description.trim() || null,
             isDefault: form.isDefault === "true",
@@ -250,9 +291,9 @@ export default function AddDialog({
                     item
                         ? {
                             id: item.id,
-                            ...categoryData,
+                            ...statusData,
                         }
-                        : categoryData
+                        : statusData
                 ),
             });
 
@@ -309,7 +350,8 @@ export default function AddDialog({
             }}
         >
             <DialogContent>
-                <div className="flex flex-col h-full max-h-[90vh] overflow-hidden">
+                <div className="flex h-full max-h-[90vh] flex-col overflow-hidden">
+
                     <DialogHeader>
                         <DialogTitle>
                             {item ? "Edit Status" : "Add Status"}
@@ -322,8 +364,8 @@ export default function AddDialog({
                         </DialogDescription>
                     </DialogHeader>
 
-                    <ScrollArea className="grow min-h-0 flex flex-col h-full max-h-[90vh] overflow-hidden">
-                        <DialogBody className="space-y-6 pt-0 px-0 min-h-0">
+                    <ScrollArea className="min-h-0 grow">
+                        <DialogBody className="space-y-6 px-0 pt-0">
 
                             {/* STATUS NAME */}
 
@@ -348,57 +390,80 @@ export default function AddDialog({
                                 )}
                             </div>
 
-                            {/* CATEGORY */}
+                            {/* ROLE */}
 
                             <div>
                                 <label className="mb-2 block text-sm font-medium">
-                                    Category{" "}
-                                    <span className="text-destructive">*</span>
+                                    Role{" "}
                                 </label>
 
                                 <Select
-                                    value={form.CategoryId}
+                                    value={form.roleId}
                                     onValueChange={(value) =>
-                                        updateField("CategoryId", value)
+                                        updateField("roleId", value)
                                     }
-                                    disabled={loadingCategories}
+                                    disabled={loadingRoles}
                                 >
                                     <SelectTrigger>
                                         <SelectValue
                                             placeholder={
-                                                loadingCategories
-                                                    ? "Loading categories..."
-                                                    : "Select category"
+                                                loadingRoles
+                                                    ? "Loading roles..."
+                                                    : "Select role"
                                             }
                                         />
                                     </SelectTrigger>
 
                                     <SelectContent>
-                                        {categories.map((category) => {
-                                            const categoryId = getCategoryId(category);
-                                            const categoryName = getCategoryName(category);
-
-                                            if (!categoryId || !categoryName) {
-                                                return null;
-                                            }
-
-                                            return (
-                                                <SelectItem
-                                                    key={categoryId}
-                                                    value={String(categoryId)}
-                                                >
-                                                    {categoryName}
-                                                </SelectItem>
-                                            );
-                                        })}
+                                        {roles.map((role) => (
+                                            <SelectItem
+                                                key={role.id}
+                                                value={String(role.id)}
+                                            >
+                                                {role.name}
+                                            </SelectItem>
+                                        ))}
                                     </SelectContent>
                                 </Select>
 
-                                {errors.CategoryId && (
+                                {errors.roleId && (
                                     <p className="mt-1 text-xs text-destructive">
-                                        {errors.CategoryId}
+                                        {errors.roleId}
                                     </p>
                                 )}
+                            </div>
+
+                            {/* MODULE */}
+
+                            <div>
+                                <label className="mb-2 block text-sm font-medium">
+                                    Module
+                                </label>
+
+                                <SelectSearch
+                                    value={form.module}
+                                    onValueChange={(value) => {
+                                        const selected = modules.find(
+                                            (m) => m.value === value
+                                        );
+                                        setForm((prev) => ({
+                                            ...prev,
+                                            module: value || "",
+                                            moduleName:
+                                                selected?.name ||
+                                                selected?.label ||
+                                                "",
+                                        }));
+                                    }}
+                                    options={modules}
+                                    disabled={loadingModules}
+                                    placeholder={
+                                        loadingModules
+                                            ? "Loading modules..."
+                                            : "Select module"
+                                    }
+                                    searchPlaceholder="Search module..."
+                                />
                             </div>
 
                             {/* MODE */}
@@ -488,7 +553,6 @@ export default function AddDialog({
                             </div>
 
                         </DialogBody>
-                        <ScrollArea className="hidden" />
                     </ScrollArea>
 
                     <DialogFooter className="gap-2">
@@ -504,7 +568,7 @@ export default function AddDialog({
                         <Button
                             type="button"
                             onClick={handleSave}
-                            disabled={saving || loadingCategories}
+                            disabled={saving || loadingRoles}
                         >
                             {saving
                                 ? "Saving..."

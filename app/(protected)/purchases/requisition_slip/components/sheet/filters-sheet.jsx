@@ -256,7 +256,7 @@ function MultiSelectFilter({
   );
 }
 
-const APPROVAL_OPTIONS = [
+const DEFAULT_APPROVAL_OPTIONS = [
   { value: "PENDING", label: "Pending" },
   { value: "APPROVED", label: "Approved" },
   { value: "REJECTED", label: "Rejected" },
@@ -299,8 +299,13 @@ export function RequisitionSlipFiltersSheet({
   groups = [],
   items = [],
   users = [],
+  statusOptions = [],
   optionsLoading = false,
 }) {
+  const effectiveApprovalOptions =
+    Array.isArray(statusOptions) && statusOptions.length > 0
+      ? statusOptions
+      : DEFAULT_APPROVAL_OPTIONS;
   const [open, setOpen] = useState(false);
 
   const [draftStatus, setDraftStatus] = useState(statusFilter || "all");
@@ -462,7 +467,7 @@ export function RequisitionSlipFiltersSheet({
               <MultiSelectFilter
                 label="Approval Status"
                 placeholder="All approval statuses"
-                options={APPROVAL_OPTIONS}
+                options={effectiveApprovalOptions}
                 value={draftApproval}
                 onChange={setDraftApproval}
               />

@@ -55,13 +55,13 @@ const showError = (message) =>
 
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
-const createInitialForm = () => ({
+const createInitialForm = (defaultApprovalStatus = "PENDING") => ({
   requisitionDate: todayISO(),
   requisitionNumber: "",
   departmentId: "",
   purpose: "",
   deliveryWithinDays: "0",
-  approvalStatus: "PENDING",
+  approvalStatus: defaultApprovalStatus || "PENDING",
   status: true,
   remarks: "",
   items: [createEmptyItemRow()],
@@ -76,16 +76,18 @@ export default function RequisitionSlipAddDialog({
   items = [],
   units = [],
   brands = [],
+  statusOptions = [],
+  defaultApprovalStatus = "PENDING",
   loadingOptions = false,
 }) {
-  const [form, setForm] = useState(createInitialForm);
+  const [form, setForm] = useState(() => createInitialForm(defaultApprovalStatus));
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
 
-    const initial = createInitialForm();
+    const initial = createInitialForm(defaultApprovalStatus);
     setForm(initial);
     setErrors({});
 
@@ -112,7 +114,7 @@ export default function RequisitionSlipAddDialog({
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [open, defaultApprovalStatus]);
 
   const validate = () => {
     const nextErrors = {};
@@ -237,6 +239,7 @@ export default function RequisitionSlipAddDialog({
                 items={items}
                 units={units}
                 brands={brands}
+                statusOptions={statusOptions}
                 loadingOptions={loadingOptions}
               />
             </DialogBody>

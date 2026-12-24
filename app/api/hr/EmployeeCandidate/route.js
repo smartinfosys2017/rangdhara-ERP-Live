@@ -94,7 +94,7 @@ const getEmployeeCandidateWhere = (searchParams) => {
               },
             },
             {
-              CategoryName: {
+              RoleName: {
                 contains: query,
                 mode: "insensitive",
               },
@@ -184,7 +184,9 @@ export async function GET(request) {
     const allowedSortFields = [
       "id",
       "StatusName",
-      "CategoryName",
+      "RoleName",
+      "module",
+      "moduleName",
       "description",
       "mode",
       "isDefault",
@@ -209,7 +211,7 @@ export async function GET(request) {
       status.toLowerCase() === "all"
         ? "all"
         : status.charAt(0).toUpperCase() +
-          status.slice(1).toLowerCase();
+        status.slice(1).toLowerCase();
 
     const allowedModes = ["Active", "Inactive", "Hold"];
 
@@ -295,6 +297,8 @@ export async function GET(request) {
       );
     }
 
+    const moduleParam = searchParams.get("module")?.trim() || "";
+
     // Build Prisma WHERE condition
     const where = {
       deletedAt: null,
@@ -304,36 +308,58 @@ export async function GET(request) {
         ? { mode: normalizedStatus }
         : {}),
 
+      // Optional module filter (e.g. requisition_slip)
+      ...(moduleParam && moduleParam.toLowerCase() !== "all"
+        ? {
+          module: {
+            equals: moduleParam,
+            mode: "insensitive",
+          },
+        }
+        : {}),
+
       // Search
       ...(query
         ? {
-            OR: [
-              {
-                StatusName: {
-                  contains: query,
-                  mode: "insensitive",
-                },
+          OR: [
+            {
+              StatusName: {
+                contains: query,
+                mode: "insensitive",
               },
-              {
-                CategoryName: {
-                  contains: query,
-                  mode: "insensitive",
-                },
+            },
+            {
+              RoleName: {
+                contains: query,
+                mode: "insensitive",
               },
-              {
-                description: {
-                  contains: query,
-                  mode: "insensitive",
-                },
+            },
+            {
+              module: {
+                contains: query,
+                mode: "insensitive",
               },
-              {
-                mode: {
-                  contains: query,
-                  mode: "insensitive",
-                },
+            },
+            {
+              moduleName: {
+                contains: query,
+                mode: "insensitive",
               },
-            ],
-          }
+            },
+            {
+              description: {
+                contains: query,
+                mode: "insensitive",
+              },
+            },
+            {
+              mode: {
+                contains: query,
+                mode: "insensitive",
+              },
+            },
+          ],
+        }
         : {}),
 
       // Created date
@@ -407,7 +433,9 @@ export async function POST(request) {
     const body = await request.json();
 
     const StatusName = body.StatusName?.trim();
-    const CategoryId = body.CategoryId || null;
+    const roleId = body.roleId || null;
+    const moduleKey = body.module?.trim() || null;
+    const moduleName = body.moduleName?.trim() || null;
     const description = body.description?.trim() || null;
     const mode = body.mode || "Active";
     const isDefault = body.isDefault ?? false;
@@ -459,29 +487,29 @@ export async function POST(request) {
     }
 
     // =======================================================
-    // GET CATEGORY NAME
+    // GET ROLE NAME (OPTIONAL)
     // =======================================================
 
-    let CategoryName = "";
+    let RoleName = "";
 
-    if (CategoryId) {
-      const category = await prisma.ContactCategory.findUnique({
+    if (roleId) {
+      const role = await prisma.userRole.findUnique({
         where: {
-          id: CategoryId,
+          id: roleId,
         },
       });
 
-      if (!category) {
+      if (!role) {
         return NextResponse.json(
           {
             success: false,
-            message: "Selected category was not found.",
+            message: "Selected role was not found.",
           },
           { status: 404 }
         );
       }
 
-      CategoryName = category.CategoryName;
+      RoleName = role.name;
     }
 
     // =======================================================
@@ -494,6 +522,9 @@ export async function POST(request) {
           equals: StatusName,
           mode: "insensitive",
         },
+        module: moduleKey
+          ? { equals: moduleKey, mode: "insensitive" }
+          : null,
         deletedAt: null,
       },
     });
@@ -517,6 +548,9 @@ export async function POST(request) {
         await tx.EmployeeCandidateStatus.updateMany({
           where: {
             isDefault: true,
+            module: moduleKey
+              ? { equals: moduleKey, mode: "insensitive" }
+              : null,
             deletedAt: null,
           },
           data: {
@@ -528,7 +562,10 @@ export async function POST(request) {
       return tx.EmployeeCandidateStatus.create({
         data: {
           StatusName,
-          CategoryName,
+          roleId,
+          RoleName,
+          module: moduleKey,
+          moduleName,
           description,
           mode,
           isDefault,
@@ -544,7 +581,7 @@ export async function POST(request) {
     await logEmployeeCandidate({
       request,
       event: "create",
-      StatusName,
+      EmployeeCandidate,
       user,
     });
 
@@ -675,6 +712,15 @@ export async function PUT(request) {
     // CHECK DUPLICATE STATUS NAME
     // ======================================================
 
+    const nextModule =
+      body.module !== undefined
+        ? body.module?.trim() || null
+        : existing.module;
+    const nextModuleName =
+      body.moduleName !== undefined
+        ? body.moduleName?.trim() || null
+        : existing.moduleName;
+
     const duplicateEmployeeCandidate =
       await prisma.EmployeeCandidateStatus.findFirst({
         where: {
@@ -682,6 +728,9 @@ export async function PUT(request) {
             equals: StatusName,
             mode: "insensitive",
           },
+          module: nextModule
+            ? { equals: nextModule, mode: "insensitive" }
+            : null,
           id: {
             not: body.id,
           },
@@ -700,33 +749,41 @@ export async function PUT(request) {
     }
 
     // ======================================================
-    // GET CATEGORY NAME
+    // GET ROLE NAME
     // ======================================================
 
-    let CategoryName = existing.CategoryName;
+    let roleId = existing.roleId;
+    let RoleName = existing.RoleName;
 
-    if (body.CategoryId !== undefined) {
-      if (body.CategoryId === null || body.CategoryId === "") {
-        CategoryName = "";
-      } else {
-        const category = await prisma.ContactCategory.findUnique({
-          where: {
-            id: body.CategoryId,
+    if (body.roleId !== undefined) {
+      if (!body.roleId) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Role is required.",
           },
-        });
-
-        if (!category) {
-          return NextResponse.json(
-            {
-              success: false,
-              message: "Selected category was not found.",
-            },
-            { status: 404 }
-          );
-        }
-
-        CategoryName = category.CategoryName;
+          { status: 400 }
+        );
       }
+
+      const role = await prisma.userRole.findUnique({
+        where: {
+          id: body.roleId,
+        },
+      });
+
+      if (!role) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Selected role was not found.",
+          },
+          { status: 404 }
+        );
+      }
+
+      roleId = role.id;
+      RoleName = role.name;
     }
 
     // ======================================================
@@ -739,6 +796,9 @@ export async function PUT(request) {
           where: {
             id: { not: body.id },
             isDefault: true,
+            module: nextModule
+              ? { equals: nextModule, mode: "insensitive" }
+              : null,
             deletedAt: null,
           },
           data: {
@@ -755,8 +815,14 @@ export async function PUT(request) {
         updateData.StatusName = StatusName;
       }
 
-      if (body.CategoryId !== undefined) {
-        updateData.CategoryName = CategoryName;
+      if (body.roleId !== undefined) {
+        updateData.roleId = roleId;
+        updateData.RoleName = RoleName;
+      }
+
+      if (body.module !== undefined) {
+        updateData.module = nextModule;
+        updateData.moduleName = nextModuleName;
       }
 
       if (body.description !== undefined) {

@@ -79,10 +79,7 @@ export function FileUpload({
         onFilesChange?.(files);
     };
 
-    const getDisplayPath = (file) => {
-        const finalPath = getFinalFilePath?.(file);
-        return finalPath ? getDocumentUploadUrl(finalPath) : "";
-    };
+    const getDisplayPath = (file) => getFinalFilePath?.(file) || "";
 
     const handleSelectFiles = (fileList) => {
         if (disabled) return;

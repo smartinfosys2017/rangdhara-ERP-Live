@@ -472,8 +472,8 @@ export const MENU_SIDEBAR = [
         title: "Questionnaire",
         children: [
           {
-            title: "QuestionnaireCategory",
-            path: "/hr/Questionnaire/QuestionnaireCategory",
+            title: "Questionnaire Group",
+            path: "/hr/questionnaire/questionnaire-group",
             permission: "quecategory.list",
           },
           {
@@ -649,12 +649,12 @@ export const MENU_SIDEBAR = [
     children: [
       {
         title: "Document",
-        path: "/documents",
+        path: "/document/documents",
         permission: "document.list"
       },
       {
         title: "Document Group",
-        path: "/document-group",
+        path: "/document/document-group",
         permission: "document-group.list",
       },
     ],
@@ -1392,8 +1392,8 @@ export const MENU_SIDEBAR_COMPACT = [
     title: "Questionnaire",
     children: [
       {
-        title: "QuestionnaireCategory",
-        path: "/hr/Questionnaire/QuestionnaireCategory",
+        title: "Questionnaire Group",
+        path: "/hr/questionnaire/questionnaire-group",
         permission: "quecategory.list",
       },
       {
@@ -1549,12 +1549,12 @@ export const MENU_SIDEBAR_COMPACT = [
     children: [
       {
         title: "Document",
-        path: "/documents",
+        path: "/document/documents",
         permission: "document.list"
       },
       {
         title: "Document Group",
-        path: "/document-group",
+        path: "/document/document-group",
         permission: "document-group.list",
       },
     ],

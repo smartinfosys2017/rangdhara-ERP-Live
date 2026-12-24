@@ -9,7 +9,58 @@ export const runtime = "nodejs";
 // CONSTANTS & HELPERS
 // ======================================================
 
-const VALID_APPROVAL_STATUSES = ["PENDING", "APPROVED", "REJECTED", "CLOSED"];
+const FALLBACK_APPROVAL_STATUSES = ["PENDING", "APPROVED", "REJECTED", "CLOSED"];
+const REQUISITION_MODULE_SLUG = "requisition_slip";
+
+async function getAllowedApprovalStatuses() {
+  try {
+    const masterStatuses = await prisma.employeeCandidateStatus.findMany({
+      where: {
+        deletedAt: null,
+        mode: "Active",
+        module: {
+          equals: REQUISITION_MODULE_SLUG,
+          mode: "insensitive",
+        },
+      },
+      orderBy: [{ isDefault: "desc" }, { StatusName: "asc" }],
+      select: {
+        id: true,
+        StatusName: true,
+        isDefault: true,
+      },
+    });
+
+    if (masterStatuses.length > 0) {
+      return {
+        source: "master",
+        statuses: masterStatuses.map((s) => s.StatusName.trim()).filter(Boolean),
+        defaultStatus:
+          masterStatuses.find((s) => s.isDefault)?.StatusName?.trim() ||
+          masterStatuses[0].StatusName.trim(),
+      };
+    }
+  } catch (err) {
+    console.error("Failed to fetch requisition statuses from master:", err);
+  }
+
+  return {
+    source: "fallback",
+    statuses: FALLBACK_APPROVAL_STATUSES,
+    defaultStatus: "PENDING",
+  };
+}
+
+function resolveValidStatus(rawStatus, allowedInfo) {
+  const input = String(rawStatus || "").trim();
+  if (!input) return null;
+
+  const match = allowedInfo.statuses.find(
+    (status) => status.toLowerCase() === input.toLowerCase()
+  );
+
+  return match || null;
+}
 
 const SORT_FIELDS = [
   "requisitionNumber",
@@ -563,9 +614,7 @@ export async function GET(request) {
     const statusParam = String(searchParams.get("status") || "all")
       .trim()
       .toLowerCase();
-    const approvalStatuses = getParamList(searchParams, "approvalStatus").map(
-      (s) => s.toUpperCase()
-    );
+    const approvalStatuses = getParamList(searchParams, "approvalStatus");
     const departmentIds = getParamList(searchParams, "departmentId");
     const groupIds = getParamList(searchParams, "groupId");
     const itemIds = getParamList(searchParams, "itemId");
@@ -607,7 +656,9 @@ export async function GET(request) {
 
     if (approvalStatuses.length > 0) {
       andConditions.push({
-        approvalStatus: { in: approvalStatuses },
+        OR: approvalStatuses.map((status) => ({
+          approvalStatus: { equals: status, mode: "insensitive" },
+        })),
       });
     }
 
@@ -823,11 +874,10 @@ export async function POST(request) {
       );
     }
 
-    const approvalStatus = VALID_APPROVAL_STATUSES.includes(
-      String(body.approvalStatus || "").toUpperCase()
-    )
-      ? String(body.approvalStatus).toUpperCase()
-      : "PENDING";
+    const allowedInfo = await getAllowedApprovalStatuses();
+    const approvalStatus =
+      resolveValidStatus(body.approvalStatus, allowedInfo) ||
+      allowedInfo.defaultStatus;
 
     const created = await prisma.$transaction(async (tx) => {
       return tx.requisitionSlip.create({
@@ -935,10 +985,14 @@ export async function PUT(request) {
         body.departmentId === undefined &&
         body.DepartmentId === undefined)
     ) {
-      const nextApproval = String(body.approvalStatus || "").toUpperCase();
-      if (!VALID_APPROVAL_STATUSES.includes(nextApproval)) {
+      const allowedInfo = await getAllowedApprovalStatuses();
+      const nextApproval = resolveValidStatus(body.approvalStatus, allowedInfo);
+      if (!nextApproval) {
         return NextResponse.json(
-          { success: false, message: "Invalid approval status." },
+          {
+            success: false,
+            message: `Invalid approval status. Allowed values: ${allowedInfo.statuses.join(", ")}.`,
+          },
           { status: 400 }
         );
       }
@@ -1060,12 +1114,11 @@ export async function PUT(request) {
       );
     }
 
+    const allowedInfo = await getAllowedApprovalStatuses();
     const approvalStatus =
-      body.approvalStatus !== undefined &&
-      VALID_APPROVAL_STATUSES.includes(
-        String(body.approvalStatus).toUpperCase()
-      )
-        ? String(body.approvalStatus).toUpperCase()
+      body.approvalStatus !== undefined
+        ? resolveValidStatus(body.approvalStatus, allowedInfo) ||
+          existing.approvalStatus
         : existing.approvalStatus;
 
     const updated = await prisma.$transaction(async (tx) => {

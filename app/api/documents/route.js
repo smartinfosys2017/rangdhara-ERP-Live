@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { writeFile, mkdir, unlink } from "fs/promises";
-import path from "path";
+import {
+    uploadStoredFile,
+    deleteStoredFile,
+} from "@/lib/file-storage";
 import crypto from "crypto";
 import { getAuthenticatedUser } from "@/lib/auth-user";
 import {
@@ -11,12 +13,6 @@ import {
     buildDocumentRelativePath,
 } from "@/lib/document/document-files";
 import { validateReminder, saveReminder } from "@/lib/document/document-reminder";
-
-const UPLOAD_DIR = path.join(
-    process.cwd(),
-    "public",
-    ...DOCUMENT_UPLOAD_FOLDER.split("/")
-);
 
 // This route uses the file system, so it must run on the Node.js runtime.
 export const runtime = "nodejs";
@@ -398,28 +394,28 @@ const parseRequestBody = async (request) => {
 
 
 const deleteFiles = async (attachments = []) => {
-    await Promise.all(
-        attachments.map(async (file) => {
-            // New files store their path. Older files only have a flat file name.
-            const relative = file?.path || getDocumentUploadFileName(file?.url);
-
-            if (!relative) return;
-
-            const target = path.resolve(UPLOAD_DIR, relative);
-
-            // Never delete outside the documents folder.
-            if (!target.startsWith(path.resolve(UPLOAD_DIR) + path.sep)) return;
-
-            try {
-                await unlink(target);
-            } catch (error) {
-                if (error.code !== "ENOENT") {
-                    console.error("Document attachment delete error:", error);
-                }
-            }
-        })
+    const results = await Promise.allSettled(
+        attachments.map((file) =>
+            deleteStoredFile({
+                storageProvider: file?.storageProvider,
+                storageBucket: file?.storageBucket,
+                storageEndpoint: file?.storageEndpoint,
+                path: file?.path,
+                url: file?.url,
+            })
+        )
     );
+
+    results.forEach((result) => {
+        if (result.status === "rejected") {
+            console.error(
+                "Document attachment delete error:",
+                result.reason
+            );
+        }
+    });
 };
+
 
 // ctx = { categoryName, documentNumber, documentTitle }
 const resolveStamp = (value, fallback) => {
@@ -430,8 +426,10 @@ const resolveStamp = (value, fallback) => {
         : fallback;
 };
 
+
 const saveFiles = async (files, ctx = {}) => {
     if (!files.length) return [];
+
     if (files.length > MAX_FILES) {
         throw httpError(`You can attach up to ${MAX_FILES} files.`);
     }
@@ -449,21 +447,31 @@ const saveFiles = async (files, ctx = {}) => {
                 documentNumber: ctx.documentNumber,
                 documentTitle: ctx.documentTitle,
                 originalName: file.name,
-                stamp: resolveStamp(ctx.stamps?.[index], Date.now() + index),
+                stamp: resolveStamp(
+                    ctx.stamps?.[index],
+                    Date.now() + index
+                ),
             });
 
-            const target = path.join(UPLOAD_DIR, relativePath);
-
-            await mkdir(path.dirname(target), { recursive: true });
-            await writeFile(target, Buffer.from(await file.arrayBuffer()));
+            const storedFile = await uploadStoredFile({
+                file,
+                relativePath,
+            });
 
             saved.push({
                 id: crypto.randomUUID(),
                 name: file.name,
-                url: getDocumentUploadUrl(relativePath),
-                path: relativePath,
+                url: storedFile.url,
+                path: storedFile.path,
                 size: file.size,
                 type: file.type || "application/octet-stream",
+                storageProvider: storedFile.storageProvider,
+                ...(storedFile.storageBucket
+                    ? { storageBucket: storedFile.storageBucket }
+                    : {}),
+                ...(storedFile.storageEndpoint
+                    ? { storageEndpoint: storedFile.storageEndpoint }
+                    : {}),
             });
         }
 
@@ -473,6 +481,7 @@ const saveFiles = async (files, ctx = {}) => {
         throw error;
     }
 };
+
 
 // Ids of the Documents root group(s) and every descendant group.
 const getDocumentGroupIds = async (db = prisma) => {

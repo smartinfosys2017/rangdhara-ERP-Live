@@ -1104,10 +1104,9 @@ export default function ProductionBulkAddDialog({
                                                     ).unitName || "Quantity"
                                                     : "Quantity",
                                             )}{" "}
-                                            <Badge variant="secondary">
-                                                Primary
-                                            </Badge>
-                                            <span className="text-destructive"> *</span>
+                                            <span className="text-destructive">*</span>  <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                                Primary Unit
+                                            </span>
                                         </div>
 
                                         {selectedDisplayUnits.map((unit) => (
@@ -1117,9 +1116,9 @@ export default function ProductionBulkAddDialog({
                                                     className="w-[180px] shrink-0 text-xs font-semibold"
                                                 >
                                                     {capitalizeWords(unit.unitName || "Display Quantity")}{" "}
-                                                <Badge variant="secondary">
-                                                    Display
-                                                </Badge>
+                                                    <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                                        Display Unit
+                                                    </span>
                                                 </div>
                                             </>
                                         ))}
